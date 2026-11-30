@@ -63,6 +63,8 @@ pub enum Error {
     NoRelease(String),
     #[error(transparent)]
     Update(#[from] UpdateError),
+    #[error("the new version cannot start on this system: {0}")]
+    Incompatible(String),
     #[error("{0}")]
     Io(#[from] std::io::Error),
 }
@@ -267,6 +269,10 @@ pub fn install(
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&download, fs::Permissions::from_mode(0o755))?;
     }
+    if let Err(e) = check_starts(&download) {
+        let _ = fs::remove_file(&download);
+        return Err(e);
+    }
     let result = flair_platform::install::replace_file(&download, exe);
     let _ = fs::remove_file(&download);
     result?;
@@ -278,6 +284,54 @@ pub fn install(
             failed_starts: 0,
         },
     )?;
+    Ok(())
+}
+
+/// Runs `binary --version` before it replaces the installed one. The startup
+/// health check cannot catch a binary that fails before `main`: built against
+/// a newer glibc, it stops in the dynamic loader
+/// (`GLIBC_2.43' not found`), so it is refused here and nothing is replaced.
+#[cfg(target_os = "linux")]
+fn check_starts(binary: &Path) -> Result<(), Error> {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let mut child = Command::new(binary)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| Error::Incompatible(e.to_string()))?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Incompatible("no answer to --version".into()));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    if status.success() {
+        return Ok(());
+    }
+    let mut stderr = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
+    }
+    let reason = stderr
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .map_or_else(|| status.to_string(), |l| l.trim().to_owned());
+    tracing::warn!(%reason, "downloaded version refused");
+    Err(Error::Incompatible(reason))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn check_starts(_binary: &Path) -> Result<(), Error> {
     Ok(())
 }
 
@@ -534,7 +588,7 @@ pub mod tests {
     #[test]
     fn available_downloaded_verified_installed() {
         let server = FakeServer::start();
-        let signed = signed_release("0.4.0-main.57", b"brand new binary");
+        let signed = signed_release("0.4.0-main.57", NEW);
         server.publish(&signed, true);
         let endpoint = server.endpoint(&signed.public_key);
         let release = latest(&endpoint, UpdateChannel::Main).expect("found");
@@ -547,11 +601,12 @@ pub mod tests {
             seen.lock().expect("lock").push((got, total));
         })
         .expect("verified");
-        assert_eq!(seen.lock().expect("lock").last(), Some(&(16, Some(16))));
+        let size = NEW.len() as u64;
+        assert_eq!(seen.lock().expect("lock").last(), Some(&(size, Some(size))));
 
         let (dir, exe, files) = sandbox("install");
         install(&binary, &exe, &files, "0.4.0-main.52", "0.4.0-main.57").expect("installed");
-        assert_eq!(fs::read(&exe).expect("exe"), b"brand new binary");
+        assert_eq!(fs::read(&exe).expect("exe"), NEW);
         assert_eq!(
             fs::read(flair_platform::install::previous_exe(&exe)).expect("previous"),
             b"old version"
@@ -702,28 +757,51 @@ pub mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    /// A "binary" that starts: `--version` succeeds.
+    const NEW: &[u8] = b"#!/bin/sh\nexit 0\n";
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_version_that_cannot_start_is_refused() {
+        let (dir, exe, files) = sandbox("refused");
+        let broken =
+            b"#!/bin/sh\necho \"flair: libm.so.6: version GLIBC_2.43 not found\" >&2\nexit 1\n";
+        let error = install(broken, &exe, &files, "0.4.0", "0.5.0").expect_err("refused");
+        assert!(
+            matches!(&error, Error::Incompatible(reason) if reason.contains("GLIBC_2.43")),
+            "{error}"
+        );
+        assert_eq!(
+            fs::read(&exe).expect("exe"),
+            b"old version",
+            "nothing replaced"
+        );
+        assert!(!files.health.exists(), "health check not armed");
+        let _ = fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn a_confirmed_start_disarms_the_health_check() {
         let (dir, exe, files) = sandbox("confirm");
-        install(b"new", &exe, &files, "0.4.0", "0.5.0").expect("installed");
+        install(NEW, &exe, &files, "0.4.0", "0.5.0").expect("installed");
         assert_eq!(startup_guard(&exe, &files), Guard::Continue);
         confirm_started(&files);
         for _ in 0..3 {
             assert_eq!(startup_guard(&exe, &files), Guard::Continue);
         }
-        assert_eq!(fs::read(&exe).expect("exe"), b"new");
+        assert_eq!(fs::read(&exe).expect("exe"), NEW);
         let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
     fn manual_rollback_swaps_versions() {
         let (dir, exe, files) = sandbox("manual");
-        install(b"new", &exe, &files, "0.4.0", "0.5.0").expect("installed");
+        install(NEW, &exe, &files, "0.4.0", "0.5.0").expect("installed");
         swap_with_previous(&exe).expect("swapped");
         assert_eq!(fs::read(&exe).expect("exe"), b"old version");
         assert_eq!(
             fs::read(flair_platform::install::previous_exe(&exe)).expect("prev"),
-            b"new"
+            NEW
         );
         let _ = fs::remove_dir_all(dir);
     }
