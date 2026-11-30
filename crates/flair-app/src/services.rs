@@ -64,8 +64,8 @@ impl Services {
 impl Services {
     /// Registers a new shortcut; on failure the old one stays and the reason
     /// is returned (never left without a shortcut).
-    pub fn try_hotkey(&mut self, text: &str) -> Result<(), String> {
-        let registration = register_hotkey(text).map_err(|e| e.to_string())?;
+    pub fn try_hotkey(&mut self, text: &str) -> Result<(), HotkeyError> {
+        let registration = register_hotkey(text)?;
         self._hotkey = Some(registration);
         self.hotkey_error = None;
         crate::stats::set_hotkey(text.to_owned());

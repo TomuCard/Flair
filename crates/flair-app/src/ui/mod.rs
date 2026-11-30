@@ -1221,6 +1221,9 @@ fn hotkey_notice(init: &Init, error: Option<&HotkeyError>) -> Option<ResultItem>
             i18n.t_args("hotkey-failed-detail", &[("error", e)]),
             open_config,
         ),
+        HotkeyError::DesktopConflict { hotkey, owner } => {
+            return Some(desktop_conflict_row(i18n, hotkey, owner));
+        }
         HotkeyError::Unsupported if init.wayland_hint => (
             i18n.t("hotkey-wayland-title"),
             i18n.t("hotkey-wayland-detail"),
@@ -1240,6 +1243,22 @@ fn hotkey_notice(init: &Init, error: Option<&HotkeyError>) -> Option<ResultItem>
         actions: vec![action],
         provider: ProviderKind::Command,
     })
+}
+
+/// GNOME uses the key: offers to free it (nothing changes without Enter).
+pub(crate) fn desktop_conflict_row(i18n: &I18n, hotkey: &str, owner: &str) -> ResultItem {
+    ResultItem {
+        id: "notice:hotkey".into(),
+        title: i18n.t_args("hotkey-desktop-title", &[("hotkey", hotkey)]),
+        subtitle: Some(i18n.t_args("hotkey-desktop-detail", &[("owner", owner)])),
+        icon: IconSource::Builtin(BuiltinIcon::Settings),
+        score: 0.0,
+        match_indices: vec![],
+        actions: vec![Action::Internal {
+            command: format!("hotkey:free:{hotkey}"),
+        }],
+        provider: ProviderKind::Command,
+    }
 }
 
 /// Command to bind to a desktop shortcut: `<path to flair> --toggle`.
@@ -1724,8 +1743,22 @@ mod tests {
         // Wayland without the first-start hint: nothing to show, stays hidden.
         let mut services = Services::none();
         services.hotkey_error = Some(HotkeyError::Unsupported);
-        let app = Flair::new(init, services).0;
+        let app = Flair::new(init.clone(), services).0;
         assert!(!app.visible);
         assert!(app.notices.is_empty());
+
+        // GNOME uses the key: Enter frees it, nothing is changed before.
+        let mut services = Services::none();
+        services.hotkey_error = Some(HotkeyError::DesktopConflict {
+            hotkey: "Alt+Space".into(),
+            owner: "Activate the window menu".into(),
+        });
+        let app = Flair::new(init, services).0;
+        assert!(app.visible);
+        assert_eq!(app.notices[0].title, "Alt+Space est utilisé par GNOME");
+        assert!(matches!(
+            &app.notices[0].actions[0],
+            Action::Internal { command } if command == "hotkey:free:Alt+Space"
+        ));
     }
 }

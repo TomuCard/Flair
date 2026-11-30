@@ -12,7 +12,7 @@ use flair_core::settings::Hotkey;
 use futures_lite::StreamExt;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
-use super::{Callback, HotkeyError};
+use super::{Callback, HotkeyError, keysym};
 
 const DESTINATION: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
@@ -46,16 +46,7 @@ pub fn trigger(hotkey: &Hotkey) -> String {
     if hotkey.super_key {
         parts.push("LOGO".to_owned());
     }
-    let key = match hotkey.key.as_str() {
-        "Space" => "space".to_owned(),
-        "Enter" => "Return".to_owned(),
-        "Backspace" => "BackSpace".to_owned(),
-        "PageUp" => "Prior".to_owned(),
-        "PageDown" => "Next".to_owned(),
-        "Backquote" => "grave".to_owned(),
-        k if k.len() == 1 => k.to_lowercase(),
-        k => k.to_owned(),
-    };
+    let key = keysym(&hotkey.key);
     parts.push(key);
     parts.join("+")
 }

@@ -131,6 +131,7 @@ pub fn install(src: &Path, options: Options, version: &str, icon_svg: &str) -> i
 pub fn uninstall(exe: &Path, data_dirs: &[PathBuf]) -> io::Result<()> {
     crate::autostart::set(false, exe)?;
     imp::unregister()?;
+    crate::hotkey::forget_desktop_shortcut();
     for dir in data_dirs {
         match fs::remove_dir_all(dir) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => {

@@ -4,13 +4,16 @@
 //! - X11: own implementation with `x11rb`, blocking on the X connection.
 //!   `global-hotkey`'s X11 backend wakes up every 50 ms to poll, which breaks
 //!   the "no wake-up when hidden" requirement.
-//! - Wayland: the XDG GlobalShortcuts portal when the desktop has it;
-//!   otherwise, bind a desktop shortcut to `flair --toggle`.
+//! - Wayland: the XDG GlobalShortcuts portal when the desktop has it; on
+//!   GNOME without it (46, 47), a GNOME custom shortcut running
+//!   `flair --toggle`; elsewhere, the user binds one by hand.
 
 use std::sync::Arc;
 
 use flair_core::settings::Hotkey;
 
+#[cfg(target_os = "linux")]
+mod gnome;
 #[cfg(target_os = "linux")]
 mod portal;
 #[cfg(windows)]
@@ -29,6 +32,10 @@ pub enum HotkeyError {
     /// Another application already uses this shortcut.
     #[error("the shortcut {0} is already used by another application")]
     Taken(String),
+    /// GNOME already uses the key for one of its shortcuts (`owner`, as GNOME
+    /// describes it); `free_desktop_conflict` frees it.
+    #[error("the shortcut {hotkey} is already used by GNOME ({owner})")]
+    DesktopConflict { hotkey: String, owner: String },
     #[error("cannot register the shortcut {0}: {1}")]
     Failed(String, String),
 }
@@ -45,11 +52,51 @@ pub struct Registration {
 enum Inner {
     X11(#[allow(dead_code)] x11::Registration),
     Portal(#[allow(dead_code)] portal::Registration),
+    Gnome(#[allow(dead_code)] gnome::Registration),
 }
 
-/// True when the session is Wayland (the window uses Wayland too).
+/// Key name in the XKB keysym form used by the portals and GNOME
+/// (`Space` → `space`, `Enter` → `Return`, `K` → `k`).
+#[cfg(target_os = "linux")]
+fn keysym(key: &str) -> String {
+    match key {
+        "Space" => "space".to_owned(),
+        "Enter" => "Return".to_owned(),
+        "Backspace" => "BackSpace".to_owned(),
+        "PageUp" => "Prior".to_owned(),
+        "PageDown" => "Next".to_owned(),
+        "Backquote" => "grave".to_owned(),
+        k if k.len() == 1 => k.to_lowercase(),
+        k => k.to_owned(),
+    }
+}
+
+/// Frees `hotkey` from the GNOME shortcut using it, after the user agreed
+/// (`HotkeyError::DesktopConflict`).
+pub fn free_desktop_conflict(hotkey: &Hotkey) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        gnome::free_conflict(hotkey)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = hotkey;
+        Ok(())
+    }
+}
+
+/// Removes the desktop shortcut Flair created, if any (uninstallation).
+pub fn forget_desktop_shortcut() {
+    #[cfg(target_os = "linux")]
+    if gnome::available() {
+        gnome::remove();
+    }
+}
+
+/// True when the session is Wayland, even when the window goes through
+/// XWayland: applications cannot grab keys globally there.
 pub fn is_wayland() -> bool {
-    cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some()
+    crate::window::is_wayland_session()
 }
 
 /// Registers on X11 even when a Wayland session is detected (tests, XWayland).
@@ -70,9 +117,21 @@ pub fn register(
     #[cfg(target_os = "linux")]
     {
         if is_wayland() {
-            return portal::register(hotkey, on_press, description).map(|inner| Registration {
-                _inner: Inner::Portal(inner),
-            });
+            return match portal::register(hotkey, on_press, description) {
+                Ok(inner) => {
+                    // A GNOME shortcut from before the portal would toggle twice.
+                    forget_desktop_shortcut();
+                    Ok(Registration {
+                        _inner: Inner::Portal(inner),
+                    })
+                }
+                Err(HotkeyError::Unsupported) if gnome::available() => {
+                    gnome::register(hotkey).map(|inner| Registration {
+                        _inner: Inner::Gnome(inner),
+                    })
+                }
+                Err(e) => Err(e),
+            };
         }
         let _ = description;
         let inner = x11::register(hotkey, on_press)?;

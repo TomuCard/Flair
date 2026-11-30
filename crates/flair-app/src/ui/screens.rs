@@ -10,6 +10,7 @@ use flair_core::result::BuiltinIcon;
 use flair_core::settings::config::UpdateChannel;
 use flair_core::update::{Decision, decide};
 use flair_core::{Action, Provider, ResultItem};
+use flair_platform::hotkey::HotkeyError;
 use iced::Task;
 use iced::futures::channel::{mpsc, oneshot};
 
@@ -450,6 +451,9 @@ impl Flair {
                 if let Some(theme) = commands::theme::decode_new(other) {
                     return self.save_theme(&theme);
                 }
+                if let Some(text) = other.strip_prefix("hotkey:free:") {
+                    return self.free_hotkey(text.to_owned());
+                }
                 if let Some(text) = other.strip_prefix("fill:") {
                     return self.fill(text.to_owned());
                 }
@@ -503,8 +507,16 @@ impl Flair {
         if key == "hotkey"
             && let Some(text) = value.as_str()
         {
-            if let Err(e) = self.services.try_hotkey(text) {
-                return self.say(self.i18n.t_args("hotkey-refused", &[("error", &e)]));
+            match self.services.try_hotkey(text) {
+                Ok(()) => {}
+                Err(HotkeyError::DesktopConflict { hotkey, owner }) => {
+                    let row = super::desktop_conflict_row(&self.i18n, &hotkey, &owner);
+                    return self.message(vec![row]);
+                }
+                Err(e) => {
+                    let error = e.to_string();
+                    return self.say(self.i18n.t_args("hotkey-refused", &[("error", &error)]));
+                }
             }
             text.clone_into(&mut self.config.hotkey);
         }
@@ -606,6 +618,26 @@ impl Flair {
         tracing::info!(file = %file.display(), "theme saved");
         crate::themes::reload(&dir);
         self.use_theme(&theme.name)
+    }
+
+    /// The user agreed to take the key from GNOME: frees it, then uses it
+    /// (the current shortcut, or the one just asked with `> raccourci`).
+    fn free_hotkey(&mut self, text: String) -> Task<Message> {
+        let freed = flair_core::settings::Hotkey::parse(&text)
+            .map_err(|e| e.to_string())
+            .and_then(|hotkey| flair_platform::hotkey::free_desktop_conflict(&hotkey));
+        if let Err(e) = freed {
+            return self.say(self.i18n.t_args("hotkey-refused", &[("error", &e)]));
+        }
+        if text != self.config.hotkey {
+            return self.apply_setting("hotkey", toml::Value::String(text));
+        }
+        if let Err(e) = self.services.try_hotkey(&text) {
+            let error = e.to_string();
+            return self.say(self.i18n.t_args("hotkey-refused", &[("error", &error)]));
+        }
+        self.notices.retain(|n| n.id != "notice:hotkey");
+        self.say(self.i18n.t_args("hotkey-freed", &[("hotkey", &text)]))
     }
 
     /// `> annuler` after a setting change.
