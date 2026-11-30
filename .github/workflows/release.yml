@@ -78,7 +78,10 @@ jobs:
             target: x86_64-pc-windows-msvc
             binary: flair.exe
             asset: flair-windows-x86_64.exe
-          - os: ubuntu-latest
+          # Pinned: the binary needs the glibc of the build machine or newer.
+          # Ubuntu 24.04 (glibc 2.39) runs on 24.04, Debian 13 and later;
+          # `ubuntu-latest` moved to 26.04 (glibc 2.43) and broke 24.04.
+          - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             binary: flair
             asset: flair-linux-x86_64
@@ -95,6 +98,17 @@ jobs:
         with:
           key: release-${{ matrix.target }}
       - run: cargo build --release -p flair-app --target ${{ matrix.target }}
+      - name: Check the glibc requirement (at most 2.39, Ubuntu 24.04)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          bin="target/${{ matrix.target }}/release/${{ matrix.binary }}"
+          need=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -1)
+          echo "glibc required: $need"
+          if [ "$(printf '%s\n2.39\n' "$need" | sort -V | tail -1)" != "2.39" ]; then
+            echo "::error::the Linux binary needs glibc $need (more than 2.39)"
+            exit 1
+          fi
       - shell: bash
         run: |
           mkdir -p dist
