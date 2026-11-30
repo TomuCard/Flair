@@ -57,6 +57,9 @@ hotkey-taken-title = Raccourci { $hotkey } indisponible
 hotkey-taken-detail = Une autre application l'utilise déjà. Entrée : ouvrir la configuration pour changer « hotkey ».
 hotkey-failed-title = Raccourci { $hotkey } non enregistré
 hotkey-failed-detail = { $error }. Entrée : ouvrir la configuration.
+hotkey-desktop-title = { $hotkey } est utilisé par GNOME
+hotkey-desktop-detail = GNOME s'en sert pour « { $owner } ». Entrée : le libérer pour Flair.
+hotkey-freed = { $hotkey } affiche maintenant Flair
 hotkey-wayland-title = Wayland : liez un raccourci du bureau à « flair --toggle »
 hotkey-wayland-detail = Les applications ne peuvent pas capturer de raccourci global sous Wayland. Entrée : copier la commande.
 

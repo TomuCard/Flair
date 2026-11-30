@@ -61,3 +61,11 @@ lto = "fat"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# softbuffer 0.4.8 (Iced's software renderer) creates its Wayland buffers as
+# `Xrgb8888`: the alpha channel is ignored and the transparent parts of the
+# window show black. The copy in `vendor/softbuffer` only changes the format
+# to `Argb8888` (tiny-skia already writes premultiplied alpha, as Wayland
+# expects). See `vendor/softbuffer/FLAIR.md`.
+[patch.crates-io]
+softbuffer = { path = "vendor/softbuffer" }

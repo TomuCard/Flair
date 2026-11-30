@@ -1,5 +1,46 @@
 //! Window placement helpers: screen under the mouse, foreground rights.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Set when the session is Wayland but the window goes through XWayland.
+static WAYLAND_SESSION: AtomicBool = AtomicBool::new(false);
+
+/// On a Wayland session with XWayland, makes the window an X11 one.
+///
+/// Wayland lets no application place its window, and GNOME has no
+/// layer-shell: the launcher opened wherever the compositor chose. Through
+/// XWayland, Flair centres its window, hides it instead of closing it and
+/// resizes it like on X11. The global shortcut still follows the real session
+/// (`is_wayland_session`): an X11 key grab only works while an X11 window has
+/// the focus.
+///
+/// `FLAIR_NATIVE_WAYLAND=1` keeps the native Wayland window. Must be called
+/// at the very start of `main`, before any other thread is spawned. Returns
+/// true when XWayland is used.
+pub fn prefer_xwayland() -> bool {
+    if !cfg!(target_os = "linux")
+        || std::env::var_os("WAYLAND_DISPLAY").is_none()
+        || std::env::var_os("DISPLAY").is_none()
+        || std::env::var_os("FLAIR_NATIVE_WAYLAND").is_some_and(|v| v != "0")
+    {
+        return false;
+    }
+    WAYLAND_SESSION.store(true, Ordering::Release);
+    // SAFETY: `remove_var` is only unsound when other threads read or write
+    // the environment concurrently. This is called from `main` before the UI,
+    // logging or any worker thread is started (documented contract above).
+    unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
+    true
+}
+
+/// True when the desktop session is Wayland, even when the window goes
+/// through XWayland (`prefer_xwayland`).
+pub fn is_wayland_session() -> bool {
+    cfg!(target_os = "linux")
+        && (WAYLAND_SESSION.load(Ordering::Acquire)
+            || std::env::var_os("WAYLAND_DISPLAY").is_some())
+}
+
 /// Work area of a screen, in physical pixels, with its scale factor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WorkArea {

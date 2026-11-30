@@ -228,6 +228,7 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
     let config = loaded.config;
 
     // Must happen before any other thread is started (logging spawns one).
+    let xwayland = flair_platform::window::prefer_xwayland();
     renderer::select(match config.resources.renderer {
         RendererSetting::Auto => Renderer::Auto,
         RendererSetting::Gpu => Renderer::Gpu,
@@ -242,6 +243,9 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
         ?command,
         "Flair starting"
     );
+    if xwayland {
+        tracing::info!("Wayland session: window through XWayland");
+    }
     if let Some(message) = &migration {
         tracing::info!("{message}");
     }
