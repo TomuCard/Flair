@@ -57,6 +57,9 @@ hotkey-taken-title = Shortcut { $hotkey } unavailable
 hotkey-taken-detail = Another application already uses it. Enter: open the configuration to change "hotkey".
 hotkey-failed-title = Shortcut { $hotkey } not registered
 hotkey-failed-detail = { $error }. Enter: open the configuration.
+hotkey-desktop-title = { $hotkey } is used by GNOME
+hotkey-desktop-detail = GNOME uses it to "{ $owner }". Enter: free it for Flair.
+hotkey-freed = { $hotkey } now shows Flair
 hotkey-wayland-title = Wayland: bind a desktop shortcut to "flair --toggle"
 hotkey-wayland-detail = Applications cannot grab global shortcuts on Wayland. Enter: copy the command.
 
