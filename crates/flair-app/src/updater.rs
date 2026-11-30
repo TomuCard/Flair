@@ -63,6 +63,8 @@ pub enum Error {
     NoRelease(String),
     #[error(transparent)]
     Update(#[from] UpdateError),
+    /// Only checked on Linux (see `check_starts`).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     #[error("the new version cannot start on this system: {0}")]
     Incompatible(String),
     #[error("{0}")]
