@@ -281,131 +281,6 @@ mod tests {
         assert_eq!(shortcut_key("nonsense"), None);
     }
 
-    /// Stands for the text field: reports what is typed in it.
-    struct Field;
-
-    #[derive(Debug, Clone, PartialEq)]
-    enum Msg {
-        Typed(String),
-        Released,
-    }
-
-    impl Widget<Msg, (), ()> for Field {
-        fn size(&self) -> Size<Length> {
-            Size::new(Length::Shrink, Length::Shrink)
-        }
-
-        fn layout(&mut self, _: &mut Tree, _: &(), _: &layout::Limits) -> layout::Node {
-            layout::Node::new(Size::ZERO)
-        }
-
-        fn draw(
-            &self,
-            _: &Tree,
-            _: &mut (),
-            _: &(),
-            _: &renderer::Style,
-            _: Layout<'_>,
-            _: mouse::Cursor,
-            _: &Rectangle,
-        ) {
-        }
-
-        fn update(
-            &mut self,
-            _: &mut Tree,
-            event: &Event,
-            _: Layout<'_>,
-            _: mouse::Cursor,
-            _: &(),
-            _: &mut dyn Clipboard,
-            shell: &mut Shell<'_, Msg>,
-            _: &Rectangle,
-        ) {
-            if let Event::Keyboard(keyboard::Event::KeyPressed {
-                text: Some(text), ..
-            }) = event
-            {
-                shell.publish(Msg::Typed(text.to_string()));
-            }
-        }
-    }
-
-    fn key_event(pressed: bool, key: Key) -> Event {
-        let (physical_key, location, modifiers) = (
-            keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
-            keyboard::Location::Standard,
-            keyboard::Modifiers::empty(),
-        );
-        Event::Keyboard(if pressed {
-            keyboard::Event::KeyPressed {
-                text: match key.as_ref() {
-                    Key::Named(Named::Space) => Some(" ".into()),
-                    Key::Character(c) => Some(c.into()),
-                    _ => None,
-                },
-                key: key.clone(),
-                modified_key: key,
-                physical_key,
-                location,
-                modifiers,
-                repeat: false,
-            }
-        } else {
-            keyboard::Event::KeyReleased {
-                key: key.clone(),
-                modified_key: key,
-                physical_key,
-                location,
-                modifiers,
-            }
-        })
-    }
-
-    /// Sends `(held, pressed, key)` events through a guard of `Space` around
-    /// the field, the view being rebuilt for each like in the app.
-    fn run(steps: &[(bool, bool, &str)]) -> Vec<Msg> {
-        let key = |name: &str| match name {
-            " " => Key::Named(Named::Space),
-            c => Key::Character(c.into()),
-        };
-        let guard = |held: bool| -> Element<'static, Msg, (), ()> {
-            let held = held.then(|| key(" "));
-            key_guard(Element::new(Field), held, Msg::Released).into()
-        };
-        let mut tree = Tree::new(guard(false));
-        let node = layout::Node::new(Size::ZERO);
-        let mut messages = Vec::new();
-        for &(held, pressed, name) in steps {
-            let mut element = guard(held);
-            tree.diff(&element);
-            element.as_widget_mut().update(
-                &mut tree,
-                &key_event(pressed, key(name)),
-                Layout::new(&node),
-                mouse::Cursor::Unavailable,
-                &(),
-                &mut iced::advanced::clipboard::Null,
-                &mut Shell::new(&mut messages),
-                &Rectangle::default(),
-            );
-        }
-        messages
-    }
-
-    #[test]
-    fn the_held_shortcut_key_is_dropped_until_released() {
-        let (held, free) = (true, false);
-        let (down, up) = (true, false);
-        // Xwayland's repeats of the held key, then its release.
-        let repeats = [(held, down, " "), (held, down, " "), (held, up, " ")];
-        assert_eq!(run(&repeats), vec![Msg::Released]);
-        // Typing as usual.
-        let typing = [(free, down, "v"), (free, up, "v"), (free, down, " ")];
-        let typed = vec![Msg::Typed("v".into()), Msg::Typed(" ".into())];
-        assert_eq!(run(&typing), typed);
-    }
-
     #[test]
     fn keys_compare_without_case() {
         let k = Key::Character("k".into());
@@ -413,5 +288,137 @@ mod tests {
         assert!(!same_key(&Key::Named(Named::Space), &k));
         assert!(is_modifier(&Key::Named(Named::Alt)));
         assert!(!is_modifier(&Key::Named(Named::Space)));
+    }
+
+    /// Through the widget itself, with Iced's null renderer (`()`), which
+    /// only exists in debug builds (`cargo bench` builds the tests optimized).
+    #[cfg(debug_assertions)]
+    mod widget {
+        use super::*;
+
+        /// Stands for the text field: reports what is typed in it.
+        struct Field;
+
+        #[derive(Debug, Clone, PartialEq)]
+        enum Msg {
+            Typed(String),
+            Released,
+        }
+
+        impl Widget<Msg, (), ()> for Field {
+            fn size(&self) -> Size<Length> {
+                Size::new(Length::Shrink, Length::Shrink)
+            }
+
+            fn layout(&mut self, _: &mut Tree, _: &(), _: &layout::Limits) -> layout::Node {
+                layout::Node::new(Size::ZERO)
+            }
+
+            fn draw(
+                &self,
+                _: &Tree,
+                _: &mut (),
+                _: &(),
+                _: &renderer::Style,
+                _: Layout<'_>,
+                _: mouse::Cursor,
+                _: &Rectangle,
+            ) {
+            }
+
+            fn update(
+                &mut self,
+                _: &mut Tree,
+                event: &Event,
+                _: Layout<'_>,
+                _: mouse::Cursor,
+                _: &(),
+                _: &mut dyn Clipboard,
+                shell: &mut Shell<'_, Msg>,
+                _: &Rectangle,
+            ) {
+                if let Event::Keyboard(keyboard::Event::KeyPressed {
+                    text: Some(text), ..
+                }) = event
+                {
+                    shell.publish(Msg::Typed(text.to_string()));
+                }
+            }
+        }
+
+        fn key_event(pressed: bool, key: Key) -> Event {
+            let (physical_key, location, modifiers) = (
+                keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+                keyboard::Location::Standard,
+                keyboard::Modifiers::empty(),
+            );
+            Event::Keyboard(if pressed {
+                keyboard::Event::KeyPressed {
+                    text: match key.as_ref() {
+                        Key::Named(Named::Space) => Some(" ".into()),
+                        Key::Character(c) => Some(c.into()),
+                        _ => None,
+                    },
+                    key: key.clone(),
+                    modified_key: key,
+                    physical_key,
+                    location,
+                    modifiers,
+                    repeat: false,
+                }
+            } else {
+                keyboard::Event::KeyReleased {
+                    key: key.clone(),
+                    modified_key: key,
+                    physical_key,
+                    location,
+                    modifiers,
+                }
+            })
+        }
+
+        /// Sends `(held, pressed, key)` events through a guard of `Space` around
+        /// the field, the view being rebuilt for each like in the app.
+        fn run(steps: &[(bool, bool, &str)]) -> Vec<Msg> {
+            let key = |name: &str| match name {
+                " " => Key::Named(Named::Space),
+                c => Key::Character(c.into()),
+            };
+            let guard = |held: bool| -> Element<'static, Msg, (), ()> {
+                let held = held.then(|| key(" "));
+                key_guard(Element::new(Field), held, Msg::Released).into()
+            };
+            let mut tree = Tree::new(guard(false));
+            let node = layout::Node::new(Size::ZERO);
+            let mut messages = Vec::new();
+            for &(held, pressed, name) in steps {
+                let mut element = guard(held);
+                tree.diff(&element);
+                element.as_widget_mut().update(
+                    &mut tree,
+                    &key_event(pressed, key(name)),
+                    Layout::new(&node),
+                    mouse::Cursor::Unavailable,
+                    &(),
+                    &mut iced::advanced::clipboard::Null,
+                    &mut Shell::new(&mut messages),
+                    &Rectangle::default(),
+                );
+            }
+            messages
+        }
+
+        #[test]
+        fn the_held_shortcut_key_is_dropped_until_released() {
+            let (held, free) = (true, false);
+            let (down, up) = (true, false);
+            // Xwayland's repeats of the held key, then its release.
+            let repeats = [(held, down, " "), (held, down, " "), (held, up, " ")];
+            assert_eq!(run(&repeats), vec![Msg::Released]);
+            // Typing as usual.
+            let typing = [(free, down, "v"), (free, up, "v"), (free, down, " ")];
+            let typed = vec![Msg::Typed("v".into()), Msg::Typed(" ".into())];
+            assert_eq!(run(&typing), typed);
+        }
     }
 }
