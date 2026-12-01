@@ -21,6 +21,8 @@ const PATH: &str = "/org/freedesktop/portal/desktop";
 const INTERFACE: &str = "org.freedesktop.portal.GlobalShortcuts";
 /// Id of Flair's only shortcut.
 const SHORTCUT_ID: &str = "toggle";
+/// Application id for the portals: the name of Flair's `.desktop` file.
+const APP_ID: &str = "flair";
 
 /// Kept while the shortcut is wanted; dropping it stops listening.
 pub struct Registration {
@@ -90,6 +92,7 @@ async fn bind(
     stop: Arc<AtomicBool>,
 ) -> zbus::Result<()> {
     let connection = zbus::Connection::session().await?;
+    register_app_id(&connection).await;
     let portal = zbus::Proxy::new(&connection, DESTINATION, PATH, INTERFACE).await?;
     let pid = std::process::id();
 
@@ -185,6 +188,30 @@ async fn bind(
         }
     }
     Ok(())
+}
+
+/// Tells the portal which application this connection belongs to.
+///
+/// Without it the portal guesses from the systemd scope, which only names the
+/// app when the desktop started Flair (session start, app grid): started from
+/// a terminal, Flair got `NotAllowed: An app id is required` and no shortcut.
+/// The id must name a `.desktop` file (`flair.desktop`, written by the
+/// installation). Must come before any other portal call on the connection;
+/// older portals lack the interface, and the scope's guess remains.
+async fn register_app_id(connection: &zbus::Connection) {
+    let options: HashMap<&str, Value<'_>> = HashMap::new();
+    if let Err(e) = connection
+        .call_method(
+            Some(DESTINATION),
+            PATH,
+            Some("org.freedesktop.host.portal.Registry"),
+            "Register",
+            &(APP_ID, options),
+        )
+        .await
+    {
+        tracing::debug!(error = %e, "portal app id not registered");
+    }
 }
 
 /// Tells real presses from key repeats.

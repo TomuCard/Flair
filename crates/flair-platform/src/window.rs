@@ -1,9 +1,11 @@
 //! Window placement helpers: screen under the mouse, foreground rights.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::ffi::OsString;
+use std::sync::OnceLock;
 
-/// Set when the session is Wayland but the window goes through XWayland.
-static WAYLAND_SESSION: AtomicBool = AtomicBool::new(false);
+/// `WAYLAND_DISPLAY` of the session, when `prefer_xwayland` removed it from
+/// Flair's environment.
+static WAYLAND_DISPLAY: OnceLock<OsString> = OnceLock::new();
 
 /// On a Wayland session with XWayland, makes the window an X11 one.
 ///
@@ -16,16 +18,19 @@ static WAYLAND_SESSION: AtomicBool = AtomicBool::new(false);
 ///
 /// `FLAIR_NATIVE_WAYLAND=1` keeps the native Wayland window. Must be called
 /// at the very start of `main`, before any other thread is spawned. Returns
-/// true when XWayland is used.
+/// true when XWayland is used. Processes started by Flair get the variable
+/// back (`give_session_env`).
 pub fn prefer_xwayland() -> bool {
+    let Some(display) = std::env::var_os("WAYLAND_DISPLAY") else {
+        return false;
+    };
     if !cfg!(target_os = "linux")
-        || std::env::var_os("WAYLAND_DISPLAY").is_none()
         || std::env::var_os("DISPLAY").is_none()
         || std::env::var_os("FLAIR_NATIVE_WAYLAND").is_some_and(|v| v != "0")
     {
         return false;
     }
-    WAYLAND_SESSION.store(true, Ordering::Release);
+    let _ = WAYLAND_DISPLAY.set(display);
     // SAFETY: `remove_var` is only unsound when other threads read or write
     // the environment concurrently. This is called from `main` before the UI,
     // logging or any worker thread is started (documented contract above).
@@ -37,8 +42,17 @@ pub fn prefer_xwayland() -> bool {
 /// through XWayland (`prefer_xwayland`).
 pub fn is_wayland_session() -> bool {
     cfg!(target_os = "linux")
-        && (WAYLAND_SESSION.load(Ordering::Acquire)
-            || std::env::var_os("WAYLAND_DISPLAY").is_some())
+        && (WAYLAND_DISPLAY.get().is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some())
+}
+
+/// Gives a process started by Flair the session's `WAYLAND_DISPLAY` back:
+/// apps opened from Flair belong to the Wayland session, and Flair restarted
+/// by an update must see it too (otherwise it took the session for X11 and
+/// grabbed its shortcut there, where it only works over X11 windows).
+pub fn give_session_env(command: &mut std::process::Command) {
+    if let Some(display) = WAYLAND_DISPLAY.get() {
+        command.env("WAYLAND_DISPLAY", display);
+    }
 }
 
 /// Work area of a screen, in physical pixels, with its scale factor.
