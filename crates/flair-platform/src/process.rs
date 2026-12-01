@@ -92,7 +92,9 @@ mod imp {
     }
 
     pub fn spawn_detached(exe: &Path, args: &[&str]) -> std::io::Result<()> {
-        Command::new(exe)
+        let mut command = Command::new(exe);
+        crate::window::give_session_env(&mut command);
+        command
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

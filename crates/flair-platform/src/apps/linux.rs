@@ -359,6 +359,7 @@ fn terminal_command() -> Option<Vec<String>> {
 /// standard streams; the child is reaped by a short-lived thread.
 fn spawn_detached(mut cmd: Command) -> std::io::Result<()> {
     use std::os::unix::process::CommandExt;
+    crate::window::give_session_env(&mut cmd);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

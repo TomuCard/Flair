@@ -59,7 +59,9 @@ mod imp {
     use std::process::{Command, Stdio};
 
     pub fn open_path(path: &Path) -> std::io::Result<()> {
-        let mut child = Command::new("xdg-open")
+        let mut command = Command::new("xdg-open");
+        crate::window::give_session_env(&mut command);
+        let mut child = command
             .arg(path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
