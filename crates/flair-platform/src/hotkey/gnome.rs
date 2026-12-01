@@ -36,6 +36,58 @@ pub fn available() -> bool {
     gnome && gsettings(&["get", MEDIA_KEYS, "custom-keybindings"]).is_some()
 }
 
+/// GNOME's key repeat settings; `None` outside GNOME or when unreadable.
+pub fn key_repeat() -> Option<KeyRepeat> {
+    let gnome = std::env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|d| d.split(':').any(|part| part.eq_ignore_ascii_case("gnome")));
+    if !gnome {
+        return None;
+    }
+    parse_key_repeat(&gsettings(&[
+        "list-recursively",
+        "org.gnome.desktop.peripherals.keyboard",
+    ])?)
+}
+
+/// Key repeat of the desktop: the first repeat comes `delay` after the press,
+/// the next ones every `interval`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyRepeat {
+    Off,
+    On {
+        delay: std::time::Duration,
+        interval: std::time::Duration,
+    },
+}
+
+/// `gsettings list-recursively org.gnome.desktop.peripherals.keyboard`.
+fn parse_key_repeat(listing: &str) -> Option<KeyRepeat> {
+    // Lines like `org.gnome.desktop.peripherals.keyboard delay uint32 500`.
+    let value = |key: &str| {
+        listing.lines().find_map(|line| {
+            let mut parts = line.split_whitespace().skip(1);
+            if parts.next()? == key {
+                parts.last()
+            } else {
+                None
+            }
+        })
+    };
+    if value("repeat")? == "false" {
+        return Some(KeyRepeat::Off);
+    }
+    let ms = |key: &str| {
+        value(key)?
+            .parse::<u64>()
+            .ok()
+            .map(std::time::Duration::from_millis)
+    };
+    Some(KeyRepeat::On {
+        delay: ms("delay")?,
+        interval: ms("repeat-interval")?,
+    })
+}
+
 /// `Alt+Space` → `<Alt>space`.
 pub fn accelerator(hotkey: &Hotkey) -> String {
     let mut accel = String::new();
@@ -345,6 +397,25 @@ mod tests {
         assert_eq!(a("Alt+Space"), "<Alt>space");
         assert_eq!(a("Ctrl+Shift+K"), "<Control><Shift>k");
         assert_eq!(a("Super+Enter"), "<Super>Return");
+    }
+
+    #[test]
+    fn key_repeat_is_read() {
+        let schema = "org.gnome.desktop.peripherals.keyboard";
+        let listing = format!(
+            "{schema} delay uint32 500\n{schema} numlock-state false\n\
+             {schema} repeat true\n{schema} repeat-interval uint32 30\n"
+        );
+        assert_eq!(
+            parse_key_repeat(&listing),
+            Some(KeyRepeat::On {
+                delay: std::time::Duration::from_millis(500),
+                interval: std::time::Duration::from_millis(30),
+            })
+        );
+        let off = listing.replace("repeat true", "repeat false");
+        assert_eq!(parse_key_repeat(&off), Some(KeyRepeat::Off));
+        assert_eq!(parse_key_repeat(""), None);
     }
 
     #[test]

@@ -61,5 +61,6 @@ zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
 libc = "0.2.191"
 ksni.workspace = true
 rfd.workspace = true
-tokio.workspace = true
+# `time`: telling the shortcut's first key repeat from a press (portal).
+tokio = { workspace = true, features = ["time"] }
 x11rb.workspace = true
