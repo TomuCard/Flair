@@ -13,6 +13,7 @@ use iced::widget::{
 };
 use iced::{Element, Fill, Font, Length, Padding, alignment, window};
 
+use super::key_guard::key_guard;
 use super::{Flair, INPUT_ID, LIST_ID, Message};
 use crate::assets;
 use crate::design;
@@ -104,6 +105,8 @@ impl Flair {
             .font(INTER)
             .padding(0)
             .style(move |_, _| p.input());
+        // Always wrapped (the guard adds no state), so the field keeps its focus.
+        let input = key_guard(input, self.held_key.clone(), Message::ShortcutKeyReleased);
 
         let field = container(
             row![logo, input]

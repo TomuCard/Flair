@@ -4,6 +4,7 @@
 //! thread. Each query has a sequence number; late answers to an older query
 //! are dropped, and starting a new query cancels the previous one.
 
+mod key_guard;
 mod screens;
 mod view;
 
@@ -93,6 +94,9 @@ pub struct Flair {
     selected: usize,
     hovered: Option<usize>,
     ctrl_held: bool,
+    /// Key of the global shortcut that just showed the window, ignored until
+    /// released (see `key_guard`).
+    held_key: Option<Key>,
     /// Configuration and shortcut problems, shown when the field is empty.
     notices: Vec<ResultItem>,
     /// Information rows (statistics), shown instead of the notices until hidden.
@@ -118,6 +122,8 @@ pub enum Message {
     Results(u64, Vec<ResultItem>),
     Key(Key, Physical, Modifiers),
     ModifiersChanged(Modifiers),
+    /// The shortcut's key, held since the show, was released.
+    ShortcutKeyReleased,
     WindowFocused,
     WindowUnfocused,
     Scrolled(f32),
@@ -239,6 +245,7 @@ impl Flair {
             selected: 0,
             hovered: None,
             ctrl_held: false,
+            held_key: None,
             notices,
             info_rows: messages,
             show_requested: None,
@@ -354,7 +361,22 @@ impl Flair {
                 self.dev.shot_pending = self.dev.screenshot.is_some();
                 Task::batch([self.resize(), self.scroll_to(0.0)])
             }
-            Message::Key(key, physical, modifiers) => self.on_key(&key, physical, modifiers),
+            Message::Key(key, physical, modifiers) => {
+                if let Some(held) = &self.held_key {
+                    if key_guard::same_key(&key, held) {
+                        return Task::none(); // repeat of the shortcut's key
+                    }
+                    // Another key: X only repeats the last key pressed.
+                    if !key_guard::is_modifier(&key) {
+                        self.held_key = None;
+                    }
+                }
+                self.on_key(&key, physical, modifiers)
+            }
+            Message::ShortcutKeyReleased => {
+                self.held_key = None;
+                Task::none()
+            }
             Message::ModifiersChanged(modifiers) => {
                 self.ctrl_held = modifiers.control();
                 Task::none()
@@ -425,6 +447,9 @@ impl Flair {
                 if self.visible {
                     self.hide()
                 } else {
+                    // Shortcut (directly or through `flair --toggle`): its key
+                    // is probably still down.
+                    self.held_key = key_guard::shortcut_key(&self.config.hotkey);
                     self.show()
                 }
             }
@@ -455,7 +480,8 @@ impl Flair {
 
     fn on_tray(&mut self, action: TrayAction) -> Task<Message> {
         match action {
-            TrayAction::Toggle => self.on_external(External::Toggle),
+            TrayAction::Toggle if self.visible => self.hide(),
+            TrayAction::Toggle => self.show(),
             TrayAction::Show => self.show(),
             TrayAction::OpenConfig => {
                 open(&self.config_path);
@@ -928,6 +954,7 @@ impl Flair {
         }
         self.hovered = None;
         self.ctrl_held = false;
+        self.held_key = None;
         self.pending_confirm = None;
         self.end_preview();
         self.schedule_release();
@@ -1674,6 +1701,44 @@ mod tests {
         assert!(app.visible);
         let _ = app.update(Message::External(External::Show));
         assert!(app.visible, "show on a visible window keeps it");
+    }
+
+    #[test]
+    fn the_shortcut_key_is_ignored_until_released() {
+        let space = || Key::Named(Named::Space);
+        let mut app = app();
+        app.config.hotkey = "Alt+Space".into();
+        let _ = app.update(Message::External(External::Toggle));
+        let _ = app.update(Message::External(External::Toggle));
+        assert!(app.visible);
+        assert_eq!(app.held_key, Some(space()), "shown by the shortcut");
+
+        // Its repeats and the modifiers still down keep it ignored.
+        named(&mut app, Named::Space, Code::Space);
+        named(&mut app, Named::Alt, Code::AltLeft);
+        assert_eq!(app.held_key, Some(space()));
+        let _ = app.update(Message::ShortcutKeyReleased);
+        assert_eq!(app.held_key, None);
+
+        // Another key ends it too (X only repeats the last key pressed).
+        let _ = app.update(Message::External(External::Toggle));
+        let _ = app.update(Message::External(External::Toggle));
+        press(
+            &mut app,
+            Key::Character("f".into()),
+            Code::KeyF,
+            Modifiers::empty(),
+        );
+        assert_eq!(app.held_key, None);
+
+        // Hiding ends it; the tray menu holds no key.
+        let _ = app.update(Message::External(External::Toggle));
+        let _ = app.update(Message::External(External::Toggle));
+        let _ = app.update(Message::External(External::Toggle));
+        assert_eq!(app.held_key, None);
+        let _ = app.update(Message::External(External::Tray(TrayAction::Toggle)));
+        assert!(app.visible);
+        assert_eq!(app.held_key, None);
     }
 
     #[test]

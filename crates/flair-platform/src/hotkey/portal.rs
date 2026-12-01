@@ -1,17 +1,19 @@
 //! Wayland: the XDG GlobalShortcuts portal (GNOME 48+, KDE Plasma 5.27+,
 //! Hyprland…). Applications cannot grab keys there: Flair asks the desktop to
 //! bind its shortcut (the desktop may show a confirmation and let the user
-//! choose another key), then listens to the `Activated` signal. The D-Bus
-//! task sleeps until a signal arrives.
+//! choose another key), then listens to the `Activated` and `Deactivated`
+//! signals. The D-Bus task sleeps until a signal arrives.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use flair_core::settings::Hotkey;
 use futures_lite::StreamExt;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
+use super::gnome::KeyRepeat;
 use super::{Callback, HotkeyError, keysym};
 
 const DESTINATION: &str = "org.freedesktop.portal.Desktop";
@@ -84,6 +86,7 @@ async fn bind(
     hotkey: Hotkey,
     description: String,
     on_press: Callback,
+    repeat: Option<(Duration, Duration)>,
     stop: Arc<AtomicBool>,
 ) -> zbus::Result<()> {
     let connection = zbus::Connection::session().await?;
@@ -127,12 +130,41 @@ async fn bind(
     }
     tracing::info!(trigger = %preferred, "global shortcut bound through the portal");
 
-    // 3. Presses.
-    let mut activated = portal.receive_signal("Activated").await?;
-    while let Some(message) = activated.next().await {
+    // 3. Presses (`Activated`) and releases (`Deactivated`).
+    let mut presses = Presses::new(repeat);
+    let mut signals = portal.receive_all_signals().await?;
+    loop {
+        // A press waiting to be told from the first key repeat.
+        let next = match presses.deadline() {
+            Some(deadline) => {
+                let deadline = tokio::time::Instant::from_std(deadline);
+                match tokio::time::timeout_at(deadline, signals.next()).await {
+                    Ok(next) => next,
+                    Err(_) => {
+                        if presses.expired(Instant::now()) {
+                            on_press();
+                        }
+                        continue;
+                    }
+                }
+            }
+            None => signals.next().await,
+        };
+        let Some(message) = next else {
+            break;
+        };
         if stop.load(Ordering::Acquire) {
             break;
         }
+        if presses.expired(Instant::now()) {
+            on_press();
+        }
+        let header = message.header();
+        let pressed = match header.member().map(|m| m.as_str()) {
+            Some("Activated") => true,
+            Some("Deactivated") => false,
+            _ => continue,
+        };
         let Ok((from, id, _time, _options)) =
             message
                 .body()
@@ -140,11 +172,110 @@ async fn bind(
         else {
             continue;
         };
-        if from == session && id == SHORTCUT_ID {
+        if from != session || id != SHORTCUT_ID {
+            continue;
+        }
+        let toggle = if pressed {
+            presses.pressed(Instant::now())
+        } else {
+            presses.released()
+        };
+        if toggle {
             on_press();
         }
     }
     Ok(())
+}
+
+/// Tells real presses from key repeats.
+///
+/// GNOME sends `Activated` again on every key repeat while the shortcut is
+/// held, which made the window flicker. It sends `Deactivated` only when the
+/// key is released while the modifiers are still down: released after `Alt`,
+/// `Space` ends the shortcut without any signal. Without a `Deactivated`
+/// since the previous `Activated`:
+/// - one coming within `interval` of it is a repeat (nobody presses a key
+///   twice in 100 ms);
+/// - one coming about `delay` after it may be the first repeat, or the user
+///   pressing again at that pace: it waits `interval`, and only counts as a
+///   press when no repeat follows.
+struct Presses {
+    /// `(delay, interval)`; `None`: the desktop does not repeat keys.
+    repeat: Option<(Duration, Duration)>,
+    /// Last `Activated` (press or repeat) since the last `Deactivated`.
+    last: Option<Instant>,
+    /// A press that may be the first repeat, applied at this time unless a
+    /// repeat comes first.
+    pending: Option<Instant>,
+}
+
+/// Key repeat assumed when the desktop's is unknown (GNOME's default delay;
+/// the margins below also cover KDE's 600 ms).
+const DEFAULT_REPEAT: (Duration, Duration) =
+    (Duration::from_millis(500), Duration::from_millis(30));
+/// Timer and D-Bus latency around the expected time of a repeat.
+const EARLY: Duration = Duration::from_millis(100);
+const LATE: Duration = Duration::from_millis(200);
+/// Latency allowed between two repeats, on top of `interval`.
+const NEXT: Duration = Duration::from_millis(70);
+
+impl Presses {
+    fn new(repeat: Option<(Duration, Duration)>) -> Self {
+        Self {
+            repeat,
+            last: None,
+            pending: None,
+        }
+    }
+
+    /// An `Activated`: true when it toggles the window now.
+    fn pressed(&mut self, now: Instant) -> bool {
+        let previous = self.last.replace(now);
+        let (Some((delay, interval)), Some(previous)) = (self.repeat, previous) else {
+            return true;
+        };
+        let gap = now.saturating_duration_since(previous);
+        if gap <= interval + NEXT {
+            // A repeat; a pending press before it was the first one.
+            self.pending = None;
+            false
+        } else if gap + EARLY >= delay && gap <= delay + LATE {
+            self.pending = Some(now + interval + NEXT);
+            false
+        } else {
+            true
+        }
+    }
+
+    /// A `Deactivated`: true when it applies a pending press (released before
+    /// any repeat, so it was a real press).
+    fn released(&mut self) -> bool {
+        self.last = None;
+        self.pending.take().is_some()
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.pending
+    }
+
+    /// True when a pending press is due: no repeat followed it.
+    fn expired(&mut self, now: Instant) -> bool {
+        if self.pending.is_some_and(|due| now >= due) {
+            self.pending = None;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// The desktop's key repeat: GNOME's settings, or a usual one.
+fn key_repeat() -> Option<(Duration, Duration)> {
+    match super::gnome::key_repeat() {
+        Some(KeyRepeat::Off) => None,
+        Some(KeyRepeat::On { delay, interval }) => Some((delay, interval)),
+        None => Some(DEFAULT_REPEAT),
+    }
 }
 
 /// True when the desktop offers the GlobalShortcuts portal.
@@ -170,16 +301,15 @@ pub fn register(
     runtime.spawn(async move {
         let _ = tx.send(available().await);
     });
-    let present = rx
-        .recv_timeout(std::time::Duration::from_millis(500))
-        .unwrap_or(false);
+    let present = rx.recv_timeout(Duration::from_millis(500)).unwrap_or(false);
     if !present {
         return Err(HotkeyError::Unsupported);
     }
     let stop = Arc::new(AtomicBool::new(false));
     let (hotkey, description, flag) = (hotkey.clone(), description.to_owned(), Arc::clone(&stop));
+    let repeat = key_repeat();
     runtime.spawn(async move {
-        if let Err(e) = bind(hotkey, description, on_press, flag).await {
+        if let Err(e) = bind(hotkey, description, on_press, repeat, flag).await {
             tracing::warn!(error = %e, "global shortcut portal");
         }
     });
@@ -197,5 +327,82 @@ mod tests {
         assert_eq!(t("Ctrl+Shift+K"), "CTRL+SHIFT+k");
         assert_eq!(t("Super+Enter"), "LOGO+Return");
         assert_eq!(t("F12"), "F12");
+    }
+
+    /// Feeds `(ms, activated)` signals (`false`: `Deactivated`); returns when
+    /// the window toggled (ms), driving the deadlines like the D-Bus loop.
+    fn presses(repeat: Option<(Duration, Duration)>, signals: &[(u64, bool)]) -> Vec<u64> {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut presses = Presses::new(repeat);
+        let mut toggled = Vec::new();
+        let expire = |presses: &mut Presses, toggled: &mut Vec<u64>, ms: u64| {
+            if let Some(due) = presses.deadline()
+                && presses.expired(at(ms))
+            {
+                toggled.push(u64::try_from((due - start).as_millis()).unwrap_or(u64::MAX));
+            }
+        };
+        for &(ms, activated) in signals {
+            expire(&mut presses, &mut toggled, ms);
+            let toggle = if activated {
+                presses.pressed(at(ms))
+            } else {
+                presses.released()
+            };
+            if toggle {
+                toggled.push(ms);
+            }
+        }
+        expire(&mut presses, &mut toggled, u64::from(u32::MAX));
+        toggled
+    }
+
+    const fn press(ms: u64) -> (u64, bool) {
+        (ms, true)
+    }
+
+    const fn release(ms: u64) -> (u64, bool) {
+        (ms, false)
+    }
+
+    #[test]
+    fn a_held_shortcut_toggles_once() {
+        // Held 1 s (measured on GNOME 50): a repeat after 496 ms, then every
+        // 30 ms, and `Deactivated` with the last one.
+        let mut held = vec![press(0)];
+        held.extend((0..30).map(|i| press(496 + 30 * i)));
+        held.push(release(1366));
+        assert_eq!(presses(Some(DEFAULT_REPEAT), &held), vec![0]);
+        held.push(press(2000));
+        assert_eq!(presses(Some(DEFAULT_REPEAT), &held), vec![0, 2000]);
+    }
+
+    #[test]
+    fn a_press_at_the_pace_of_the_first_repeat_is_kept() {
+        let repeat = Some(DEFAULT_REPEAT);
+        // Measured: `Alt` released first (no `Deactivated`), pressed again
+        // 658 ms later. Applied once no repeat followed, or on its release.
+        assert_eq!(presses(repeat, &[press(0), press(658)]), vec![0, 758]);
+        assert_eq!(
+            presses(repeat, &[press(0), press(658), release(751)]),
+            vec![0, 751]
+        );
+    }
+
+    #[test]
+    fn real_presses_are_kept() {
+        let repeat = Some(DEFAULT_REPEAT);
+        // Released after `Alt`: no `Deactivated` in between.
+        assert_eq!(presses(repeat, &[press(0), press(300)]), vec![0, 300]);
+        assert_eq!(presses(repeat, &[press(0), press(900)]), vec![0, 900]);
+        // Released before `Alt`: `Deactivated`, whatever the pace.
+        let tapped = [press(0), release(80), press(500), release(580)];
+        assert_eq!(presses(repeat, &tapped), vec![0, 500]);
+        let quick = [press(0), release(80), press(130)];
+        assert_eq!(presses(repeat, &quick), vec![0, 130]);
+        // No key repeat on this desktop: every press counts.
+        let all = [press(0), press(500), press(530)];
+        assert_eq!(presses(None, &all), vec![0, 500, 530]);
     }
 }

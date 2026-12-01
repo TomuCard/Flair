@@ -35,8 +35,9 @@ tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 # Only the features Flair uses: both renderers (GPU and software), SVG icons,
 # pixel icons (already decoded: no image codecs),
-# X11 and Wayland, thread pool to run searches off the UI thread.
-iced = { workspace = true, features = ["wgpu", "tiny-skia", "svg", "image-without-codecs", "crisp", "web-colors", "thread-pool", "x11", "wayland"] }
+# X11 and Wayland, thread pool to run searches off the UI thread, custom
+# widgets (`advanced`: the shortcut key guard around the field).
+iced = { workspace = true, features = ["advanced", "wgpu", "tiny-skia", "svg", "image-without-codecs", "crisp", "web-colors", "thread-pool", "x11", "wayland"] }
 
 [dev-dependencies]
 flair-core = { workspace = true, features = ["test-support"] }
