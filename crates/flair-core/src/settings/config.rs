@@ -271,7 +271,7 @@ pub struct UpdateConfig {
 impl Default for UpdateConfig {
     fn default() -> Self {
         Self {
-            channel: UpdateChannel::Main,
+            channel: UpdateChannel::Stable,
             auto_check: true,
         }
     }

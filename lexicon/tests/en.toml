@@ -687,3 +687,10 @@ id = "temperature-letters"
 input = "32 f to c"
 expect = "0 °C"
 expect_fr = "0 °C"
+
+# Acceptance criteria of PROMPT.md (section 13).
+[[case]]
+id = "days-short-alone"
+input = "4d"
+expect = "4 days"
+expect_fr = "4 jours"

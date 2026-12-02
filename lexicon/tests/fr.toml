@@ -691,3 +691,16 @@ id = "height"
 input = "1m80 en cm"
 expect = "180 cm"
 twin = false
+
+# Acceptance criteria of PROMPT.md (section 13).
+[[case]]
+id = "hex-acceptance"
+input = "255 en hex"
+expect = "0xff"
+twin = false
+
+[[case]]
+id = "days-short-alone"
+input = "4j"
+expect = "4 days"
+expect_fr = "4 jours"
