@@ -138,13 +138,7 @@ pub fn read_folder(dir: &Path, rules: &Rules) -> Vec<(String, bool)> {
         let Ok(kind) = entry.file_type() else {
             continue;
         };
-        // Attributes are free under Windows (read with the folder), and only
-        // needed there (hidden attribute).
-        let metadata = if cfg!(windows) {
-            entry.metadata().ok()
-        } else {
-            None
-        };
+        let metadata = flair_platform::fs::hidden_metadata(&entry);
         if rules.excluded(dir, &name, metadata.as_ref()) {
             continue;
         }
