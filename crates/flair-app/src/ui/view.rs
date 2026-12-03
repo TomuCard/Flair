@@ -11,8 +11,9 @@ use iced::widget::{
     Id, column, container, image, mouse_area, rich_text, row, scrollable, space, span, svg, text,
     text_input,
 };
-use iced::{Element, Fill, Font, Length, Padding, alignment, window};
+use iced::{Color, Element, Fill, Font, Length, Padding, alignment, mouse, window};
 
+use super::fit;
 use super::key_guard::key_guard;
 use super::{Flair, INPUT_ID, LIST_ID, Message};
 use crate::assets;
@@ -31,7 +32,7 @@ impl IconHandles {
     }
 
     /// Keeps the handles of the icons in `items`, creating missing ones.
-    pub fn update(&mut self, items: &[ResultItem]) {
+    pub fn update<'a>(&mut self, items: impl IntoIterator<Item = &'a ResultItem>) {
         let mut next = HashMap::new();
         for item in items {
             if let IconSource::Rgba {
@@ -122,12 +123,14 @@ impl Flair {
         .center_y(design::INPUT_HEIGHT);
 
         let rows = self.rows();
+        let separator = container(space())
+            .width(Fill)
+            .height(design::SEPARATOR_HEIGHT)
+            .style(move |_| p.separator());
         let mut content = column![field];
-        if !rows.is_empty() {
-            let separator = container(space())
-                .width(Fill)
-                .height(design::SEPARATOR_HEIGHT)
-                .style(move |_| p.separator());
+        if self.favorites_shown() {
+            content = content.push(separator).push(self.favorites_bar(p));
+        } else if !rows.is_empty() {
             let list = column(
                 rows.iter()
                     .enumerate()
@@ -160,6 +163,105 @@ impl Flair {
             .into()
     }
 
+    /// Icon of a result: the real app icon in its colors, otherwise a
+    /// monochrome one tinted with `color`.
+    fn icon<'a>(&self, item: &ResultItem, size: f32, color: Color) -> Element<'a, Message> {
+        match self.icon_handles.get(&item.icon) {
+            Some(handle) => image(handle.clone()).width(size).height(size).into(),
+            None => {
+                let handle = match &item.icon {
+                    IconSource::Builtin(icon) => assets::builtin(*icon),
+                    _ => assets::builtin(BuiltinIcon::App),
+                };
+                svg(handle)
+                    .width(size)
+                    .height(size)
+                    .style(move |_, _| Palette::tint(color))
+                    .into()
+            }
+        }
+    }
+
+    /// The favorite apps in a row of icons, like a taskbar, with the name of
+    /// the one pointed at or selected on the right.
+    fn favorites_bar(&self, p: Palette) -> Element<'_, Message> {
+        let height = design::FAVORITES_BAR_HEIGHT;
+        if self.favorite_items.is_empty() {
+            let hint = text(self.i18n.t("favorites-empty"))
+                .size(design::HINT_SIZE)
+                .font(INTER)
+                .color(p.text_secondary);
+            return container(hint)
+                .padding(Padding::ZERO.left(design::LIST_PADDING + design::ROW_PADDING))
+                .width(Fill)
+                .height(height)
+                .center_y(Length::Fixed(height))
+                .into();
+        }
+
+        let cells = self.favorite_items.iter().enumerate().map(|(i, item)| {
+            let selected = self.favorite_selected == Some(i);
+            let hovered = self.favorite_hovered == Some(i);
+            let cell = container(self.icon(item, design::FAVORITE_ICON_SIZE, p.text_secondary))
+                .center(Length::Fixed(design::FAVORITE_CELL))
+                .style(move |_| p.row(selected, hovered));
+            mouse_area(cell)
+                .on_press(Message::LaunchFavorite(i))
+                .on_enter(Message::FavoriteHover(Some(i)))
+                .on_exit(Message::FavoriteHover(None))
+                .interaction(mouse::Interaction::Pointer)
+                .into()
+        });
+        let mut bar = row![row(cells).spacing(design::FAVORITE_GAP)]
+            .spacing(design::ROW_GAP)
+            .align_y(alignment::Vertical::Center);
+
+        let shown = self.favorite_hovered.or(self.favorite_selected);
+        if let Some(item) = shown.and_then(|i| self.favorite_items.get(i)) {
+            // `↵ Ouvrir` once selected with the keyboard, always on one line;
+            // the name is shortened to what is left (`Advanced Network Co…`).
+            let hint = self
+                .favorite_selected
+                .and(item.primary_action())
+                .map(|action| format!("↵ {}", self.i18n.t(action.label_id())));
+            let mut room = design::favorites_label_width(self.favorite_items.len());
+            if let Some(hint) = &hint {
+                room -= design::ROW_GAP + fit::width(hint, INTER, design::HINT_SIZE);
+            }
+            let name = fit::ellipsize(&item.title, INTER_MEDIUM, design::TITLE_SIZE, room);
+            let mut label = row![
+                text(name)
+                    .size(design::TITLE_SIZE)
+                    .font(INTER_MEDIUM)
+                    .color(p.text)
+                    .wrapping(Wrapping::None)
+            ]
+            .spacing(design::ROW_GAP)
+            .align_y(alignment::Vertical::Center);
+            if let Some(hint) = hint {
+                label = label.push(
+                    text(hint)
+                        .size(design::HINT_SIZE)
+                        .font(INTER)
+                        .color(p.text_secondary)
+                        .wrapping(Wrapping::None),
+                );
+            }
+            bar = bar.push(
+                container(label)
+                    .width(Fill)
+                    .padding(Padding::ZERO.right(design::ROW_PADDING))
+                    .align_x(alignment::Horizontal::Right)
+                    .clip(true),
+            );
+        }
+        container(bar)
+            .padding(design::LIST_PADDING)
+            .width(Fill)
+            .height(height)
+            .into()
+    }
+
     fn row<'a>(&'a self, index: usize, item: &'a ResultItem, p: Palette) -> Element<'a, Message> {
         let selected = index == self.selected;
         let hovered = self.hovered == Some(index);
@@ -170,24 +272,7 @@ impl Flair {
         } else {
             p.text_secondary
         };
-        let icon: Element<'a, Message> = match self.icon_handles.get(&item.icon) {
-            // Real app icons keep their colors.
-            Some(handle) => image(handle.clone())
-                .width(design::ICON_SIZE)
-                .height(design::ICON_SIZE)
-                .into(),
-            None => {
-                let handle = match &item.icon {
-                    IconSource::Builtin(icon) => assets::builtin(*icon),
-                    _ => assets::builtin(BuiltinIcon::App),
-                };
-                svg(handle)
-                    .width(design::ICON_SIZE)
-                    .height(design::ICON_SIZE)
-                    .style(move |_, _| Palette::tint(icon_color))
-                    .into()
-            }
-        };
+        let icon = self.icon(item, design::ICON_SIZE, icon_color);
 
         let mut texts = column![title(item, p)];
         if let Some(subtitle) = &item.subtitle {
@@ -207,8 +292,22 @@ impl Flair {
             .spacing(design::ROW_GAP)
             .align_y(alignment::Vertical::Center);
 
-        // `↵ Ouvrir` on the selected row only.
-        if selected && let Some(action) = item.primary_action() {
+        // Just after `Ctrl+F`, a short confirmation instead of `↵ Ouvrir`.
+        let flash = self.favorite_flash.as_ref().filter(|f| f.id == item.id);
+        if let Some(flash) = flash {
+            let (key, color) = if flash.added {
+                ("favorite-added", p.accent)
+            } else {
+                ("favorite-removed", p.text_secondary)
+            };
+            line = line.push(
+                text(self.i18n.t(key))
+                    .size(design::HINT_SIZE)
+                    .font(INTER_MEDIUM)
+                    .color(color),
+            );
+        } else if selected && let Some(action) = item.primary_action() {
+            // `↵ Ouvrir` on the selected row only.
             line = line.push(
                 text(format!("↵ {}", self.i18n.t(action.label_id())))
                     .size(design::HINT_SIZE)

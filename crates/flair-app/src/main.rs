@@ -117,6 +117,10 @@ struct Cli {
     /// Development: save a PNG screenshot of the window to this file, then quit.
     #[arg(long, hide = true)]
     dev_screenshot: Option<PathBuf>,
+
+    /// Development: open the favorites bar once the window is shown.
+    #[arg(long, hide = true)]
+    dev_favorites: bool,
 }
 
 /// `flair --version` output (clap needs a `'static` string).
@@ -318,7 +322,10 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
         dev: ui::Dev {
             query: cli.dev_query,
             screenshot: cli.dev_screenshot,
+            favorites: cli.dev_favorites,
             shot_pending: false,
+            awaiting_results: false,
+            ready: false,
         },
         start_visible: dev || !cli.background || cli.after_update,
         wayland_hint: !dev && first_wayland_start(paths),

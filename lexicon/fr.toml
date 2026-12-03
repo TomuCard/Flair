@@ -706,6 +706,7 @@ sense = "unit:CHF"
 
 [commands]
 help = ["aide"]
+shortcuts = ["raccourcis", "raccourcis clavier", "touches"]
 language = ["langue", "langues"]
 config = ["réglages", "réglage", "paramètres", "préférences"]
 theme = ["thème", "thèmes"]

@@ -17,6 +17,7 @@
 
 pub mod help;
 pub mod settings;
+pub mod shortcuts;
 pub mod theme;
 
 use flair_core::command_words::CommandWords;
@@ -145,6 +146,7 @@ pub const CATALOG: &[Command] = &[
         Run::System(SystemCommand::EmptyTrash),
     ),
     cmd("help", Category::Flair, Run::Args),
+    cmd("shortcuts", Category::Flair, Run::Args),
     cmd("stats", Category::Flair, Run::Action),
     cmd("logs", Category::Flair, Run::Action),
     cmd("update", Category::Flair, Run::Args),
@@ -379,8 +381,10 @@ pub fn rows(text: &str, cx: &Context<'_>) -> Vec<Row> {
                 out.push(command_row(c, cx));
             }
         }
-        if let Some(c) = find("help") {
-            out.push(command_row(c, cx));
+        for c in ["help", "shortcuts"].into_iter().filter_map(find) {
+            if cx.available(c) {
+                out.push(command_row(c, cx));
+            }
         }
         return out;
     }
@@ -414,6 +418,7 @@ fn command_rows(c: &Command, rest: &str, cx: &Context<'_>) -> Vec<Row> {
         Run::Setting(key) => settings::setting_command(c, key, rest, cx),
         Run::Args => match c.id {
             "help" => help::rows(rest, cx),
+            "shortcuts" => shortcuts::rows(rest, cx),
             "config" => settings::config(rest, cx),
             "language" => settings::language(rest, cx),
             "files" => settings::files(rest, cx),
@@ -560,7 +565,8 @@ pub mod tests {
             let r = rows("transp", cx);
             assert_eq!(r[0].completion.as_deref(), Some("> transparence "));
             let r = rows("", cx);
-            assert_eq!(r.last().map(|r| r.item.id.as_str()), Some("cmd:help"));
+            let last: Vec<&str> = r.iter().rev().take(2).map(|r| r.item.id.as_str()).collect();
+            assert_eq!(last, ["cmd:shortcuts", "cmd:help"]);
         });
         with(&["fr", "en"], Lang::En, |cx| {
             assert_eq!(rows("verr", cx)[0].completion.as_deref(), Some("> lock"));

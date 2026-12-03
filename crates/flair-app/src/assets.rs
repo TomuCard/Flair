@@ -43,6 +43,7 @@ svg_handle!(POWER, "../../../assets/ui-icons/power.svg");
 svg_handle!(RESTART, "../../../assets/ui-icons/rotate-ccw.svg");
 svg_handle!(LOG_OUT, "../../../assets/ui-icons/log-out.svg");
 svg_handle!(TRASH, "../../../assets/ui-icons/trash-2.svg");
+svg_handle!(KEYBOARD, "../../../assets/ui-icons/keyboard.svg");
 
 /// The Flair logo (≥ 20 px version), shown in the search field.
 pub fn logo() -> svg::Handle {
@@ -65,6 +66,7 @@ pub fn builtin(icon: BuiltinIcon) -> svg::Handle {
         BuiltinIcon::Restart => &RESTART,
         BuiltinIcon::LogOut => &LOG_OUT,
         BuiltinIcon::Trash => &TRASH,
+        BuiltinIcon::Keyboard => &KEYBOARD,
     };
     (*handle).clone()
 }

@@ -15,6 +15,14 @@ Launcher clavier façon Spotlight / Raycast / PowerToys Run, en Rust, pour **Win
 - **Mise à jour à chaud** : les dossiers sources sont surveillés (`notify`) ; un changement relance l'indexation après 2 s de calme. « Réindexer » dans l'icône de notification force un nouveau parcours.
 - **Classement** : `nucleo-matcher` (accents et casse ignorés), bonus si la requête est le début du nom, d'un mot ou des initiales (`vsc` → **V**isual **S**tudio **C**ode), applications avant fichiers à score égal, et **frecency** : chaque lancement est enregistré dans `frecency.json` (nombre et date du dernier usage, inclus dans les exports `.flair`), et ce qui est lancé souvent et récemment remonte. Les correspondances trop dispersées (`calc` dans « Lo**c**al Security Poli**c**y ») sont écartées.
 
+### Barre de favoris
+
+Jusqu'à 10 applications, en icônes côte à côte comme une barre des tâches. Cachée par défaut, elle apparaît sous le champ quand rien n'est listé (champ vide, ou aucun résultat) :
+- **à la souris** : en passant le pointeur sur la fenêtre (s'il y a au moins un favori). Un clic lance l'application ; le nom de celle survolée s'affiche à droite ;
+- **au clavier** : `↓` (ou `←` / `→` dans un champ vide) l'ouvre, `←` / `→` choisissent, `Entrée` lance (`Ctrl+Entrée` : en administrateur), `Ctrl+←` / `Ctrl+→` déplacent le favori choisi, `↑` ou `Échap` la referment ; `Ctrl+1…9` lancent le favori correspondant dès qu'elle est affichée. Taper du texte la referme.
+
+**Ajouter ou retirer** : `Ctrl+F` sur une application de la liste (un second `Ctrl+F` la retire), ou `Ctrl+F` sur le favori choisi dans la barre. Les favoris sont dans `favorites.json` (dossier de données), dans l'ordre de la barre, et partent dans les exports `.flair`. Une application désinstallée disparaît de la barre.
+
 ## Fichiers
 
 On tape une partie du nom (`rapport`, `facture 2025`, `ete mer` pour `été à la mer.jpg`) : les fichiers et dossiers de l'index s'affichent avec leur dossier en sous-titre (`~/Documents/Projets`). `Entrée` ouvre avec l'application par défaut, `Ctrl+Entrée` ouvre le dossier qui le contient avec le fichier sélectionné (Explorateur ; sous Linux, le gestionnaire de fichiers via `org.freedesktop.FileManager1`, sinon le dossier), `Ctrl+C` copie le chemin.
@@ -120,7 +128,7 @@ Flair tourne en permanence en arrière-plan ; la fenêtre est cachée et réaffi
 
 ### Commandes `>`
 
-Tout ce qui se règle dans `config.toml` se règle aussi depuis Flair. `>` seul affiche les commandes les plus utiles et `> help` / `> aide` en dernier ; `> help` les liste **toutes** par catégorie (Réglages, Apparence, Langues, Recherche et fichiers, Web, Calcul, Système, Flair), avec une description et un exemple ; `> help fich` filtre ; `Entrée` sur une commande affiche sa syntaxe, `Tab` l'écrit dans le champ. L'aide est générée depuis le catalogue des commandes, les fichiers de langue et le registre des réglages (un test vérifie que chaque commande a un titre, une description et un exemple dans les deux langues, et des mots dans chaque langue).
+Tout ce qui se règle dans `config.toml` se règle aussi depuis Flair. `>` seul affiche les commandes les plus utiles, puis `> help` / `> aide` et `> raccourcis` / `> shortcuts` en dernier ; `> help` les liste **toutes** par catégorie (Réglages, Apparence, Langues, Recherche et fichiers, Web, Calcul, Système, Flair), avec une description et un exemple ; `> help fich` filtre ; `Entrée` sur une commande affiche sa syntaxe, `Tab` l'écrit dans le champ. L'aide est générée depuis le catalogue des commandes, les fichiers de langue et le registre des réglages (un test vérifie que chaque commande a un titre, une description et un exemple dans les deux langues, et des mots dans chaque langue).
 
 **Mots des commandes** : dans les fichiers de langue (`[commands]`, `[arguments]` de `lexicon/fr.toml`, `en.toml`), ils suivent donc les langues actives : avec le français désactivé, `> verrouiller` n'est plus reconnu, `> lock` l'est. `> help` / `> aide`, `> config` et `> langue` / `> language` sont aussi dans `common.toml` et marchent toujours (on peut toujours réactiver une langue). Accents et casse ignorés ; la forme la plus longue l'emporte (`> redémarrer flair` avant `> redémarrer`). **Autocomplétion** : `> con`, `> config the`, `> config theme.mode ` proposent les commandes, les réglages puis les valeurs ; `Tab` complète.
 
@@ -140,6 +148,7 @@ Tout ce qui se règle dans `config.toml` se règle aussi depuis Flair. `>` seul 
 | `> réindexer` / `> reindex` | Reparcourt les applications et les fichiers |
 | `> historique effacer` / `> history clear` | Efface l'historique des calculs et la frecency (second `Entrée`) |
 | `> statistiques` / `> stats`, `> journaux` / `> logs` | Statistiques ; ouvre le dossier des journaux |
+| `> raccourcis` / `> shortcuts` (aussi `> touches` / `> keys`) | Tous les raccourcis clavier et préfixes de recherche, par groupe (Partout, Liste, Barre de favoris, Préfixes), dans la langue de l'interface ; `> raccourcis fav` filtre. Le raccourci global et les mots-clés web sont ceux de la config ; `Entrée` sur le raccourci global écrit `> raccourci ` pour le changer |
 | `> mise à jour` / `> update` (+ `annuler` / `rollback`, `canal stable`) | Mise à jour, retour à la version précédente, canal |
 | `> exporter` / `> export`, `> importer` / `> import` | Fichier `.flair` (voir plus bas) |
 | `> redémarrer flair` / `> restart flair` | Relance Flair (proposé après un réglage appliqué au démarrage : `log_level`, `resources.renderer`) |
@@ -202,7 +211,7 @@ Chaque push sur `main` dont les tests passent publie une pré-version `X.Y.Z-mai
 
 ## Exporter et importer : fichiers `.flair`
 
-Un `.flair` est une archive ZIP de fichiers texte : `manifest.json`, `config.toml`, `themes/*.toml`, `lexicon/*.toml`, `data/history.json`, `data/frecency.json`. Jamais l'index, le cache d'icônes, les logs ni du code. Les chemins du dossier personnel sont écrits `~` pour rester valables sur un autre PC (Windows ↔ Linux).
+Un `.flair` est une archive ZIP de fichiers texte : `manifest.json`, `config.toml`, `themes/*.toml`, `lexicon/*.toml`, `data/history.json`, `data/frecency.json`, `data/favorites.json`. Jamais l'index, le cache d'icônes, les logs ni du code. Les chemins du dossier personnel sont écrits `~` pour rester valables sur un autre PC (Windows ↔ Linux).
 
 Un `.flair` n'est pas fiable par défaut : seuls les chemins attendus sont lus, un chemin absolu ou avec `..` fait refuser toute l'archive, la taille est limitée (10 Mo par fichier, 50 Mo au total une fois décompressé), chaque fichier est validé comme s'il était écrit à la main, et **rien n'est écrit avant que toute l'archive soit lue et vérifiée**. Un fichier d'une version plus récente est refusé ; un fichier plus ancien passe par les migrations.
 
