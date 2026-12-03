@@ -295,6 +295,13 @@ impl Flair {
         if archive.frecency.is_some() {
             contents.push(t("import-contents-frecency"));
         }
+        if let Some(favorites) = &archive.favorites {
+            let count = flair_core::favorites::parse(favorites).len();
+            contents.push(ta(
+                "import-contents-favorites",
+                &[("count", &count.to_string())],
+            ));
+        }
         let mut rows = vec![
             row(
                 "import:replace",
