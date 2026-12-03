@@ -1,6 +1,6 @@
 //! Version information embedded at build time (see `build.rs`).
 
-/// Full version: `0.4.0-main.57` (main channel), `0.4.0` (stable), `0.4.0-dev` (local).
+/// Full version: `0.4.0-beta.57` (beta channel), `0.4.0` (stable), `0.4.0-dev` (local).
 pub const VERSION: &str = env!("FLAIR_BUILD_VERSION");
 /// `main`, `stable` or `dev`.
 pub const CHANNEL: &str = env!("FLAIR_BUILD_CHANNEL");

@@ -3,8 +3,8 @@
 //! - on Windows targets, renders `flair.ico` from the SVG logo and embeds it
 //!   in the executable with its version information.
 //!
-//! The release workflow sets `FLAIR_VERSION` (`0.4.0-main.57`, `0.4.0`) and
-//! `FLAIR_CHANNEL` (`main`, `stable`); local builds are `<version>-dev`.
+//! The release workflow sets `FLAIR_VERSION` (`0.4.0-beta.57`, `0.4.0`) and
+//! `FLAIR_CHANNEL` (`beta`, `stable`); local builds are `<version>-dev`.
 
 use std::env;
 use std::path::{Path, PathBuf};

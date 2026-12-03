@@ -110,8 +110,8 @@ fn get_text(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
     Ok(response.body_mut().read_to_string()?)
 }
 
-/// Latest release of `channel`: `main` follows every release (pre-releases
-/// from `main` and stable versions), `stable` only tagged versions.
+/// Latest release of `channel`: `beta` follows every release (pre-releases
+/// from the `main` branch and stable versions), `stable` only tagged versions.
 pub fn latest(endpoint: &Endpoint, channel: UpdateChannel) -> Result<Release, Error> {
     let agent = endpoint.agent();
     let url = format!(
@@ -121,12 +121,12 @@ pub fn latest(endpoint: &Endpoint, channel: UpdateChannel) -> Result<Release, Er
     let releases: Vec<GithubRelease> = serde_json::from_str(&get_text(&agent, &url)?)
         .map_err(|e| Error::Network(format!("unexpected GitHub answer: {e}")))?;
     let channel_name = match channel {
-        UpdateChannel::Main => "main",
+        UpdateChannel::Beta => "beta",
         UpdateChannel::Stable => "stable",
     };
     let best = releases
         .into_iter()
-        .filter(|r| !r.draft && (channel == UpdateChannel::Main || !r.prerelease))
+        .filter(|r| !r.draft && (channel == UpdateChannel::Beta || !r.prerelease))
         .filter_map(|r| Some((Version::parse(r.tag_name.trim_start_matches('v')).ok()?, r)))
         .max_by(|(a, _), (b, _)| a.cmp(b))
         .map(|(_, r)| r)
@@ -577,12 +577,12 @@ pub mod tests {
     #[test]
     fn up_to_date() {
         let server = FakeServer::start();
-        let signed = signed_release("0.4.0-main.57", b"new");
+        let signed = signed_release("0.4.0-beta.57", b"new");
         server.publish(&signed, true);
         let release =
-            latest(&server.endpoint(&signed.public_key), UpdateChannel::Main).expect("found");
+            latest(&server.endpoint(&signed.public_key), UpdateChannel::Beta).expect("found");
         assert_eq!(
-            decide("0.4.0-main.57", &release.manifest),
+            decide("0.4.0-beta.57", &release.manifest),
             Ok(Decision::UpToDate)
         );
     }
@@ -590,12 +590,12 @@ pub mod tests {
     #[test]
     fn available_downloaded_verified_installed() {
         let server = FakeServer::start();
-        let signed = signed_release("0.4.0-main.57", NEW);
+        let signed = signed_release("0.4.0-beta.57", NEW);
         server.publish(&signed, true);
         let endpoint = server.endpoint(&signed.public_key);
-        let release = latest(&endpoint, UpdateChannel::Main).expect("found");
+        let release = latest(&endpoint, UpdateChannel::Beta).expect("found");
         assert_eq!(
-            decide("0.4.0-main.52", &release.manifest),
+            decide("0.4.0-beta.52", &release.manifest),
             Ok(Decision::Available)
         );
         let seen = Mutex::new(Vec::new());
@@ -607,7 +607,7 @@ pub mod tests {
         assert_eq!(seen.lock().expect("lock").last(), Some(&(size, Some(size))));
 
         let (dir, exe, files) = sandbox("install");
-        install(&binary, &exe, &files, "0.4.0-main.52", "0.4.0-main.57").expect("installed");
+        install(&binary, &exe, &files, "0.4.0-beta.52", "0.4.0-beta.57").expect("installed");
         assert_eq!(fs::read(&exe).expect("exe"), NEW);
         assert_eq!(
             fs::read(flair_platform::install::previous_exe(&exe)).expect("previous"),
@@ -620,7 +620,7 @@ pub mod tests {
     #[test]
     fn stable_channel_ignores_prereleases() {
         let server = FakeServer::start();
-        let signed = signed_release("0.4.0-main.57", b"x");
+        let signed = signed_release("0.4.0-beta.57", b"x");
         server.publish(&signed, true);
         assert!(matches!(
             latest(&server.endpoint(&signed.public_key), UpdateChannel::Stable),
@@ -721,7 +721,7 @@ pub mod tests {
         let mut endpoint = server.endpoint("key");
         endpoint.https_only = true;
         assert!(matches!(
-            latest(&endpoint, UpdateChannel::Main),
+            latest(&endpoint, UpdateChannel::Beta),
             Err(Error::Network(_))
         ));
     }

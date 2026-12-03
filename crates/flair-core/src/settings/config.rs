@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Current version of the configuration format (see migrations, spec section 11).
-pub const CONFIG_VERSION: u32 = 2;
+pub const CONFIG_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -257,7 +257,9 @@ impl Default for ProvidersConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UpdateChannel {
-    Main,
+    /// Pre-releases, published at every change merged into `main`
+    /// (`1.1.1-beta.14`); called `main` before configuration version 3.
+    Beta,
     Stable,
 }
 
