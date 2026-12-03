@@ -45,6 +45,12 @@ jobs:
               exit 1
             fi
           else
+            # After the stable vX.Y.Z, X.Y.Z-main.N would sort before it and
+            # never be offered: the version must be raised first.
+            if git ls-remote --exit-code --tags origin "refs/tags/v$base" >/dev/null; then
+              echo "::error::v$base is already released: raise the version in Cargo.toml (e.g. the next patch)"
+              exit 1
+            fi
             version="$base-main.$GITHUB_RUN_NUMBER"
             channel=main
           fi
@@ -164,6 +170,15 @@ jobs:
 
       - name: Release notes
         run: |
+          # Handwritten notes (stable versions): the release page shows the
+          # whole file, `> update` its top-level items without markdown.
+          handwritten="docs/releases/$VERSION.md"
+          if [ -f "$handwritten" ]; then
+            cp "$handwritten" notes.md
+            sed -n 's/^- //p' "$handwritten" | sed 's/\*\*//g; s/`//g' > notes.txt
+            cat notes.txt
+            exit 0
+          fi
           previous=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty' || true)
           if [ -n "$previous" ] && git rev-parse -q --verify "refs/tags/$previous" >/dev/null; then
             git log --no-merges --format='%s' "$previous..HEAD" | head -n 30 > notes.txt || true
@@ -197,11 +212,13 @@ jobs:
         run: |
           flags=""
           if [ "$CHANNEL" = "main" ]; then flags="--prerelease"; fi
-          {
-            echo "Flair $VERSION ($CHANNEL)"
-            echo
-            sed 's/^/- /' notes.txt
-          } > notes.md
+          if [ ! -f notes.md ]; then
+            {
+              echo "Flair $VERSION ($CHANNEL)"
+              echo
+              sed 's/^/- /' notes.txt
+            } > notes.md
+          fi
           gh release create "v$VERSION" \
             dist/flair-windows-x86_64.exe dist/flair-windows-x86_64.exe.minisig \
             dist/flair-linux-x86_64 dist/flair-linux-x86_64.minisig \

@@ -6,7 +6,7 @@ Launcher clavier façon Spotlight / Raycast / PowerToys Run, en Rust, pour **Win
 |---|---|---|
 | ![](docs/screenshots/dark-en-apps.png) | ![](docs/screenshots/dark-en-calc.png) | ![](docs/screenshots/light-fr-apps.png) |
 
-> **État : jalon 8 (thèmes, Wayland et finitions) — tous les jalons du cahier des charges sont faits.** Flair est résident (icône de notification, raccourci global, instance unique, aucun réveil fenêtre cachée), s'installe lui-même, se met à jour par `> mise à jour` avec des versions signées publiées à chaque push sur `main`, et sauvegarde tout dans un fichier `.flair`. Il trouve et lance les **applications installées** (Windows et Linux, avec leurs icônes), classées par `nucleo-matcher` et par la frecency, et **calcule** en français et en anglais à la fois (nombres, fonctions, unités, octets, durées, heures, dates, fuseaux horaires, horodatages Unix, bases, opérations bit à bit, temps de transfert, devises), et **cherche les fichiers** dans un index compact ouvert depuis le disque, tenu à jour en direct. La recherche web passe par des mots-clés configurables, les commandes système (verrouiller, éteindre…) sont reconnues en français et en anglais avec confirmation, et **tout se règle depuis Flair** avec les commandes `>` (`> config`, `> langue`, `> help`). Le cahier des charges complet est dans [`PROMPT.md`](PROMPT.md).
+> **État : version 1.0.0, première version stable — tous les jalons du cahier des charges sont faits** ([notes de version](docs/releases/1.0.0.md)). Flair est résident (icône de notification, raccourci global, instance unique, aucun réveil fenêtre cachée), s'installe lui-même, se met à jour par `> mise à jour` avec des versions signées publiées à chaque push sur `main`, et sauvegarde tout dans un fichier `.flair`. Il trouve et lance les **applications installées** (Windows et Linux, avec leurs icônes), classées par `nucleo-matcher` et par la frecency, et **calcule** en français et en anglais à la fois (nombres, fonctions, unités, octets, durées, heures, dates, fuseaux horaires, horodatages Unix, bases, opérations bit à bit, temps de transfert, devises), et **cherche les fichiers** dans un index compact ouvert depuis le disque, tenu à jour en direct. La recherche web passe par des mots-clés configurables, les commandes système (verrouiller, éteindre…) sont reconnues en français et en anglais avec confirmation, et **tout se règle depuis Flair** avec les commandes `>` (`> config`, `> langue`, `> help`). Le cahier des charges complet est dans [`PROMPT.md`](PROMPT.md).
 
 ## Applications
 
@@ -171,13 +171,20 @@ Si le raccourci est déjà pris par une autre application, Flair démarre quand 
 
 ## Mises à jour
 
-Chaque push sur `main` dont les tests passent publie une pré-version `X.Y.Z-main.N` (canal `main`) ; un tag `vX.Y.Z` publie une version stable (canal `stable`). Le workflow `.github/workflows/release.yml` :
+Chaque push sur `main` dont les tests passent publie une pré-version `X.Y.Z-main.N` (canal `main`) ; un tag `vX.Y.Z` publie une version stable (canal `stable`, celui par défaut). Une installation faite avec une pré-version garde le canal `main` écrit dans sa config ; `> mise à jour canal stable` passe aux versions stables. Le workflow `.github/workflows/release.yml` :
 1. relance fmt, clippy et les tests sur Windows et Linux (**s'ils échouent, rien n'est publié**) ;
-2. compile nativement sur `windows-latest` et `ubuntu-latest`, avec la version, le commit et la date intégrés (`flair --version`) ;
+2. compile nativement sur `windows-latest` et `ubuntu-24.04` (glibc 2.39 au plus, pour qu'Ubuntu 24.04 et Debian 13 lancent le binaire), avec la version, le commit et la date intégrés (`flair --version`) ;
 3. signe chaque binaire (minisign, avec `rsign2`) avec le secret `FLAIR_SIGNING_KEY`, puis vérifie la signature avec la clé publique intégrée au code ;
-4. écrit `manifest.json` (version, notes générées depuis les commits, `min_updater_version`, `config_version`, `requires_reset`, SHA-256 de chaque binaire) ;
+4. écrit `manifest.json` (version, notes de version, `min_updater_version`, `config_version`, `requires_reset`, SHA-256 de chaque binaire) ;
 5. vérifie que **la version publiée précédente sait lire le nouveau manifest** (`--check-manifest`) ;
 6. publie la release GitHub et ne garde que les 20 dernières pré-versions `main`.
+
+**Notes de version** : pour une pré-version, les messages de commit depuis la version précédente. Pour une version stable, le fichier écrit à la main `docs/releases/X.Y.Z.md` s'il existe : la page de la release l'affiche en entier, `> mise à jour` ses points de premier niveau.
+
+**Publier une version stable** :
+1. sur `dev`, mettre `version = "X.Y.Z"` dans `Cargo.toml` et écrire `docs/releases/X.Y.Z.md`, puis fusionner dans `main` (pré-version `X.Y.Z-main.N`) ;
+2. `git tag vX.Y.Z origin/main && git push origin vX.Y.Z` (le workflow refuse un tag différent de `Cargo.toml`) ;
+3. aussitôt après, passer `Cargo.toml` à la version suivante (`X.Y.Z+1`) : une pré-version `X.Y.Z-main.N` publiée après `X.Y.Z` serait plus ancienne qu'elle et jamais proposée, et le workflow refuse de la publier.
 
 **Sécurité** :
 - signature Ed25519 (minisign) **et** SHA-256 vérifiés **avant** de toucher à quoi que ce soit ; la clé publique est dans le binaire, la clé privée seulement dans le secret GitHub ;
@@ -234,7 +241,7 @@ Pour une barre de 680 px de large, le rendu logiciel est largement assez rapide 
 
 ## Sobriété : mesures
 
-Mesuré sous WSLg (Wayland et X11 via XWayland, rendu logiciel), build release :
+Mesuré sous WSLg (Wayland et X11 via XWayland, rendu logiciel), build release. Vérifié aussi sur un vrai Windows avec l'exe d'une release : premier lancement, avertissement SmartScreen et installation, `Alt+Espace` sous les 50 ms, RAM fenêtre cachée sous les 40 Mo, `> mise à jour` d'une pré-version à la suivante.
 
 | Mesure | Résultat | Objectif |
 |---|---|---|
@@ -352,7 +359,7 @@ Réglages (table générée depuis le registre, `UPDATE_README=1 cargo test -p f
 | `providers.calculator` | `true` | Calculs et conversions |
 | `providers.web` | `true` | Mots-clés de recherche web |
 | `providers.system` | `true` | Verrouiller, éteindre, redémarrer… |
-| `update.channel` | `"main"` | main : chaque push sur main ; stable : versions taguées (main \| stable) |
+| `update.channel` | `"stable"` | main : chaque push sur main ; stable : versions taguées (main \| stable) |
 | `update.auto_check` | `true` | Vérifier au plus une fois par jour, à l'ouverture de Flair |
 | `web` | `g, ddg, wiki, yt` | Mots-clés et adresses des moteurs de recherche ({query} = la recherche) |
 <!-- settings:end -->
@@ -401,6 +408,10 @@ Conflits entre fichiers de langue (même forme, sens différents) : la commande 
 flair lexicon check                 # toutes les combinaisons de langues
 flair lexicon check --langs fr,en   # une seule (fichiers de l'utilisateur compris)
 ```
+
+## Licence
+
+Flair est distribué sous la licence MIT ou la licence Apache 2.0, au choix ([`LICENSE-MIT`](LICENSE-MIT), [`LICENSE-APACHE`](LICENSE-APACHE)). Sauf mention contraire, une contribution proposée à Flair est publiée sous ces deux mêmes licences.
 
 ## Licences des ressources
 
