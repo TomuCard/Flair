@@ -317,7 +317,7 @@ pub fn fill(text: &str) -> Action {
 
 pub fn channel_name(channel: UpdateChannel) -> &'static str {
     match channel {
-        UpdateChannel::Main => "main",
+        UpdateChannel::Beta => "beta",
         UpdateChannel::Stable => "stable",
     }
 }
@@ -455,9 +455,14 @@ fn update(c: &Command, rest: &str, cx: &Context<'_>) -> Vec<Row> {
                 cx.words.argument_shown("rollback").unwrap_or_default()
             )),
         }],
-        "channel" => ["main", "stable"]
+        "channel" => ["beta", "stable"]
             .iter()
-            .filter(|name| value.is_empty() || name.starts_with(&value.to_lowercase()))
+            .filter(|name| {
+                let typed = value.to_lowercase();
+                // `main`: the former name of `beta`.
+                let former = !typed.is_empty() && "main".starts_with(&typed);
+                name.starts_with(&typed) || (former && **name == "beta")
+            })
             .map(|name| Row {
                 item: row(
                     &format!("update:channel:{name}"),
@@ -550,7 +555,9 @@ pub mod tests {
         assert_eq!(actions("réindexer"), ["reindex"]);
         assert_eq!(actions("mise à jour")[0], "update");
         assert_eq!(actions("update channel stable"), ["update:channel:stable"]);
-        assert_eq!(actions("mise à jour canal main"), ["update:channel:main"]);
+        assert_eq!(actions("mise à jour canal beta"), ["update:channel:beta"]);
+        // Former name of the channel.
+        assert_eq!(actions("update channel main"), ["update:channel:beta"]);
         assert_eq!(actions("mise a jour annuler"), ["update:rollback"]);
         let restart = actions("redémarrer");
         assert_eq!(restart[0], "system:Restart");

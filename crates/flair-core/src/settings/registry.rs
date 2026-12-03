@@ -403,9 +403,9 @@ pub static REGISTRY: &[SettingDescriptor] = &[
         ("Verrouiller, éteindre, redémarrer…", "Lock, shut down, restart…"),
         fr: ["système"], en: ["system"]),
     // [update]
-    setting!("update.channel", SettingKind::Choice(&["main", "stable"]),
+    setting!("update.channel", SettingKind::Choice(&["beta", "stable"]),
         ("Canal de mise à jour", "Update channel"),
-        ("main : chaque push sur main ; stable : versions taguées", "main: every push to main; stable: tagged versions"),
+        ("beta : pré-versions, à chaque nouveauté ; stable : versions taguées", "beta: pre-releases, at every change; stable: tagged versions"),
         fr: ["canal"], en: ["channel"]),
     setting!("update.auto_check", SettingKind::Bool,
         ("Vérifier les mises à jour", "Check for updates"),

@@ -87,7 +87,7 @@ not-running = Flair is not running.
 cmd-update-rollback = Go back to the previous version
 cmd-update-rollback-desc = Reinstalls the version from before the last update
 cmd-update-channel = Update channel: { $channel }
-cmd-update-channel-desc = main: every change; stable: tagged versions
+cmd-update-channel-desc = beta: pre-releases, at every change; stable: tagged versions
 update-available-line = Update available: { $version } — > update
 
 update-checking = Looking for an update…

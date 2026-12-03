@@ -827,7 +827,7 @@ impl Flair {
         let channel = if name == "stable" {
             UpdateChannel::Stable
         } else {
-            UpdateChannel::Main
+            UpdateChannel::Beta
         };
         let result = flair_core::settings::edit::set_in_file(
             &self.paths.config_file(),

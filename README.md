@@ -180,20 +180,20 @@ Si le raccourci est déjà pris par une autre application, Flair démarre quand 
 
 ## Mises à jour
 
-Chaque push sur `main` dont les tests passent publie une pré-version `X.Y.Z-main.N` (canal `main`) ; un tag `vX.Y.Z` publie une version stable (canal `stable`, celui par défaut). Une installation faite avec une pré-version garde le canal `main` écrit dans sa config ; `> mise à jour canal stable` passe aux versions stables. Le workflow `.github/workflows/release.yml` :
+Chaque push sur `main` dont les tests passent publie une pré-version `X.Y.Z-beta.N` (canal `beta`) ; un tag `vX.Y.Z` publie une version stable (canal `stable`, celui par défaut). Une installation faite avec une pré-version garde le canal `beta` écrit dans sa config ; `> mise à jour canal stable` passe aux versions stables. Avant la 1.1.1, ce canal s'appelait `main` (pré-versions `X.Y.Z-main.N`) : la migration de config 3 le renomme, et `> mise à jour canal main` reste compris. Le workflow `.github/workflows/release.yml` :
 1. relance fmt, clippy et les tests sur Windows et Linux (**s'ils échouent, rien n'est publié**) ;
 2. compile nativement sur `windows-latest` et `ubuntu-24.04` (glibc 2.39 au plus, pour qu'Ubuntu 24.04 et Debian 13 lancent le binaire), avec la version, le commit et la date intégrés (`flair --version`) ;
 3. signe chaque binaire (minisign, avec `rsign2`) avec le secret `FLAIR_SIGNING_KEY`, puis vérifie la signature avec la clé publique intégrée au code ;
 4. écrit `manifest.json` (version, notes de version, `min_updater_version`, `config_version`, `requires_reset`, SHA-256 de chaque binaire) ;
 5. vérifie que **la version publiée précédente sait lire le nouveau manifest** (`--check-manifest`) ;
-6. publie la release GitHub et ne garde que les 20 dernières pré-versions `main`.
+6. publie la release GitHub et ne garde que les 20 dernières pré-versions `beta`.
 
 **Notes de version** : pour une pré-version, les messages de commit depuis la version précédente. Pour une version stable, le fichier écrit à la main `docs/releases/X.Y.Z.md` s'il existe : la page de la release l'affiche en entier, `> mise à jour` ses points de premier niveau.
 
 **Publier une version stable** :
-1. sur `dev`, mettre `version = "X.Y.Z"` dans `Cargo.toml` et écrire `docs/releases/X.Y.Z.md`, puis fusionner dans `main` (pré-version `X.Y.Z-main.N`) ;
+1. sur `dev`, mettre `version = "X.Y.Z"` dans `Cargo.toml` et écrire `docs/releases/X.Y.Z.md`, puis fusionner dans `main` (pré-version `X.Y.Z-beta.N`) ;
 2. `git tag vX.Y.Z origin/main && git push origin vX.Y.Z` (le workflow refuse un tag différent de `Cargo.toml`) ;
-3. aussitôt après, passer `Cargo.toml` à la version suivante (`X.Y.Z+1`) : une pré-version `X.Y.Z-main.N` publiée après `X.Y.Z` serait plus ancienne qu'elle et jamais proposée, et le workflow refuse de la publier.
+3. aussitôt après, passer `Cargo.toml` à la version suivante (`X.Y.Z+1`) : une pré-version `X.Y.Z-beta.N` publiée après `X.Y.Z` serait plus ancienne qu'elle et jamais proposée, et le workflow refuse de la publier.
 
 **Sécurité** :
 - signature Ed25519 (minisign) **et** SHA-256 vérifiés **avant** de toucher à quoi que ce soit ; la clé publique est dans le binaire, la clé privée seulement dans le secret GitHub ;
@@ -368,7 +368,7 @@ Réglages (table générée depuis le registre, `UPDATE_README=1 cargo test -p f
 | `providers.calculator` | `true` | Calculs et conversions |
 | `providers.web` | `true` | Mots-clés de recherche web |
 | `providers.system` | `true` | Verrouiller, éteindre, redémarrer… |
-| `update.channel` | `"stable"` | main : chaque push sur main ; stable : versions taguées (main \| stable) |
+| `update.channel` | `"stable"` | beta : pré-versions, à chaque nouveauté ; stable : versions taguées (beta \| stable) |
 | `update.auto_check` | `true` | Vérifier au plus une fois par jour, à l'ouverture de Flair |
 | `web` | `g, ddg, wiki, yt` | Mots-clés et adresses des moteurs de recherche ({query} = la recherche) |
 <!-- settings:end -->
