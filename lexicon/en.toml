@@ -573,6 +573,114 @@ sense = "unit:GBP"
 forms = ["swiss franc", "swiss francs"]
 sense = "unit:CHF"
 
+[[word]]
+forms = ["us dollar", "us dollars"]
+sense = "unit:USD"
+
+[[word]]
+forms = ["canadian dollar", "canadian dollars"]
+sense = "unit:CAD"
+
+[[word]]
+forms = ["australian dollar", "australian dollars"]
+sense = "unit:AUD"
+
+[[word]]
+forms = ["new zealand dollar", "new zealand dollars"]
+sense = "unit:NZD"
+
+[[word]]
+forms = ["hong kong dollar", "hong kong dollars"]
+sense = "unit:HKD"
+
+[[word]]
+forms = ["singapore dollar", "singapore dollars"]
+sense = "unit:SGD"
+
+[[word]]
+forms = ["yen", "yens", "japanese yen"]
+sense = "unit:JPY"
+
+[[word]]
+forms = ["yuan", "yuans", "renminbi"]
+sense = "unit:CNY"
+
+[[word]]
+forms = ["won", "korean won"]
+sense = "unit:KRW"
+
+[[word]]
+forms = ["rupee", "rupees", "indian rupee", "indian rupees"]
+sense = "unit:INR"
+
+[[word]]
+forms = ["rupiah", "rupiahs", "indonesian rupiah"]
+sense = "unit:IDR"
+
+[[word]]
+forms = ["swedish krona", "swedish kronor"]
+sense = "unit:SEK"
+
+[[word]]
+forms = ["norwegian krone", "norwegian kroner"]
+sense = "unit:NOK"
+
+[[word]]
+forms = ["danish krone", "danish kroner"]
+sense = "unit:DKK"
+
+[[word]]
+forms = ["czech koruna", "czech korunas", "czech koruny"]
+sense = "unit:CZK"
+
+[[word]]
+forms = ["icelandic krona", "icelandic kronur"]
+sense = "unit:ISK"
+
+[[word]]
+forms = ["zloty", "zlotys"]
+sense = "unit:PLN"
+
+[[word]]
+forms = ["forint", "forints"]
+sense = "unit:HUF"
+
+[[word]]
+forms = ["romanian leu", "romanian lei"]
+sense = "unit:RON"
+
+[[word]]
+forms = ["turkish lira", "turkish liras"]
+sense = "unit:TRY"
+
+[[word]]
+forms = ["shekel", "shekels"]
+sense = "unit:ILS"
+
+[[word]]
+forms = ["baht", "bahts"]
+sense = "unit:THB"
+
+[[word]]
+forms = ["ringgit", "ringgits"]
+sense = "unit:MYR"
+
+[[word]]
+forms = ["rand", "rands"]
+sense = "unit:ZAR"
+
+[[word]]
+forms = ["brazilian real", "brazilian reals", "reais"]
+sense = "unit:BRL"
+
+[[word]]
+forms = ["mexican peso", "mexican pesos"]
+sense = "unit:MXN"
+
+[[word]]
+forms = ["philippine peso", "philippine pesos"]
+sense = "unit:PHP"
+
 # ---------------------------------------------------------------- commands `>`
 # Words of Flair's commands and of their arguments (fixed ids).
 

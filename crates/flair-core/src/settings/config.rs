@@ -128,7 +128,7 @@ impl Default for CalcConfig {
             angle_unit: AngleUnit::Deg,
             significant_digits: 10,
             binary_prefixes: false,
-            currency: false,
+            currency: true,
             history_size: 50,
         }
     }

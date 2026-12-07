@@ -484,7 +484,7 @@ Les exemples ci-dessous sont écrits en français, mais **chacun doit aussi fonc
 - Cuisine : `2 tasses en ml`, `1 cuillère à soupe en g` (approximation pour l'eau).
 - Analyse dimensionnelle : `10 kW * 3h` = `30 kWh` ; `100 km / 1h30` = `66.67 km/h`.
 
-**Devises** (fonction optionnelle, `currency = true` dans la config)
+**Devises** (activées par défaut, `currency = false` dans la config pour les couper)
 - `100 € en $`, `50 usd en eur`, `1 btc en €` (crypto en option).
 - Taux récupérés en arrière-plan depuis une API gratuite sans clé (ex. Frankfurter / BCE), **mis en cache sur disque**, rafraîchis au maximum une fois toutes les quelques heures. On affiche la date des taux. Hors ligne, on utilise le cache **sans jamais bloquer la saisie**.
 
@@ -740,7 +740,7 @@ log_level = "info"          # error | warn | info | debug | trace (FLAIR_LOG est
 angle_unit = "deg"          # deg | rad
 significant_digits = 10     # chiffres significatifs affichés
 binary_prefixes = false     # true : Ko/Mo/Go = 1024 (comme l'Explorateur Windows), false : 1000 (SI)
-currency = false            # conversions de devises (taux téléchargés et mis en cache)
+currency = true             # conversions de devises (taux téléchargés et mis en cache)
 history_size = 50           # nombre de calculs gardés dans l'historique
 
 [theme]
