@@ -12,6 +12,8 @@ const MAX_RESULT_CHARS: usize = 20_000;
 pub struct Env {
     pub deadline: Deadline,
     pub rates: Option<super::currency::SharedRates>,
+    /// Told when a rate is asked (see `currency::OnUse`).
+    pub on_rates_use: Option<super::currency::OnUse>,
 }
 
 impl Env {
@@ -19,6 +21,7 @@ impl Env {
         Self {
             deadline,
             rates: None,
+            on_rates_use: None,
         }
     }
 }
@@ -76,7 +79,10 @@ pub fn fend(expr: &str, env: &Env) -> Result<(String, bool), EvalError> {
     let mut context = fend_core::Context::new();
     context.disable_rng();
     if let Some(rates) = &env.rates {
-        context.set_exchange_rate_handler_v2(super::currency::Handler(rates.clone()));
+        context.set_exchange_rate_handler_v2(super::currency::Handler {
+            rates: rates.clone(),
+            on_use: env.on_rates_use.clone(),
+        });
     }
     let result =
         fend_core::evaluate_with_interrupt(expr, &mut context, &deadline).map_err(|e| {

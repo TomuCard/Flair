@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 use flair_core::Provider;
 use flair_core::frecency::Frecency;
@@ -26,67 +27,154 @@ pub struct Sources {
     pub files: FilesProvider,
     pub frecency: Arc<Mutex<Frecency>>,
     pub history: Arc<Mutex<History>>,
-    rates: SharedRates,
-    rates_file: PathBuf,
+    rates: Arc<RatesStore>,
     lexicon_dir: PathBuf,
 }
 
 /// Exchange rates older than this are fetched again (the ECB publishes
 /// once a working day).
-const RATES_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+const RATES_MAX_AGE: Duration = Duration::from_secs(6 * 3600);
 
-/// Loads the cached rates, then fetches new ones in the background when the
-/// cache is missing or old. Typing never waits for the network.
-fn refresh_rates(rates: &SharedRates, file: &std::path::Path) {
-    if let Some(cached) = Rates::load(file)
-        && let Ok(mut r) = rates.write()
-    {
-        *r = Some(cached);
+/// After a failed fetch (offline), the next one waits this long.
+const RATES_RETRY: Duration = Duration::from_secs(60);
+
+/// Where the fetch of the exchange rates stands.
+#[derive(Debug, Default)]
+struct RatesState {
+    /// When the rates in memory were fetched (date of the cache file for
+    /// those read from it).
+    fetched: Option<SystemTime>,
+    /// A fetch is running: no second one.
+    fetching: bool,
+    /// When the last fetch failed.
+    failed: Option<Instant>,
+}
+
+impl RatesState {
+    /// True when new rates are to be fetched now: none or old ones in
+    /// memory, no fetch running, and no failure a moment ago.
+    fn wants_fetch(&self) -> bool {
+        let fresh = self
+            .fetched
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age < RATES_MAX_AGE);
+        let just_failed = self.failed.is_some_and(|t| t.elapsed() < RATES_RETRY);
+        !self.fetching && !fresh && !just_failed
     }
-    let fresh = std::fs::metadata(file)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.elapsed().ok())
-        .is_some_and(|age| age < RATES_MAX_AGE);
-    if fresh {
-        return;
+}
+
+/// The exchange rates, their cache file and their fetch. Rates are fetched
+/// in the background, at startup and then when a calculation uses a rate
+/// while they are missing or old: typing never waits for the network, and
+/// nothing runs when no currency is typed.
+struct RatesStore {
+    shared: SharedRates,
+    file: PathBuf,
+    state: Mutex<RatesState>,
+}
+
+impl RatesStore {
+    fn new(file: PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            shared: Arc::new(std::sync::RwLock::new(None)),
+            file,
+            state: Mutex::new(RatesState::default()),
+        })
     }
-    let rates = Arc::clone(rates);
-    let file = file.to_owned();
-    let spawned = std::thread::Builder::new()
-        .name("rates".into())
-        .spawn(move || {
-            let agent: ureq::Agent = ureq::Agent::config_builder()
-                .https_only(true)
-                .timeout_global(Some(std::time::Duration::from_secs(15)))
-                // Generic name: no user or machine information is sent.
-                .user_agent("flair")
-                .build()
-                .into();
-            let text = agent
-                .get(calc::currency::URL)
-                .call()
-                .and_then(|mut r| r.body_mut().read_to_string());
-            match text.ok().as_deref().and_then(Rates::parse) {
-                Some(new) => {
-                    if let Some(dir) = file.parent() {
-                        let _ = std::fs::create_dir_all(dir);
-                    }
-                    if let Err(e) = std::fs::write(&file, new.to_json()) {
-                        tracing::warn!(error = %e, "cannot cache the exchange rates");
-                    }
-                    tracing::info!(date = %new.date, "exchange rates updated");
-                    if let Ok(mut r) = rates.write() {
-                        *r = Some(new);
-                    }
-                }
-                None => {
-                    tracing::warn!("cannot fetch the exchange rates (offline?): using the cache")
-                }
+
+    /// Currency conversions are enabled: the cached rates, then new ones
+    /// when the cache is missing or old.
+    fn enable(self: &Arc<Self>) {
+        self.load_cache();
+        self.refresh();
+    }
+
+    /// Reads the cache file, unless rates are already in memory or on
+    /// their way (never older rates over newer ones).
+    fn load_cache(&self) {
+        if self
+            .state
+            .lock()
+            .map_or(true, |s| s.fetched.is_some() || s.fetching)
+        {
+            return;
+        }
+        let Some(cached) = Rates::load(&self.file) else {
+            return;
+        };
+        let written = std::fs::metadata(&self.file)
+            .and_then(|m| m.modified())
+            .ok();
+        if let Ok(mut r) = self.shared.write() {
+            *r = Some(cached);
+        }
+        if let Ok(mut state) = self.state.lock() {
+            state.fetched = written;
+        }
+    }
+
+    /// Fetches new rates in the background when they are wanted (see
+    /// `RatesState::wants_fetch`). Returns at once: called each time a
+    /// calculation asks for a rate.
+    fn refresh(self: &Arc<Self>) {
+        match self.state.lock() {
+            Ok(mut state) if state.wants_fetch() => state.fetching = true,
+            _ => return,
+        }
+        let store = Arc::clone(self);
+        let spawned = std::thread::Builder::new()
+            .name("rates".into())
+            .spawn(move || {
+                let fetched = store.fetch();
+                store.fetch_ended(fetched);
+            });
+        if let Err(e) = spawned {
+            tracing::warn!(error = %e, "cannot start the exchange rates fetch");
+            self.fetch_ended(false);
+        }
+    }
+
+    /// Downloads the rates, caches them and shares them. False on failure
+    /// (the rates in memory stay).
+    fn fetch(&self) -> bool {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .https_only(true)
+            .timeout_global(Some(Duration::from_secs(15)))
+            // Generic name: no user or machine information is sent.
+            .user_agent("flair")
+            .build()
+            .into();
+        let text = agent
+            .get(calc::currency::URL)
+            .call()
+            .and_then(|mut r| r.body_mut().read_to_string());
+        let Some(new) = text.ok().as_deref().and_then(Rates::parse) else {
+            tracing::warn!("cannot fetch the exchange rates (offline?): using the cache");
+            return false;
+        };
+        if let Some(dir) = self.file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(e) = std::fs::write(&self.file, new.to_json()) {
+            tracing::warn!(error = %e, "cannot cache the exchange rates");
+        }
+        tracing::info!(date = %new.date, "exchange rates updated");
+        if let Ok(mut r) = self.shared.write() {
+            *r = Some(new);
+        }
+        true
+    }
+
+    fn fetch_ended(&self, fetched: bool) {
+        if let Ok(mut state) = self.state.lock() {
+            state.fetching = false;
+            if fetched {
+                state.fetched = Some(SystemTime::now());
+                state.failed = None;
+            } else {
+                state.failed = Some(Instant::now());
             }
-        });
-    if let Err(e) = spawned {
-        tracing::warn!(error = %e, "cannot start the exchange rates fetch");
+        }
     }
 }
 
@@ -125,7 +213,7 @@ fn calculator(
     config: &Config,
     i18n: &I18n,
     lexicon_dir: &std::path::Path,
-    rates: &SharedRates,
+    rates: &Arc<RatesStore>,
 ) -> Calculator {
     let (user, invalid) = lexicon::load_dir(lexicon_dir);
     for (path, reason) in invalid {
@@ -144,7 +232,10 @@ fn calculator(
     };
     let calculator = Calculator::new(&settings, &user);
     if config.calc.currency {
-        calculator.with_rates(Arc::clone(rates))
+        let store = Arc::clone(rates);
+        calculator
+            .with_rates(Arc::clone(&rates.shared))
+            .on_rates_use(Arc::new(move || store.refresh()))
     } else {
         calculator
     }
@@ -181,10 +272,9 @@ impl Sources {
             &paths.data_dir.join("history.json"),
             config.calc.history_size as usize,
         )));
-        let rates: SharedRates = Arc::new(std::sync::RwLock::new(None));
-        let rates_file = paths.cache_dir.join("rates.json");
+        let rates = RatesStore::new(paths.cache_dir.join("rates.json"));
         if config.calc.currency {
-            refresh_rates(&rates, &rates_file);
+            rates.enable();
         }
         let calc = Arc::new(
             CalcProvider::new(
@@ -200,7 +290,6 @@ impl Sources {
             frecency,
             history,
             rates,
-            rates_file,
             lexicon_dir,
         }
     }
@@ -273,7 +362,7 @@ impl Sources {
         self.apps.set_texts(texts(i18n));
         self.files.reconfigure(files_settings(config));
         if config.calc.currency {
-            refresh_rates(&self.rates, &self.rates_file);
+            self.rates.enable();
         }
         self.calc.replace(
             calculator(config, i18n, &self.lexicon_dir, &self.rates),
@@ -303,5 +392,77 @@ impl Sources {
         if let Ok(mut f) = self.frecency.lock() {
             f.record(id, now);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rates_are_fetched_when_missing_or_old_one_fetch_at_a_time() {
+        let now = SystemTime::now();
+        let state = |fetched: Option<Duration>, fetching, failed: Option<Instant>| RatesState {
+            fetched: fetched.map(|age| now - age),
+            fetching,
+            failed,
+        };
+        // Nothing in memory, old rates: fetch.
+        assert!(state(None, false, None).wants_fetch());
+        assert!(state(Some(RATES_MAX_AGE + Duration::from_secs(60)), false, None).wants_fetch());
+        // Recent rates: nothing to do.
+        assert!(!state(Some(Duration::from_secs(3600)), false, None).wants_fetch());
+        // A fetch already runs (two reloads in a row, a rate asked at each
+        // keystroke): no second one.
+        assert!(!state(None, true, None).wants_fetch());
+        // Offline a moment ago: wait before the next try.
+        assert!(!state(None, false, Some(Instant::now())).wants_fetch());
+    }
+
+    #[test]
+    fn a_failed_fetch_is_tried_again_later_and_a_success_lasts() {
+        let dir = std::env::temp_dir().join(format!("flair-rates-{}", std::process::id()));
+        let store = RatesStore::new(dir.join("rates.json"));
+        if let Ok(mut state) = store.state.lock() {
+            state.fetching = true;
+        }
+        store.fetch_ended(false);
+        let state = store.state.lock().expect("state");
+        assert!(!state.fetching && state.failed.is_some() && state.fetched.is_none());
+        assert!(!state.wants_fetch());
+        drop(state);
+        store.fetch_ended(true);
+        let state = store.state.lock().expect("state");
+        assert!(state.failed.is_none() && state.fetched.is_some());
+        assert!(!state.wants_fetch());
+    }
+
+    #[test]
+    fn the_cache_file_is_read_once_with_its_date() {
+        let dir = std::env::temp_dir().join(format!("flair-rates-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temporary folder");
+        let file = dir.join("rates.json");
+        std::fs::write(
+            &file,
+            r#"{"base":"EUR","date":"2026-11-26","rates":{"USD":1.1}}"#,
+        )
+        .expect("cache file");
+        let store = RatesStore::new(file);
+        store.load_cache();
+        let date = |store: &RatesStore| {
+            store
+                .shared
+                .read()
+                .ok()
+                .and_then(|r| r.as_ref().map(|r| r.date.clone()))
+        };
+        assert_eq!(date(&store).as_deref(), Some("2026-11-26"));
+        // Just written: recent, no fetch.
+        assert!(!store.state.lock().expect("state").wants_fetch());
+        // Rates in memory are never replaced by the file again.
+        std::fs::write(&store.file, "oops").expect("cache file");
+        store.load_cache();
+        assert_eq!(date(&store).as_deref(), Some("2026-11-26"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

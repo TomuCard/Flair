@@ -455,6 +455,30 @@ expect = "22.35294118 CHF"
 # ---------------------------------------------------------------- dates and times: more forms
 
 [[case]]
+id = "currency-yen"
+input = "3120 yen to euro"
+rates = true
+expect = "19.5 euros"
+
+[[case]]
+id = "currency-euros-yens"
+input = "20 euros to yens"
+rates = true
+expect = "3200 JPY"
+
+[[case]]
+id = "currency-dollars"
+input = "110 dollars to euros"
+rates = true
+expect = "100 euros"
+
+[[case]]
+id = "currency-qualified"
+input = "30 canadian dollars to euros"
+rates = true
+expect = "20 euros"
+
+[[case]]
 id = "zone-now-to"
 input = "now Tokyo to Paris"
 expect = "14:12 (Thursday, November 26)"
