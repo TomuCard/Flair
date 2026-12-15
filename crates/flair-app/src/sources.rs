@@ -249,7 +249,7 @@ impl Sources {
         let frecency = Arc::new(Mutex::new(Frecency::load(
             &paths.data_dir.join("frecency.json"),
         )));
-        let icon_cache = cfg!(windows).then(|| paths.cache_dir.join("icons"));
+        let icon_cache = flair_platform::apps::icon_cache_dir(&paths.cache_dir);
         let apps = AppsProvider::new(texts(i18n), Arc::clone(&frecency), icon_cache);
         if watch {
             apps.refresh();

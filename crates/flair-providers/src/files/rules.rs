@@ -8,33 +8,8 @@
 
 use std::path::{Component, Path};
 
-/// Built in, besides the configured patterns: caches, trash, temporary and
-/// system folders that only bring noise and wake-ups.
-#[cfg(windows)]
-const BUILTIN: &[&str] = &[
-    "AppData/Local",
-    "AppData/LocalLow",
-    "AppData/Roaming/*/Cache",
-    "AppData/Roaming/*/*/Cache",
-    "$Recycle.Bin",
-    "System Volume Information",
-    "cache2",
-    "GPUCache",
-    "Code Cache",
-];
-#[cfg(not(windows))]
-const BUILTIN: &[&str] = &[
-    "/proc",
-    "/sys",
-    "/dev",
-    "/run",
-    "/tmp",
-    "/var/tmp",
-    ".local/share/Trash",
-    "cache2",
-    "GPUCache",
-    "Code Cache",
-];
+/// Built in, besides the configured patterns (see the platform list).
+const BUILTIN: &[&str] = flair_platform::fs::BUILTIN_EXCLUSIONS;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Pattern {

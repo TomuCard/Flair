@@ -5,7 +5,7 @@
 //! - Linux: `.desktop` files of the XDG data folders, Flatpak and Snap,
 //!   icons from the current icon theme.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use flair_core::LaunchTarget;
 
@@ -22,6 +22,13 @@ mod windows;
 use linux as imp;
 #[cfg(windows)]
 use windows as imp;
+
+/// Folder where app icons are cached, inside `cache_dir`. Windows extracts
+/// icons from executables (slow), so they are cached as PNG; Linux reads the
+/// icon theme files directly and needs no cache.
+pub fn icon_cache_dir(cache_dir: &Path) -> Option<PathBuf> {
+    cfg!(windows).then(|| cache_dir.join("icons"))
+}
 
 /// One installed application.
 #[derive(Debug, Clone, PartialEq, Eq)]

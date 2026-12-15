@@ -97,6 +97,68 @@ pub fn replace_file(src: &Path, dest: &Path) -> io::Result<()> {
     fs::rename(&tmp, dest)
 }
 
+/// Gives a downloaded binary the execute permission (Unix; nothing to do on
+/// Windows).
+pub fn make_executable(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+/// Runs `binary --version` before it replaces the installed one; the error
+/// is the reason it cannot start. The startup health check cannot catch a
+/// binary that fails before `main`: built against a newer glibc, it stops in
+/// the dynamic loader (`GLIBC_2.43' not found`), so it is refused here and
+/// nothing is replaced.
+#[cfg(target_os = "linux")]
+pub fn check_starts(binary: &Path) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let mut child = Command::new(binary)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("no answer to --version".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    if status.success() {
+        return Ok(());
+    }
+    let mut stderr = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
+    }
+    let reason = stderr
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .map_or_else(|| status.to_string(), |l| l.trim().to_owned());
+    Err(reason)
+}
+
+/// Windows: nothing to check, a Windows binary has no such dependency.
+#[cfg(not(target_os = "linux"))]
+pub fn check_starts(_binary: &Path) -> Result<(), String> {
+    Ok(())
+}
+
 /// `flair.previous.exe` next to `exe`: the version before the last update.
 pub fn previous_exe(exe: &Path) -> PathBuf {
     let name = if cfg!(windows) {

@@ -63,8 +63,7 @@ pub enum Error {
     NoRelease(String),
     #[error(transparent)]
     Update(#[from] UpdateError),
-    /// Only checked on Linux (see `check_starts`).
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// See `flair_platform::install::check_starts`.
     #[error("the new version cannot start on this system: {0}")]
     Incompatible(String),
     #[error("{0}")]
@@ -266,14 +265,11 @@ pub fn install(
         .updates_dir
         .join(format!("flair-{to_version}.download"));
     fs::write(&download, binary)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&download, fs::Permissions::from_mode(0o755))?;
-    }
-    if let Err(e) = check_starts(&download) {
+    flair_platform::install::make_executable(&download)?;
+    if let Err(reason) = flair_platform::install::check_starts(&download) {
+        tracing::warn!(%reason, "downloaded version refused");
         let _ = fs::remove_file(&download);
-        return Err(e);
+        return Err(Error::Incompatible(reason));
     }
     let result = flair_platform::install::replace_file(&download, exe);
     let _ = fs::remove_file(&download);
@@ -286,54 +282,6 @@ pub fn install(
             failed_starts: 0,
         },
     )?;
-    Ok(())
-}
-
-/// Runs `binary --version` before it replaces the installed one. The startup
-/// health check cannot catch a binary that fails before `main`: built against
-/// a newer glibc, it stops in the dynamic loader
-/// (`GLIBC_2.43' not found`), so it is refused here and nothing is replaced.
-#[cfg(target_os = "linux")]
-fn check_starts(binary: &Path) -> Result<(), Error> {
-    use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
-
-    let mut child = Command::new(binary)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| Error::Incompatible(e.to_string()))?;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if Instant::now() > deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(Error::Incompatible("no answer to --version".into()));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    if status.success() {
-        return Ok(());
-    }
-    let mut stderr = String::new();
-    if let Some(mut pipe) = child.stderr.take() {
-        let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
-    }
-    let reason = stderr
-        .lines()
-        .find(|l| !l.trim().is_empty())
-        .map_or_else(|| status.to_string(), |l| l.trim().to_owned());
-    tracing::warn!(%reason, "downloaded version refused");
-    Err(Error::Incompatible(reason))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn check_starts(_binary: &Path) -> Result<(), Error> {
     Ok(())
 }
 
@@ -737,12 +685,8 @@ pub mod tests {
             b"#!/bin/sh\nexit 0\n# good old\n",
         )
         .expect("old");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            for f in [&exe, &flair_platform::install::previous_exe(&exe)] {
-                fs::set_permissions(f, fs::Permissions::from_mode(0o755)).expect("chmod");
-            }
+        for f in [&exe, &flair_platform::install::previous_exe(&exe)] {
+            flair_platform::install::make_executable(f).expect("chmod");
         }
         // 1st and 2nd starts of the new version crash before confirming.
         assert_eq!(startup_guard(&exe, &files), Guard::Continue);

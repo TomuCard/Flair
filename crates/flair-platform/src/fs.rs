@@ -1,8 +1,47 @@
 //! File system details that differ between systems: hidden files, the
 //! drives to index.
 
-use std::fs::Metadata;
+use std::fs::{DirEntry, Metadata};
 use std::path::PathBuf;
+
+/// Folders never indexed, besides the configured patterns: caches, trash, temporary and
+/// system folders that only bring noise and wake-ups.
+#[cfg(windows)]
+pub const BUILTIN_EXCLUSIONS: &[&str] = &[
+    "AppData/Local",
+    "AppData/LocalLow",
+    "AppData/Roaming/*/Cache",
+    "AppData/Roaming/*/*/Cache",
+    "$Recycle.Bin",
+    "System Volume Information",
+    "cache2",
+    "GPUCache",
+    "Code Cache",
+];
+#[cfg(not(windows))]
+pub const BUILTIN_EXCLUSIONS: &[&str] = &[
+    "/proc",
+    "/sys",
+    "/dev",
+    "/run",
+    "/tmp",
+    "/var/tmp",
+    ".local/share/Trash",
+    "cache2",
+    "GPUCache",
+    "Code Cache",
+];
+
+/// Metadata of a folder entry when `is_hidden` needs it: free under Windows
+/// (read with the folder) and needed there for the hidden attribute; never
+/// read elsewhere, where it would cost one `stat` per file.
+pub fn hidden_metadata(entry: &DirEntry) -> Option<Metadata> {
+    if cfg!(windows) {
+        entry.metadata().ok()
+    } else {
+        None
+    }
+}
 
 /// Hidden: a name starting with `.`, or (Windows) the hidden or system
 /// attribute.

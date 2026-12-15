@@ -735,3 +735,23 @@ expect = "212 °F"
 input = "5m2s"
 expect = "5m 2s"
 expect_fr = "5 min 2 s"
+
+# Acceptance criteria of PROMPT.md (section 13), in their exact form.
+[[case]]
+input = "1 500 + 1 500"
+expect = "3000"
+
+[[case]]
+input = "1 500,75 * 2"
+decimal = ","
+expect = "3001.5"
+
+[[case]]
+input = "1\u00a0500 + 1\u00a0500"
+expect = "3000"
+
+[[case]]
+input = "4 Go at 100 Mbit/s"
+langs = ["fr", "en"]
+expect = "5m 20s"
+expect_fr = "5 min 20 s"
