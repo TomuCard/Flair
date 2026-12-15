@@ -272,7 +272,9 @@ fn emphasis(mut items: Vec<Item>, marks: &mut Vec<Mark>) -> Vec<Node> {
             i += 1;
             continue;
         };
-        let found = close
+        // `+` and `~` only pair by twos, on both sides: what is left of a
+        // `~~~` closer (one `~`) closes nothing.
+        let found = (close && (ch == '*' || len >= 2))
             .then(|| {
                 openers.iter().rposition(|&o| {
                     matches!(items[o], Item::Delim { ch: c, len: l, .. }
@@ -511,6 +513,14 @@ mod tests {
 
     fn html_of(source: &str) -> String {
         html(&parse(source), &keep)
+    }
+
+    #[test]
+    fn a_single_tilde_left_of_a_closer_closes_nothing() {
+        // Found by proptest: used to subtract with overflow.
+        // The nearest opener is closed; the `~` left is text.
+        assert_eq!(html_of("~~( ~~/~~~"), "~~( <s>/</s>~");
+        assert_eq!(html_of("++a ++b+++"), "++a <u>b</u>+");
     }
 
     /// `source → plain text / HTML`.

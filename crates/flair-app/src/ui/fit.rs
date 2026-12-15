@@ -22,6 +22,33 @@ pub fn width(content: &str, font: Font, size: f32) -> f32 {
     .min_width()
 }
 
+/// Lines drawn for `content` wrapped by words to `max_width`, each
+/// `line_height` tall (at least one).
+pub fn wrapped_lines(
+    content: &str,
+    font: Font,
+    size: f32,
+    line_height: f32,
+    max_width: f32,
+) -> usize {
+    let height = Paragraph::with_text(text::Text {
+        content,
+        bounds: Size::new(max_width, f32::INFINITY),
+        size: Pixels(size),
+        line_height: text::LineHeight::Absolute(Pixels(line_height)),
+        font,
+        align_x: text::Alignment::Default,
+        align_y: alignment::Vertical::Top,
+        shaping: text::Shaping::default(),
+        wrapping: text::Wrapping::WordOrGlyph,
+    })
+    .min_bounds()
+    .height;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let lines = (height / line_height).round() as usize;
+    lines.max(1)
+}
+
 /// `content` if it fits in `max_width`, otherwise its longest start followed
 /// by `…` that fits.
 pub fn ellipsize(content: &str, font: Font, size: f32, max_width: f32) -> String {

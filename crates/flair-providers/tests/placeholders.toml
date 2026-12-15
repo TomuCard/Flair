@@ -1,0 +1,839 @@
+# Placeholders of snippets: `input` → plain text, evaluated on Tuesday,
+# December 15, 2026, 14:05 in Paris (`date_format = dmy` unless `date` says
+# otherwise), with the interface in French and in English.
+#
+# Keys: `expect` (both languages) or `fr` and `en`; `html` (expected HTML,
+# "" for none); `plain_only` (Alt+Enter); `clipboard`; `args` (named
+# arguments); `unnamed` (unnamed arguments, in order); `date` (dmy, mdy,
+# ymd); `now` (another time); `cursor` (place of the {cursor}, in chars).
+# Cited snippets (Signature, Adresse, Prix, Lien) are in the runner.
+
+# ---------------------------------------------------------------- dates
+
+[[case]]
+input = "{date}"
+expect = "15/12/2026"
+
+[[case]]
+input = "{date}"
+date = "mdy"
+expect = "12/15/2026"
+
+[[case]]
+input = "{date}"
+date = "ymd"
+expect = "2026-12-15"
+
+[[case]]
+input = "{time}"
+fr = "14h05"
+en = "14:05"
+
+[[case]]
+input = "{datetime}"
+fr = "15/12/2026 14h05"
+en = "15/12/2026 14:05"
+
+[[case]]
+input = "{datetime}"
+date = "ymd"
+fr = "2026-12-15 14h05"
+en = "2026-12-15 14:05"
+
+[[case]]
+input = "{day}"
+fr = "mardi"
+en = "Tuesday"
+
+[[case]]
+input = "Le {date}, à {time}."
+fr = "Le 15/12/2026, à 14h05."
+en = "Le 15/12/2026, à 14:05."
+
+[[case]]
+input = "{time}"
+now = "2026-12-15T09:00:00+01:00[Europe/Paris]"
+fr = "9h"
+en = "09:00"
+
+[[case]]
+input = "{time}"
+now = "2026-12-15T00:07:00+01:00[Europe/Paris]"
+fr = "0h07"
+en = "00:07"
+
+# ---------------------------------------------------------------- offsets
+
+[[case]]
+input = "{date offset=+1d}"
+expect = "16/12/2026"
+
+[[case]]
+input = "{date offset=-3d}"
+expect = "12/12/2026"
+
+[[case]]
+input = "{date offset=+2y}"
+expect = "15/12/2028"
+
+[[case]]
+input = "{date offset=+5M}"
+expect = "15/05/2027"
+
+[[case]]
+input = "{date offset=+1M}"
+expect = "15/01/2027"
+
+[[case]]
+input = '{date offset="+2y +5M"}'
+expect = "15/05/2029"
+
+[[case]]
+input = '{date format="yyyy-MM-dd" offset="+3M -5d"}'
+expect = "2027-03-10"
+
+[[case]]
+input = '{time offset="+3h +30m"}'
+fr = "17h35"
+en = "17:35"
+
+[[case]]
+input = "{time offset=+10h}"
+fr = "0h05"
+en = "00:05"
+
+[[case]]
+input = "{datetime offset=+10h}"
+fr = "16/12/2026 0h05"
+en = "16/12/2026 00:05"
+
+[[case]]
+input = "{time offset=-125m}"
+fr = "12h"
+en = "12:00"
+
+[[case]]
+input = "{day offset=-3d}"
+fr = "samedi"
+en = "Saturday"
+
+[[case]]
+input = "{day offset=+1d}"
+fr = "mercredi"
+en = "Wednesday"
+
+[[case]]
+input = "{day offset=+5d}"
+fr = "dimanche"
+en = "Sunday"
+
+[[case]]
+input = '{date offset="+1d +1d"}'
+expect = "17/12/2026"
+
+[[case]]
+input = "{date offset=+1M}"
+now = "2027-01-31T10:00:00+01:00[Europe/Paris]"
+expect = "28/02/2027"
+
+[[case]]
+input = "{date offset=+1M}"
+now = "2028-01-31T10:00:00+01:00[Europe/Paris]"
+expect = "29/02/2028"
+
+[[case]]
+input = "{date offset=+1y}"
+now = "2028-02-29T10:00:00+01:00[Europe/Paris]"
+expect = "28/02/2029"
+
+[[case]]
+input = "{time offset=+1d}"
+now = "2027-03-27T02:30:00+01:00[Europe/Paris]"
+fr = "3h30"
+en = "03:30"
+
+[[case]]
+input = "{time offset=+24h}"
+now = "2027-03-27T12:00:00+01:00[Europe/Paris]"
+fr = "13h"
+en = "13:00"
+
+[[case]]
+input = '{date format="HH:mm Z" offset=+6M}'
+expect = "14:05 +0200"
+
+[[case]]
+input = "{date offset=+12M}"
+expect = "15/12/2027"
+
+[[case]]
+input = "{date offset=-1y}"
+expect = "15/12/2025"
+
+[[case]]
+input = "{date offset=+16d}"
+expect = "31/12/2026"
+
+[[case]]
+input = "{date offset=+17d}"
+expect = "01/01/2027"
+
+# ---------------------------------------------------------------- formats
+
+[[case]]
+input = '{date format="yyyy-MM-dd"}'
+expect = "2026-12-15"
+
+[[case]]
+input = '{date format="dd/MM/yy"}'
+expect = "15/12/26"
+
+[[case]]
+input = '{date format="d MMMM yyyy"}'
+fr = "15 décembre 2026"
+en = "15 December 2026"
+
+[[case]]
+input = '''{date format="EEEE d MMMM 'à' HH'h'mm"}'''
+fr = "mardi 15 décembre à 14h05"
+en = "Tuesday 15 December à 14h05"
+
+[[case]]
+input = '{date format="MMM"}'
+fr = "déc."
+en = "Dec"
+
+[[case]]
+input = '{date format="EEE"}'
+fr = "mar."
+en = "Tue"
+
+[[case]]
+input = '{date format="E d"}'
+fr = "mar. 15"
+en = "Tue 15"
+
+[[case]]
+input = '{date format="MMM" offset=+2M}'
+fr = "févr."
+en = "Feb"
+
+[[case]]
+input = '{date format="M/d"}'
+expect = "12/15"
+
+[[case]]
+input = '{date format="M/d" offset=-11M}'
+expect = "1/15"
+
+[[case]]
+input = '{date format="MM"}'
+now = "2026-03-05T14:05:00+01:00[Europe/Paris]"
+expect = "03"
+
+[[case]]
+input = '{date format="d/M"}'
+now = "2026-03-05T14:05:00+01:00[Europe/Paris]"
+expect = "5/3"
+
+[[case]]
+input = '{date format="h:mm a"}'
+expect = "2:05 PM"
+
+[[case]]
+input = '{date format="hh:mm a"}'
+expect = "02:05 PM"
+
+[[case]]
+input = '{date format="h a"}'
+now = "2026-12-15T00:30:00+01:00[Europe/Paris]"
+expect = "12 AM"
+
+[[case]]
+input = '{date format="h a"}'
+now = "2026-12-15T12:30:00+01:00[Europe/Paris]"
+expect = "12 PM"
+
+[[case]]
+input = '{date format="H:mm"}'
+now = "2026-12-15T07:09:00+01:00[Europe/Paris]"
+expect = "7:09"
+
+[[case]]
+input = '{date format="HH:mm:ss"}'
+now = "2026-12-15T07:09:04+01:00[Europe/Paris]"
+expect = "07:09:04"
+
+[[case]]
+input = '{date format="s.SSS"}'
+now = "2026-12-15T07:09:04.25+01:00[Europe/Paris]"
+expect = "4.250"
+
+[[case]]
+input = '{date format="S"}'
+now = "2026-12-15T07:09:04.25+01:00[Europe/Paris]"
+expect = "2"
+
+[[case]]
+input = '{date format="SS"}'
+now = "2026-12-15T07:09:04.25+01:00[Europe/Paris]"
+expect = "25"
+
+[[case]]
+input = '''{date format="yyyy-MM-dd'T'HH:mm:ssZZZZZ"}'''
+expect = "2026-12-15T14:05:00+01:00"
+
+[[case]]
+input = '{date format="Z"}'
+expect = "+0100"
+
+[[case]]
+input = '{date format="Z"}'
+now = "2026-12-15T14:05:00-05:00[America/New_York]"
+expect = "-0500"
+
+[[case]]
+input = '{date format="ZZZZZ"}'
+now = "2026-12-15T14:05:00+05:30[Asia/Kolkata]"
+expect = "+05:30"
+
+[[case]]
+input = '''{date format="'Semaine du' d"}'''
+expect = "Semaine du 15"
+
+[[case]]
+input = """{date format="d MMMM 'o''clock'"}"""
+fr = "15 décembre o'clock"
+en = "15 December o'clock"
+
+[[case]]
+input = """{date format="''yy"}"""
+expect = "'26"
+
+[[case]]
+input = '{date format="dd.MM.yyyy"}'
+expect = "15.12.2026"
+
+[[case]]
+input = '{time format="HH:mm"}'
+expect = "14:05"
+
+[[case]]
+input = '{day format="EEEE"}'
+fr = "mardi"
+en = "Tuesday"
+
+[[case]]
+input = '{datetime format="d/M HH:mm"}'
+expect = "15/12 14:05"
+
+[[case]]
+input = '{date format="EEEE" offset=+3d}'
+fr = "vendredi"
+en = "Friday"
+
+[[case]]
+input = '{date format="MMMM" offset=-4M}'
+fr = "août"
+en = "August"
+
+[[case]]
+input = '{date format="yyyy"}'
+now = "0987-06-01T10:00:00+00:00[UTC]"
+expect = "0987"
+
+# ---------------------------------------------------------------- locales
+
+[[case]]
+input = "{date locale=en-US}"
+expect = "12/15/2026"
+
+[[case]]
+input = "{date locale=en}"
+expect = "12/15/2026"
+
+[[case]]
+input = "{date locale=en-GB}"
+expect = "15/12/2026"
+
+[[case]]
+input = "{date locale=fr-CA}"
+expect = "2026-12-15"
+
+[[case]]
+input = "{date locale=fr}"
+date = "mdy"
+expect = "15/12/2026"
+
+[[case]]
+input = "{time locale=en-US}"
+expect = "2:05 PM"
+
+[[case]]
+input = "{time locale=en-GB}"
+expect = "14:05"
+
+[[case]]
+input = "{time locale=fr}"
+expect = "14h05"
+
+[[case]]
+input = "{time locale=fr-FR}"
+expect = "14h05"
+
+[[case]]
+input = "{time locale=fr-FR-u-hc-h12}"
+expect = "2:05 PM"
+
+[[case]]
+input = "{time locale=en-US-u-hc-h23}"
+expect = "14:05"
+
+[[case]]
+input = "{time locale=en-GB-u-hc-h12}"
+expect = "2:05 PM"
+
+[[case]]
+input = "{datetime locale=en-US}"
+expect = "12/15/2026 2:05 PM"
+
+[[case]]
+input = "{datetime locale=fr}"
+expect = "15/12/2026 14h05"
+
+[[case]]
+input = "{day locale=en}"
+expect = "Tuesday"
+
+[[case]]
+input = "{day locale=fr}"
+expect = "mardi"
+
+[[case]]
+input = "{time locale=en-US}"
+now = "2026-12-15T00:05:00+01:00[Europe/Paris]"
+expect = "12:05 AM"
+
+[[case]]
+input = "{date locale=en-US offset=+1d}"
+expect = "12/16/2026"
+
+# ---------------------------------------------------------------- invalid placeholders stay as typed
+
+[[case]]
+input = "{date locale=de}"
+expect = "{date locale=de}"
+
+[[case]]
+input = '{date format="yyyy G"}'
+expect = '{date format="yyyy G"}'
+
+[[case]]
+input = '{date format="d" locale=fr}'
+expect = '{date format="d" locale=fr}'
+
+[[case]]
+input = "{date offset=+2w}"
+expect = "{date offset=+2w}"
+
+[[case]]
+input = "{date offset=2d}"
+expect = "{date offset=2d}"
+
+[[case]]
+input = "{foo} et {date}"
+expect = "{foo} et 15/12/2026"
+
+[[case]]
+input = "{date | shout}"
+expect = "{date | shout}"
+
+[[case]]
+input = "{date foo}"
+expect = "{date foo}"
+
+[[case]]
+input = "{date size=2}"
+expect = "{date size=2}"
+
+[[case]]
+input = "{snippet}"
+expect = "{snippet}"
+
+[[case]]
+input = "{calculator}"
+expect = "{calculator}"
+
+[[case]]
+input = '\{date}'
+expect = "{date}"
+
+[[case]]
+input = "{Date}"
+expect = "{Date}"
+
+[[case]]
+input = "{ date}"
+expect = "{ date}"
+
+[[case]]
+input = "{}"
+expect = "{}"
+
+[[case]]
+input = "{date"
+expect = "{date"
+
+# ---------------------------------------------------------------- clipboard and modifiers
+
+[[case]]
+input = "{clipboard}"
+clipboard = "  Bonjour  "
+expect = "  Bonjour  "
+
+[[case]]
+input = "{clipboard | trim}"
+clipboard = "\n  Bonjour  \n"
+expect = "Bonjour"
+
+[[case]]
+input = "{clipboard | trim | uppercase}"
+clipboard = "  été "
+expect = "ÉTÉ"
+
+[[case]]
+input = "{clipboard}"
+expect = ""
+
+[[case]]
+input = "Avant {clipboard} après"
+expect = "Avant  après"
+
+[[case]]
+input = "{clipboard | lowercase}"
+clipboard = "ÉCOLE"
+expect = "école"
+
+[[case]]
+input = "{clipboard | percent-encode}"
+clipboard = "a b&é"
+expect = "a%20b%26%C3%A9"
+
+[[case]]
+input = "{clipboard | json-stringify}"
+clipboard = "Il dit \"oui\"\n\tpuis \\ part"
+expect = 'Il dit \"oui\"\n\tpuis \\ part'
+
+[[case]]
+input = "{clipboard | json-stringify}"
+clipboard = "a\u0001b"
+expect = 'a\u0001b'
+
+[[case]]
+input = "{clipboard | raw}"
+clipboard = "a b"
+expect = "a b"
+
+[[case]]
+input = "{clipboard|trim|uppercase|lowercase}"
+clipboard = " MiXeD "
+expect = "mixed"
+
+[[case]]
+input = "{day | uppercase}"
+fr = "MARDI"
+en = "TUESDAY"
+
+[[case]]
+input = '{date format="MMMM" | uppercase}'
+fr = "DÉCEMBRE"
+en = "DECEMBER"
+
+[[case]]
+input = "{datetime | percent-encode}"
+fr = "15%2F12%2F2026%2014h05"
+en = "15%2F12%2F2026%2014%3A05"
+
+[[case]]
+input = "{clipboard}"
+clipboard = "**pas gras**"
+expect = "**pas gras**"
+html = ""
+
+[[case]]
+input = "**a** {clipboard}"
+clipboard = "*x* <b>"
+expect = "a *x* <b>"
+html = "<b>a</b> *x* &lt;b&gt;"
+
+[[case]]
+input = "**{clipboard}**"
+clipboard = "<script>"
+expect = "<script>"
+html = "<b>&lt;script&gt;</b>"
+
+[[case]]
+input = "**{clipboard}**"
+clipboard = "a\nb"
+expect = "a\nb"
+html = "<b>a<br>b</b>"
+
+[[case]]
+input = "**{clipboard}**"
+clipboard = "x"
+plain_only = true
+expect = "x"
+html = ""
+
+# ---------------------------------------------------------------- formatting around values
+
+[[case]]
+input = "**{day}** {date}"
+fr = "mardi 15/12/2026"
+en = "Tuesday 15/12/2026"
+
+[[case]]
+input = "*{date}*"
+expect = "15/12/2026"
+html = "<i>15/12/2026</i>"
+
+[[case]]
+input = "++{date}++ ~~{date offset=-1d}~~"
+expect = "15/12/2026 14/12/2026"
+html = "<u>15/12/2026</u> <s>14/12/2026</s>"
+
+[[case]]
+input = "[chercher](https://duckduckgo.com/?q={clipboard})"
+clipboard = "a b"
+expect = "chercher (https://duckduckgo.com/?q=a b)"
+html = '<a href="https://duckduckgo.com/?q=a%20b">chercher</a>'
+
+[[case]]
+input = "[chercher](https://duckduckgo.com/?q={clipboard | raw})"
+clipboard = "a&b"
+expect = "chercher (https://duckduckgo.com/?q=a&b)"
+html = '<a href="https://duckduckgo.com/?q=a&amp;b">chercher</a>'
+
+[[case]]
+input = "[ticket {argument name=n}](https://suivi.exemple.fr/{argument name=n})"
+args = { n = "42 A" }
+expect = "ticket 42 A (https://suivi.exemple.fr/42 A)"
+html = '<a href="https://suivi.exemple.fr/42%20A">ticket 42 A</a>'
+
+[[case]]
+input = "Texte brut {date}"
+expect = "Texte brut 15/12/2026"
+html = ""
+
+# ---------------------------------------------------------------- cursor
+
+[[case]]
+input = "Bonjour {cursor},"
+expect = "Bonjour ,"
+cursor = 8
+
+[[case]]
+input = "a{cursor}b{cursor}c"
+expect = "abc"
+cursor = 1
+
+[[case]]
+input = "é{cursor}"
+expect = "é"
+cursor = 1
+
+[[case]]
+input = "**Cher** {cursor}"
+expect = "Cher "
+html = "<b>Cher</b> "
+cursor = 5
+
+[[case]]
+input = "{cursor | uppercase}x"
+expect = "x"
+cursor = 0
+
+[[case]]
+input = "{clipboard}{cursor}"
+clipboard = "abc"
+expect = "abc"
+cursor = 3
+
+# ---------------------------------------------------------------- arguments
+
+[[case]]
+input = "{argument name=client}"
+args = { client = "Durand" }
+expect = "Durand"
+
+[[case]]
+input = '{argument name="prénom" default="Camille"}'
+expect = "Camille"
+
+[[case]]
+input = '{argument name="prénom" default="Camille"}'
+args = { "prénom" = "Léa" }
+expect = "Léa"
+
+[[case]]
+input = "{argument name=client}"
+expect = ""
+
+[[case]]
+input = "{argument name=c} et {argument name=c}"
+args = { c = "X" }
+expect = "X et X"
+
+[[case]]
+input = "{argument} + {argument}"
+unnamed = ["1", "2"]
+expect = "1 + 2"
+
+[[case]]
+input = "{argument name=a}{argument name=b}{argument name=c}{argument name=d}"
+args = { a = "A", b = "B", c = "C", d = "D" }
+expect = "ABC{argument name=d}"
+
+[[case]]
+input = "{argument name=a}{argument name=b}{argument name=c}{argument name=a}"
+args = { a = "A", b = "B", c = "C" }
+expect = "ABCA"
+
+[[case]]
+input = '{argument options="poli, neutre"}'
+unnamed = ["neutre"]
+expect = "neutre"
+
+[[case]]
+input = "{argument name=n | uppercase}"
+args = { n = "durand" }
+expect = "DURAND"
+
+[[case]]
+input = "**{argument name=n}**"
+args = { n = "**x**" }
+expect = "**x**"
+html = "<b>**x**</b>"
+
+[[case]]
+input = '{argument name="a b" default="c d"}'
+expect = "c d"
+
+[[case]]
+input = '{argument name=q default="x\"y"}'
+expect = 'x"y'
+
+# ---------------------------------------------------------------- other snippets
+
+[[case]]
+input = "{snippet name=Signature}"
+expect = "Jeanne Martin\nFlair"
+html = "<b>Jeanne Martin</b><br>Flair"
+
+[[case]]
+input = "{snippet name=signature}"
+expect = "Jeanne Martin\nFlair"
+
+[[case]]
+input = "Cordialement,\n{snippet name=Signature}"
+expect = "Cordialement,\nJeanne Martin\nFlair"
+html = "Cordialement,<br><b>Jeanne Martin</b><br>Flair"
+
+[[case]]
+input = "{snippet name=Inconnu}"
+expect = ""
+
+[[case]]
+input = "{snippet name=Adresse}"
+expect = "12 rue des Lilas, "
+
+[[case]]
+input = "{snippet name=Signature | uppercase}"
+expect = "JEANNE MARTIN\nFLAIR"
+html = ""
+
+[[case]]
+input = "{snippet name=Prix}"
+args = { HT = "50" }
+expect = "50 € HT"
+
+[[case]]
+input = "{snippet name=Prix}"
+expect = "100 € HT"
+
+[[case]]
+input = "{snippet name=Lien}"
+expect = "Flair (https://github.com/TomuCard/Flair)"
+html = '<a href="https://github.com/TomuCard/Flair">Flair</a>'
+
+[[case]]
+input = "{cursor}{snippet name=Signature}"
+expect = "Jeanne Martin\nFlair"
+cursor = 0
+
+# ---------------------------------------------------------------- calculator
+
+[[case]]
+input = '{calculator expression="2+2"}'
+expect = "4"
+
+[[case]]
+input = '{calculator expression="15% de 240"}'
+expect = "36"
+
+[[case]]
+input = '{calculator expression="{argument name=HT} * 2"}'
+args = { HT = "100" }
+expect = "200"
+
+[[case]]
+input = '{calculator expression="{argument name=HT} * 1,2"} TTC'
+args = { HT = "100" }
+fr = "120 TTC"
+en = "120 TTC"
+
+[[case]]
+input = '{calculator expression="bonjour"}'
+expect = ""
+
+[[case]]
+input = '{calculator expression="1/0"}'
+expect = ""
+
+[[case]]
+input = '{calculator expression="1/4"}'
+fr = "0,25"
+en = "0.25"
+
+[[case]]
+input = '{calculator expression="2+2" | percent-encode}'
+expect = "4"
+
+[[case]]
+input = '{calculator expression="{date format=yyyy} - 1999"}'
+expect = "27"
+
+# ---------------------------------------------------------------- whole snippets
+
+[[case]]
+input = "Bonjour {argument name=prénom},\n\nVotre commande du {date offset=-2d} est partie.\n{snippet name=Signature}"
+args = { "prénom" = "Léa" }
+expect = "Bonjour Léa,\n\nVotre commande du 13/12/2026 est partie.\nJeanne Martin\nFlair"
+
+[[case]]
+input = "Réf. {date format=yyyyMMdd}-{argument name=n}"
+args = { n = "7" }
+expect = "Réf. 20261215-7"
+
+[[case]]
+input = "{date} {date} {date}"
+expect = "15/12/2026 15/12/2026 15/12/2026"
+
+[[case]]
+input = "Prix : 2 * 3 * 4 = 24, C++ et ~"
+expect = "Prix : 2 * 3 * 4 = 24, C++ et ~"
+html = ""
+
+[[case]]
+input = ""
+expect = ""

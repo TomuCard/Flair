@@ -245,6 +245,9 @@ pub struct Context<'a> {
     pub update_available: Option<&'a str>,
     /// The snippets (`> snippets`); `None` without sources (UI tests).
     pub snippets: Option<&'a flair_providers::snippets::SnippetsProvider>,
+    /// The example of a placeholder evaluated now (`date` → `16/12/2026`),
+    /// for the guide; `None` in tests.
+    pub example: Option<&'a dyn Fn(&str) -> String>,
 }
 
 impl Context<'_> {
@@ -512,6 +515,7 @@ pub mod tests {
             portable: false,
             update_available: None,
             snippets: None,
+            example: None,
         };
         f(&cx)
     }

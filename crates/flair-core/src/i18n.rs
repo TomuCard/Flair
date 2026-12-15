@@ -124,7 +124,16 @@ impl I18n {
     pub fn t_args(&self, id: &str, args: &[(&str, &str)]) -> String {
         let mut fluent_args = FluentArgs::new();
         for (name, value) in args {
-            fluent_args.set(*name, FluentValue::from(*value));
+            // An integer is a number for Fluent: plural variants (`[one]`)
+            // only match numbers. Written as is (`007` stays text).
+            let number = value
+                .parse::<i64>()
+                .ok()
+                .filter(|n| n.to_string() == *value);
+            match number {
+                Some(n) => fluent_args.set(*name, FluentValue::from(n)),
+                None => fluent_args.set(*name, FluentValue::from(*value)),
+            }
         }
         self.format(id, Some(&fluent_args))
     }
@@ -251,5 +260,18 @@ mod tests {
         assert_eq!(Lang::from_locale(Some("de-DE")), Lang::En);
         assert_eq!(Lang::from_locale(Some("frisian")), Lang::En);
         assert_eq!(Lang::from_locale(None), Lang::En);
+    }
+
+    #[test]
+    fn plurals_follow_numbers_given_as_text() {
+        let fr = I18n::new(Lang::Fr);
+        assert_eq!(
+            fr.t_args("snippet-saved-cited", &[("count", "1")]),
+            "Enregistré, 1 snippet mis à jour"
+        );
+        assert_eq!(
+            fr.t_args("snippet-saved-cited", &[("count", "2")]),
+            "Enregistré, 2 snippets mis à jour"
+        );
     }
 }

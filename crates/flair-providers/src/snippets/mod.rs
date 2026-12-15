@@ -5,6 +5,8 @@
 //! Placeholders are not evaluated while typing (no clipboard read at each
 //! key): rows show the source text, and the action carries the snippet id.
 
+pub mod expand;
+
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use flair_core::frecency::Frecency;

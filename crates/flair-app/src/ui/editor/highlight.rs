@@ -1,5 +1,6 @@
 //! Highlighting of the snippet text being edited: formatting markers in
-//! the muted color, bold text in semibold. Underline and strikethrough
+//! the muted color, bold text in semibold, valid placeholders in accent
+//! (braces included; an invalid one keeps the text color, as Raycast). Underline and strikethrough
 //! cannot be drawn by the text widget of Iced 0.14 (color and font only):
 //! their markers show them.
 //!
@@ -11,6 +12,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use flair_core::snippets::markup::{self, Style};
+use flair_core::snippets::placeholder;
 use iced::advanced::text::highlighter::{self, Highlighter as IcedHighlighter};
 use iced::{Color, Font};
 
@@ -25,6 +27,8 @@ pub enum Kind {
     /// text engine picks the font of a word at its first char (`**Jeanne`
     /// would stay regular).
     BoldMarker,
+    Placeholder,
+    BoldPlaceholder,
 }
 
 /// Spans of each line, byte ranges within the line.
@@ -34,7 +38,15 @@ pub type Lines = Vec<Vec<(Range<usize>, Kind)>>;
 pub fn spans(text: &str) -> Lines {
     const MARKER: u8 = 1;
     const BOLD: u8 = 2;
+    const PLACEHOLDER: u8 = 4;
     let mut flags = vec![0u8; text.len()];
+    for found in placeholder::analyze(text) {
+        if found.is_valid() {
+            flags[found.range]
+                .iter_mut()
+                .for_each(|f| *f |= PLACEHOLDER);
+        }
+    }
     for mark in markup::marks(text) {
         for range in [mark.open.clone(), mark.close.clone()] {
             flags[range].iter_mut().for_each(|f| *f |= MARKER);
@@ -50,7 +62,13 @@ pub fn spans(text: &str) -> Lines {
     for line in text.split('\n') {
         let mut out: Vec<(Range<usize>, Kind)> = Vec::new();
         for (i, &flag) in flags[start..start + line.len()].iter().enumerate() {
-            let kind = if flag == MARKER | BOLD {
+            let kind = if flag & PLACEHOLDER != 0 {
+                Some(if flag & BOLD != 0 {
+                    Kind::BoldPlaceholder
+                } else {
+                    Kind::Placeholder
+                })
+            } else if flag == MARKER | BOLD {
                 Some(Kind::BoldMarker)
             } else if flag & MARKER != 0 {
                 Some(Kind::Marker)
@@ -78,11 +96,14 @@ pub struct Settings {
     pub generation: u64,
     pub lines: Arc<Lines>,
     pub muted: Color,
+    pub accent: Color,
 }
 
 impl PartialEq for Settings {
     fn eq(&self, other: &Self) -> bool {
-        self.generation == other.generation && self.muted == other.muted
+        self.generation == other.generation
+            && self.muted == other.muted
+            && self.accent == other.accent
     }
 }
 
@@ -92,6 +113,8 @@ pub enum Highlight {
     Muted(Color),
     Bold,
     MutedBold(Color),
+    Accent(Color),
+    AccentBold(Color),
 }
 
 pub struct Highlighter {
@@ -121,7 +144,7 @@ impl IcedHighlighter for Highlighter {
     }
 
     fn highlight_line(&mut self, line: &str) -> Self::Iterator<'_> {
-        let muted = self.settings.muted;
+        let (muted, accent) = (self.settings.muted, self.settings.accent);
         let spans: Vec<_> = self
             .settings
             .lines
@@ -135,6 +158,8 @@ impl IcedHighlighter for Highlighter {
                     Kind::Marker => Highlight::Muted(muted),
                     Kind::Bold => Highlight::Bold,
                     Kind::BoldMarker => Highlight::MutedBold(muted),
+                    Kind::Placeholder => Highlight::Accent(accent),
+                    Kind::BoldPlaceholder => Highlight::AccentBold(accent),
                 };
                 (range.clone(), highlight)
             })
@@ -155,7 +180,7 @@ const INTER_SEMIBOLD: Font = Font {
 
 pub fn format(highlight: &Highlight, _theme: &iced::Theme) -> highlighter::Format<Font> {
     match highlight {
-        Highlight::Muted(color) => highlighter::Format {
+        Highlight::Muted(color) | Highlight::Accent(color) => highlighter::Format {
             color: Some(*color),
             font: None,
         },
@@ -163,7 +188,7 @@ pub fn format(highlight: &Highlight, _theme: &iced::Theme) -> highlighter::Forma
             color: None,
             font: Some(INTER_SEMIBOLD),
         },
-        Highlight::MutedBold(color) => highlighter::Format {
+        Highlight::MutedBold(color) | Highlight::AccentBold(color) => highlighter::Format {
             color: Some(*color),
             font: Some(INTER_SEMIBOLD),
         },
@@ -201,6 +226,16 @@ mod tests {
                 ],
                 vec![]
             ]
+        );
+        // Valid placeholders in accent, invalid ones as text.
+        assert_eq!(
+            spans("Le {date} et {foo} **{day}**"),
+            vec![vec![
+                (3..9, Kind::Placeholder),
+                (19..21, Kind::BoldMarker),
+                (21..26, Kind::BoldPlaceholder),
+                (26..28, Kind::BoldMarker)
+            ]]
         );
         // Plain text: nothing to draw differently.
         assert_eq!(spans("2 * 3 * 4"), vec![Vec::new()]);

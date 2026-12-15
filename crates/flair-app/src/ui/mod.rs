@@ -8,6 +8,7 @@ mod editor;
 mod fit;
 mod key_guard;
 mod screens;
+mod snippet_args;
 mod view;
 
 pub use screens::{bytes, should_offer_install};
@@ -22,7 +23,6 @@ use flair_core::favorites::{Favorites, MAX_FAVORITES, Toggled};
 use flair_core::i18n::I18n;
 use flair_core::result::SnippetMode;
 use flair_core::settings::{Config, ConfigIssue};
-use flair_core::snippets::markup;
 use flair_core::theme::Tokens;
 use flair_core::{Action, CancellationToken, Provider, ProviderKind, Query, ResultItem};
 use iced::keyboard::key::{Code, Named, Physical};
@@ -101,6 +101,8 @@ pub struct Flair {
     /// The snippet editor, replacing the field and the list. Kept when the
     /// window hides (the draft is not lost).
     editor: Option<Box<editor::Editor>>,
+    /// The arguments screen of a snippet being used.
+    args: Option<Box<snippet_args::Args>>,
     /// The snippets (the search's, or in memory in UI tests).
     snippets: flair_providers::snippets::SharedSnippets,
     /// Row to select once listed (back from the editor).
@@ -196,6 +198,10 @@ pub enum Message {
     DevEditor(String),
     /// Development: nothing, but the window is drawn again.
     DevRedraw,
+    /// The arguments screen of a snippet.
+    Args(snippet_args::ArgsMsg),
+    /// A snippet expanded off the interface thread, to copy.
+    SnippetReady(Box<snippet_args::Ready>),
 }
 
 /// Which action of a result to run.
@@ -305,6 +311,7 @@ impl Flair {
             pending_delete: None,
             undo_snippet: false,
             editor: None,
+            args: None,
             snippets: init.sources.as_ref().map_or_else(
                 || {
                     flair_providers::snippets::Snippets::new(
@@ -571,6 +578,8 @@ impl Flair {
             Message::CloseRequested => self.hide(),
             Message::Done(done) => self.on_done(done),
             Message::Editor(message) => self.on_editor(message),
+            Message::Args(message) => self.on_args(message),
+            Message::SnippetReady(ready) => self.snippet_ready(*ready),
             Message::DevRedraw => Task::none(),
             Message::DevEditor(spec) => {
                 let task = self.dev_editor(&spec);
@@ -853,6 +862,7 @@ impl Flair {
                 portable,
                 update_available: self.update_available.as_deref(),
                 snippets: snippets.as_ref(),
+                example: None,
             };
             let rows = crate::commands::rows(&query.text, &cx);
             self.completions = rows.iter().map(|r| r.completion.clone()).collect();
@@ -880,8 +890,17 @@ impl Flair {
     }
 
     fn on_key(&mut self, key: &Key, physical: Physical, modifiers: Modifiers) -> Task<Message> {
-        if self.editor.is_some() {
-            return self.editor_key(key, modifiers);
+        if let Some(e) = self.editor.as_deref() {
+            if !e.guide {
+                return self.editor_key(key, modifiers);
+            }
+            // The guide, opened from the editor: `Escape` goes back to it.
+            if matches!(key, Key::Named(Named::Escape)) {
+                return self.close_guide();
+            }
+        }
+        if self.args.is_some() {
+            return self.args_key(key, modifiers);
         }
         if let Some(task) = self.on_favorites_key(key, physical, modifiers) {
             return task;
@@ -1163,33 +1182,6 @@ impl Flair {
         Some(name)
     }
 
-    /// Copies a snippet (pasting comes later): as HTML and plain text when
-    /// it has formatting, plain text only otherwise or with `Alt+Enter`;
-    /// placeholders as typed. Counted as a use (frecency).
-    fn use_snippet(&mut self, row_id: &str, id: &str, mode: SnippetMode) -> Task<Message> {
-        let Some(sources) = &self.sources else {
-            return Task::none();
-        };
-        let text = sources
-            .snippets
-            .store()
-            .and_then(|mut store| store.get(id).map(|s| s.text.clone()));
-        let Some(text) = text else {
-            return Task::none();
-        };
-        let nodes = markup::parse(&text);
-        let plain = markup::plain(&nodes, &markup::keep);
-        let formatted = mode != SnippetMode::PastePlain && markup::has_formatting(&nodes);
-        tracing::info!(%id, ?mode, formatted, chars = plain.chars().count(), "snippet used");
-        if formatted {
-            flair_platform::clipboard::set_html(markup::html(&nodes, &markup::keep), plain);
-        } else {
-            flair_platform::clipboard::set_text(plain);
-        }
-        sources.record_launch(row_id);
-        self.hide()
-    }
-
     /// Swaps the favorite at `index` with its neighbor; the selection follows.
     fn move_favorite(&mut self, index: usize, right: bool) -> Task<Message> {
         let target = if right {
@@ -1425,6 +1417,11 @@ impl Flair {
         self.favorite_selected = None;
         self.favorite_hovered = None;
         self.favorite_flash = None;
+        self.args = None;
+        if let Some(e) = self.editor.as_deref_mut() {
+            e.guide = false;
+            e.picker = None;
+        }
         self.end_preview();
         self.schedule_release();
         if !self.config.keep_last_query {
@@ -1554,9 +1551,11 @@ impl Flair {
     }
 
     fn frame_height(&self) -> f32 {
-        if self.editor.is_some() {
+        if self.editor.as_deref().is_some_and(|e| !e.guide) {
             // Fixed: the window does not jump while typing.
             design::max_window_height()
+        } else if self.args.is_some() {
+            self.args_height()
         } else if self.favorites_shown() {
             design::favorites_window_height()
         } else {
@@ -2716,5 +2715,170 @@ mod tests {
         assert!(editor(&app).keyword.is_empty());
         save(&mut app);
         assert_eq!(app.snippets.store().expect("store").snippets().len(), 2);
+    }
+
+    fn add(app: &Flair, name: &str, text: &str) -> String {
+        let snippet = flair_core::snippets::Snippet::new(name, text);
+        let id = snippet.id.clone();
+        app.snippets
+            .store()
+            .expect("store")
+            .add(snippet)
+            .expect("valid");
+        id
+    }
+
+    fn args(app: &Flair) -> &snippet_args::Args {
+        app.args.as_deref().expect("arguments screen open")
+    }
+
+    #[test]
+    fn a_snippet_with_arguments_asks_them_before_copying() {
+        let mut app = app();
+        let id = add(
+            &app,
+            "Mail",
+            "Bonjour {argument name=client}, {argument options=\"poli, neutre\"}",
+        );
+        let row = format!("snippet:{id}");
+        let _ = app.use_snippet(&row, &id, SnippetMode::Copy);
+        assert!(app.args.is_some());
+        // The preview under the field, as tall as its lines.
+        let _ = app.update(Message::Args(snippet_args::ArgsMsg::Preview(
+            1,
+            "Bonjour ,\n\nligne".into(),
+        )));
+        assert_eq!(app.frame_height(), design::args_preview_window_height(3));
+        // A required argument left empty: the screen stays, on it.
+        named(&mut app, Named::Enter, Code::Enter);
+        assert!(app.args.is_some());
+        assert_eq!(args(&app).missing(), Some(0));
+        let _ = app.update(Message::Args(snippet_args::ArgsMsg::Input(
+            0,
+            "Durand".into(),
+        )));
+        assert_eq!(args(&app).missing(), None);
+        // The second one has choices: listed under the field.
+        named(&mut app, Named::Tab, Code::Tab);
+        assert_eq!(args(&app).focus(), 1);
+        assert_eq!(
+            app.frame_height(),
+            design::window_height(std::iter::repeat_n(design::ROW_HEIGHT_SINGLE, 2))
+        );
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        named(&mut app, Named::Enter, Code::Enter);
+        assert_eq!(args(&app).values(), ["Durand", "neutre"]);
+        assert_eq!(args(&app).missing(), None);
+        // Expanded off the interface thread, then copied and hidden.
+        let _ = app.update(Message::SnippetReady(Box::new(snippet_args::Ready {
+            expanded: flair_providers::snippets::expand::Expanded::default(),
+            row,
+            id,
+            mode: SnippetMode::Copy,
+        })));
+        assert!(app.args.is_none());
+        assert!(!app.visible);
+    }
+
+    #[test]
+    fn escape_leaves_the_arguments_screen_for_the_search() {
+        let mut app = app();
+        let id = add(&app, "Mail", "Bonjour {argument}");
+        app.input = "mail".into();
+        let _ = app.use_snippet(&format!("snippet:{id}"), &id, SnippetMode::Copy);
+        assert!(app.args.is_some());
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(app.args.is_none());
+        assert!(app.visible);
+        assert_eq!(app.input, "mail");
+    }
+
+    #[test]
+    fn typing_a_brace_proposes_the_placeholders() {
+        let mut app = app();
+        let _ = app.new_snippet();
+        type_in_text(&mut app, "Le {da");
+        assert!(editor(&app).picker.is_some());
+        let items = editor(&app).picker_items(&[]);
+        assert!(matches!(&items[0], editor::PickerItem::Placeholder(e) if e.name == "date"));
+        // `Tab`: the form with its options, the value selected.
+        named(&mut app, Named::Tab, Code::Tab);
+        assert!(editor(&app).picker.is_none());
+        let s = editor(&app).snapshot();
+        assert_eq!(s.text, "Le {date format=\"yyyy-MM-dd\"}");
+        assert_eq!(&s.text[s.range()], "yyyy-MM-dd");
+        // `Enter`: the simple form.
+        let _ = app.update(Message::Editor(editor::Msg::Text(
+            iced::widget::text_editor::Action::Move(iced::widget::text_editor::Motion::DocumentEnd),
+        )));
+        type_in_text(&mut app, " {cur");
+        named(&mut app, Named::Enter, Code::Enter);
+        assert!(editor(&app).text().ends_with(" {cursor}"));
+        // `Escape` closes it, nothing inserted.
+        type_in_text(&mut app, " {");
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(editor(&app).picker.is_none());
+        assert!(editor(&app).text().ends_with(" {"));
+        assert!(app.editor.is_some());
+        // A space after the brace: no longer a placeholder.
+        type_in_text(&mut app, " {");
+        assert!(editor(&app).picker.is_some());
+        type_in_text(&mut app, " ");
+        assert!(editor(&app).picker.is_none());
+    }
+
+    #[test]
+    fn the_picker_proposes_the_other_snippets() {
+        let mut app = app();
+        add(&app, "Signature", "Jeanne");
+        let _ = app.new_snippet();
+        edit(&mut app, editor::Msg::Placeholders);
+        let names = vec!["Signature".to_owned()];
+        let items = editor(&app).picker_items(&names);
+        let index = items
+            .iter()
+            .position(|i| *i == editor::PickerItem::Snippet("Signature".into()))
+            .expect("listed");
+        edit(&mut app, editor::Msg::PickPlaceholder(index));
+        assert_eq!(editor(&app).text(), "{snippet name=\"Signature\"}");
+    }
+
+    #[test]
+    fn placeholder_warnings_are_shown_under_the_fields() {
+        let mut app = app();
+        let _ = app.new_snippet();
+        edit(&mut app, editor::Msg::Name("Test".into()));
+        type_in_text(
+            &mut app,
+            "{foo} {cursor}{cursor} {snippet name=Inconnu} {date}",
+        );
+        let warning = editor(&app).warning.clone().unwrap_or_default();
+        assert!(
+            warning.contains("1 placeholder non reconnu : {foo}"),
+            "{warning}"
+        );
+        assert!(
+            warning.contains("2 {cursor} : seul le premier compte"),
+            "{warning}"
+        );
+        assert!(
+            warning.contains("{snippet name=Inconnu} : ce snippet n'existe pas"),
+            "{warning}"
+        );
+        assert!(!warning.contains("{date}"), "{warning}");
+    }
+
+    #[test]
+    fn the_guide_opens_from_the_editor_and_escape_comes_back() {
+        let mut app = app();
+        let _ = app.new_snippet();
+        type_in_text(&mut app, "brouillon");
+        edit(&mut app, editor::Msg::Guide);
+        assert!(editor(&app).guide);
+        assert_eq!(app.input, "> aide snippets");
+        assert!(app.results.iter().any(|r| r.title == "{date}"));
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(!editor(&app).guide);
+        assert_eq!(editor(&app).text(), "brouillon");
     }
 }

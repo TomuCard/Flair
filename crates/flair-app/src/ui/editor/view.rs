@@ -8,15 +8,18 @@ use flair_core::result::BuiltinIcon;
 use flair_core::snippets::markup::Style;
 use iced::keyboard::Key;
 use iced::keyboard::key::Named;
+use iced::widget::text::Wrapping;
 use iced::widget::text_editor::{Binding, KeyPress};
 use iced::widget::{
-    Id, column, container, mouse_area, opaque, row, space, stack, svg, text, text_editor,
-    text_input,
+    Id, column, container, mouse_area, opaque, rich_text, row, space, span, stack, svg, text,
+    text_editor, text_input,
 };
 use iced::{Element, Fill, Font, Length, Padding, alignment, mouse};
 
 use super::highlight::{self, Highlighter};
-use super::{Editor, ICON_FILTER_ID, KEYWORD_ID, Msg, NAME_ID, TAGS_ID, TEXT_ID, TagChoice, Tool};
+use super::{
+    Editor, ICON_FILTER_ID, KEYWORD_ID, Msg, NAME_ID, PickerItem, TAGS_ID, TEXT_ID, TagChoice, Tool,
+};
 use crate::assets::{self, EditorIcon};
 use crate::design;
 use crate::style::Palette;
@@ -32,11 +35,22 @@ fn msg(m: Msg) -> Message {
     Message::Editor(m)
 }
 
-/// Keys of the text field: formatting and undo shortcuts; `Ctrl+Enter`,
+/// Keys of the text field: formatting, undo and picker shortcuts;
+/// `Ctrl+Enter`,
 /// `Escape` and `Tab` are left to the window (save, back, next field).
 /// Letters are logical keys: `Ctrl+Z` is where Z is printed.
-fn binding(press: KeyPress) -> Option<Binding<Message>> {
+fn binding(press: KeyPress, picker_open: bool) -> Option<Binding<Message>> {
     let m = press.modifiers;
+    // The picker takes the arrows and `Enter`.
+    if picker_open
+        && !m.command()
+        && matches!(
+            press.key.as_ref(),
+            Key::Named(Named::ArrowUp | Named::ArrowDown | Named::Enter)
+        )
+    {
+        return None;
+    }
     if m.command() {
         let custom = |m: Msg| Some(Binding::Custom(msg(m)));
         match press.key.as_ref() {
@@ -45,6 +59,7 @@ fn binding(press: KeyPress) -> Option<Binding<Message>> {
                 "i" => return custom(Msg::Tool(Tool::Style(Style::Italic))),
                 "u" => return custom(Msg::Tool(Tool::Style(Style::Underline))),
                 "x" if m.shift() => return custom(Msg::Tool(Tool::Style(Style::Strike))),
+                "p" if m.shift() => return custom(Msg::Placeholders),
                 "k" => return custom(Msg::Tool(Tool::Link)),
                 "z" if m.shift() => return custom(Msg::Redo),
                 "z" => return custom(Msg::Undo),
@@ -107,7 +122,16 @@ impl Flair {
         let back = mouse_area(back)
             .on_press(msg(Msg::Back))
             .interaction(mouse::Interaction::Pointer);
-        container(row![back, space::horizontal()].align_y(alignment::Vertical::Center))
+        let label: iced::widget::text::Span<'_, (), Font> =
+            span(self.i18n.t("snippet-editor-guide"))
+                .underline(true)
+                .color(p.text_secondary)
+                .size(design::HINT_SIZE)
+                .font(INTER);
+        let guide = mouse_area(rich_text([label]))
+            .on_press(msg(Msg::Guide))
+            .interaction(mouse::Interaction::Pointer);
+        container(row![back, space::horizontal(), guide].align_y(alignment::Vertical::Center))
             .padding(
                 Padding::ZERO
                     .left(design::INPUT_PADDING_X)
@@ -131,16 +155,18 @@ impl Flair {
 
     /// Left column: the text, its formatting bar, the counter.
     fn editor_text<'a>(&'a self, e: &'a Editor, p: Palette) -> Element<'a, Message> {
+        let picker_open = e.picker.is_some();
         let settings = highlight::Settings {
             generation: e.generation,
             lines: Arc::clone(&e.lines),
             muted: p.text_muted,
+            accent: p.accent,
         };
         let field = text_editor(&e.content)
             .id(Id::new(TEXT_ID))
             .placeholder(self.i18n.t("snippet-editor-text-placeholder"))
             .on_action(|a| msg(Msg::Text(a)))
-            .key_binding(binding)
+            .key_binding(move |press| binding(press, picker_open))
             .font(INTER)
             .size(design::EDITOR_TEXT_SIZE)
             .padding(design::EDITOR_FIELD_PADDING)
@@ -181,6 +207,7 @@ impl Flair {
             ),
             tool(EditorIcon::ClearFormatting, Tool::Clear),
             space::horizontal(),
+            self.braces_button(p),
         ]
         .spacing(design::EDITOR_SMALL_GAP)
         .align_y(alignment::Vertical::Center);
@@ -214,10 +241,156 @@ impl Flair {
         let frame = container(column![field, inner_separator, bar])
             .height(Fill)
             .style(move |_| p.field(focused));
-        column![self.label("snippet-editor-text", p), frame]
-            .spacing(design::EDITOR_LABEL_GAP)
-            .width(Fill)
+        let mut layers = stack![frame];
+        if e.picker.is_some() {
+            layers = layers.push(self.placeholder_picker(e, p));
+        }
+        column![
+            self.label("snippet-editor-text", p),
+            layers,
+            self.placeholder_hint(p)
+        ]
+        .spacing(design::EDITOR_LABEL_GAP)
+        .width(Fill)
+        .into()
+    }
+
+    /// `{}` at the right of the formatting bar: opens the picker.
+    fn braces_button(&self, p: Palette) -> Element<'_, Message> {
+        let glyph = text("{}")
+            .size(design::EDITOR_TEXT_SIZE)
+            .font(INTER_MEDIUM)
+            .color(p.text_secondary);
+        mouse_area(container(glyph).center(Length::Fixed(design::EDITOR_TOOL_SIZE)))
+            .on_press(msg(Msg::Placeholders))
+            .interaction(mouse::Interaction::Pointer)
             .into()
+    }
+
+    /// « Add {dynamic placeholders} for… », the braces part opening the
+    /// picker.
+    fn placeholder_hint(&self, p: Palette) -> Element<'_, Message> {
+        let part = |id: &str, color| {
+            text(self.i18n.t(id))
+                .size(design::HINT_SIZE)
+                .font(INTER)
+                .color(color)
+                .wrapping(Wrapping::None)
+        };
+        let link = mouse_area(part("snippet-editor-hint-link", p.accent))
+            .on_press(msg(Msg::Placeholders))
+            .interaction(mouse::Interaction::Pointer);
+        container(row![
+            part("snippet-editor-hint-before", p.text_secondary),
+            link,
+            part("snippet-editor-hint-after", p.text_secondary),
+        ])
+        .height(design::EDITOR_LABEL_HEIGHT)
+        .clip(true)
+        .into()
+    }
+
+    /// The placeholder picker, over the top of the text.
+    fn placeholder_picker<'a>(&'a self, e: &'a Editor, p: Palette) -> Element<'a, Message> {
+        let Some(picker) = &e.picker else {
+            return space().into();
+        };
+        let names = self
+            .snippets
+            .store()
+            .map(|mut s| {
+                s.snippets()
+                    .iter()
+                    .map(|x| x.name.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let items = e.picker_items(&names);
+        // A window of rows around the selection.
+        let shown = design::EDITOR_PICKER_ROWS;
+        let start = picker
+            .selected
+            .saturating_sub(shown - 1)
+            .min(items.len().saturating_sub(shown));
+        let rows = items
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(shown)
+            .map(|(i, item)| {
+                let (name, description, example) = match item {
+                    PickerItem::Placeholder(entry) => {
+                        let index = flair_core::snippets::catalog::PLACEHOLDERS
+                            .iter()
+                            .position(|x| x.name == entry.name)
+                            .unwrap_or(0);
+                        (
+                            entry.base(),
+                            self.i18n.t(&format!("placeholder-{}", entry.name)),
+                            picker.examples.get(index).cloned().unwrap_or_default(),
+                        )
+                    }
+                    PickerItem::Snippet(n) => (
+                        "{snippet}".to_owned(),
+                        self.i18n.t_args("snippet-picker-snippet", &[("name", n)]),
+                        String::new(),
+                    ),
+                };
+                let selected = i == picker.selected;
+                let example = example.lines().next().unwrap_or_default().to_owned();
+                let line = row![
+                    text(name)
+                        .size(design::EDITOR_TEXT_SIZE)
+                        .font(INTER_MEDIUM)
+                        .color(p.accent)
+                        .wrapping(Wrapping::None),
+                    container(
+                        text(description)
+                            .size(design::HINT_SIZE)
+                            .font(INTER)
+                            .color(p.text_secondary)
+                            .wrapping(Wrapping::None)
+                    )
+                    .width(Fill)
+                    .clip(true),
+                    text(example)
+                        .size(design::HINT_SIZE)
+                        .font(INTER)
+                        .color(p.text_muted)
+                        .wrapping(Wrapping::None),
+                ]
+                .spacing(design::EDITOR_COLUMN_GAP / 2.0)
+                .align_y(alignment::Vertical::Center);
+                let line = container(line)
+                    .padding(
+                        Padding::ZERO
+                            .left(design::EDITOR_FIELD_PADDING)
+                            .right(design::EDITOR_FIELD_PADDING),
+                    )
+                    .width(Fill)
+                    .height(design::ROW_HEIGHT_SINGLE)
+                    .center_y(design::ROW_HEIGHT_SINGLE)
+                    .clip(true)
+                    .style(move |_| p.row(selected, false));
+                mouse_area(line)
+                    .on_press(msg(Msg::PickPlaceholder(i)))
+                    .interaction(mouse::Interaction::Pointer)
+                    .into()
+            });
+        let popup = container(column(rows))
+            .padding(design::EDITOR_POPUP_PADDING)
+            .width(Fill)
+            .style(move |_| p.popup());
+        // At the bottom of the text, over the end of it: the line being
+        // typed, usually near the top, stays visible.
+        column![
+            space().height(Fill),
+            container(opaque(popup))
+                .padding(design::EDITOR_SMALL_GAP)
+                .width(Fill),
+            space().height(design::EDITOR_TOOLBAR_HEIGHT),
+        ]
+        .into()
     }
 
     /// Right column: name and icon, keyword, tags; the icon grid and the tag

@@ -49,6 +49,34 @@ pub const SCROLLBAR_WIDTH: f32 = 4.0;
 /// Visible rows before scrolling.
 pub const MAX_VISIBLE_ROWS: usize = 8;
 
+/// Rows of the placeholder picker shown at once (40 px each).
+pub const EDITOR_PICKER_ROWS: usize = 5;
+
+/// Arguments screen of a snippet: width of an argument field; the preview
+/// under the field is as tall as its lines once wrapped (at most
+/// `ARGS_PREVIEW_LINES`, the rest cut),
+/// with its padding.
+pub const ARGS_FIELD_WIDTH: f32 = 140.0;
+pub const ARGS_PREVIEW_LINES: usize = 6;
+pub const ARGS_PREVIEW_LINE_HEIGHT: f32 = 20.0;
+pub const ARGS_PREVIEW_PADDING: f32 = 12.0;
+
+/// Width of the preview text of the arguments screen.
+pub fn args_preview_width() -> f32 {
+    WINDOW_WIDTH - 2.0 * BORDER_WIDTH - 2.0 * INPUT_PADDING_X
+}
+
+/// Window height of the arguments screen with a preview of `lines` lines.
+pub fn args_preview_window_height(lines: usize) -> f32 {
+    #[allow(clippy::cast_precision_loss)]
+    let lines = lines.clamp(1, ARGS_PREVIEW_LINES) as f32;
+    INPUT_HEIGHT
+        + 2.0 * BORDER_WIDTH
+        + SEPARATOR_HEIGHT
+        + 2.0 * ARGS_PREVIEW_PADDING
+        + lines * ARGS_PREVIEW_LINE_HEIGHT
+}
+
 /// Vertical position of the window: fraction of the screen height.
 pub const WINDOW_TOP_FRACTION: f32 = 0.25;
 
@@ -217,6 +245,13 @@ mod tests {
             editor_group_top(3) - EDITOR_GROUP_GAP + list <= body,
             "{list}"
         );
+        // The placeholder picker, over the text above its bar, the hint
+        // under the text.
+        #[allow(clippy::cast_precision_loss)]
+        let picker = 2.0 * (EDITOR_SMALL_GAP + EDITOR_POPUP_PADDING)
+            + EDITOR_PICKER_ROWS as f32 * ROW_HEIGHT_SINGLE;
+        let text = body - 2.0 * (EDITOR_LABEL_HEIGHT + EDITOR_LABEL_GAP) - EDITOR_TOOLBAR_HEIGHT;
+        assert!(picker <= text, "{picker} > {text}");
     }
 
     #[test]
@@ -247,6 +282,9 @@ mod tests {
             EDITOR_LABEL_GAP,
             EDITOR_GROUP_GAP,
             EDITOR_FIELD_HEIGHT,
+            ARGS_FIELD_WIDTH,
+            ARGS_PREVIEW_LINE_HEIGHT,
+            ARGS_PREVIEW_PADDING,
             EDITOR_FIELD_RADIUS,
             EDITOR_FIELD_PADDING,
             EDITOR_TOOLBAR_HEIGHT,

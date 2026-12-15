@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use flair_core::i18n::I18n;
 use flair_core::rank::{Prepared, Ranker, fold_text};
+use flair_core::snippets::catalog;
 use flair_core::snippets::editing::{self, Change, Snapshot, Undo};
 use flair_core::snippets::markup::Style;
 use flair_core::snippets::{MAX_TEXT_CHARS, Snippet, SnippetIcon};
@@ -48,6 +49,12 @@ pub enum Msg {
     Back,
     /// The field that has the focus, after a click or `Tab`.
     Focused(Id),
+    /// Opens the placeholder picker (`{}`, `Ctrl+Shift+P`).
+    Placeholders,
+    /// A line of the picker, clicked.
+    PickPlaceholder(usize),
+    /// Opens the guide of the placeholders.
+    Guide,
 }
 
 /// A button of the formatting bar.
@@ -70,6 +77,25 @@ pub enum TagChoice {
 pub struct IconGrid {
     pub filter: String,
     pub selected: usize,
+}
+
+/// The placeholder picker, open over the text.
+#[derive(Debug, Clone, Default)]
+pub struct Picker {
+    pub selected: usize,
+    /// Byte offset of the `{` whose typing opened it: what follows it
+    /// filters the list, and the insertion replaces both.
+    pub brace: Option<usize>,
+    /// Example value of each catalog entry, computed when opened.
+    pub examples: Vec<String>,
+}
+
+/// A line of the picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickerItem {
+    Placeholder(&'static catalog::Entry),
+    /// `{snippet name="…"}` of another snippet.
+    Snippet(String),
 }
 
 /// What can change, to know whether leaving loses something.
@@ -99,6 +125,9 @@ pub struct Editor {
     /// did it must not also remove a tag.
     pub tag_emptied: bool,
     pub icons: Option<IconGrid>,
+    pub picker: Option<Picker>,
+    /// The guide is shown (in the search screen); `Escape` comes back.
+    pub guide: bool,
     pub undo: Undo,
     /// `Escape` once with changes: a second one abandons them.
     pub escape_armed: bool,
@@ -156,6 +185,8 @@ impl Editor {
             tag_list: Vec::new(),
             tag_emptied: false,
             icons: None,
+            picker: None,
+            guide: false,
             undo: Undo::default(),
             escape_armed: false,
             footer: None,
@@ -284,6 +315,81 @@ impl Editor {
             self.undo.record(&before, Change::Other);
             self.restore(&after);
         }
+    }
+
+    /// What follows the `{` that opened the picker, up to the cursor;
+    /// `None` when the picker no longer applies (cursor moved before it,
+    /// something else than a name typed).
+    pub fn picker_filter(&self) -> Option<String> {
+        let picker = self.picker.as_ref()?;
+        let Some(brace) = picker.brace else {
+            return Some(String::new());
+        };
+        let s = self.snapshot();
+        let typed = s.text.get(brace..s.cursor)?.strip_prefix('{')?;
+        (s.anchor == s.cursor
+            && typed
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+        .then(|| typed.to_owned())
+    }
+
+    /// Lines of the picker: the catalog entries matching the filter, then
+    /// the other snippets to cite.
+    pub fn picker_items(&self, snippets: &[String]) -> Vec<PickerItem> {
+        let filter = self.picker_filter().unwrap_or_default();
+        let mut items: Vec<PickerItem> = catalog::PLACEHOLDERS
+            .iter()
+            .filter(|e| e.name.contains(&filter))
+            .map(PickerItem::Placeholder)
+            .collect();
+        let own = fold_text(&self.name);
+        let folded = fold_text(&filter);
+        items.extend(
+            snippets
+                .iter()
+                .filter(|n| fold_text(n) != own)
+                .filter(|n| {
+                    filter.is_empty()
+                        || "snippet".starts_with(&filter)
+                        || filter.starts_with("snippet")
+                        || fold_text(n).contains(&folded)
+                })
+                .map(|n| PickerItem::Snippet(n.clone())),
+        );
+        items
+    }
+
+    /// Inserts a line of the picker at the cursor (in place of the `{` that
+    /// opened it and what follows): its simple form, or with its options
+    /// (`Tab`), the value to replace selected.
+    pub fn insert_placeholder(&mut self, item: &PickerItem, with_options: bool) {
+        let before = self.snapshot();
+        let range = match self.picker.as_ref().and_then(|p| p.brace) {
+            Some(brace) if self.picker_filter().is_some() => brace..before.cursor,
+            _ => before.range(),
+        };
+        let (inserted, selected) = match item {
+            PickerItem::Placeholder(e) if with_options => (e.form.to_owned(), e.form_value()),
+            PickerItem::Placeholder(e) => (e.base(), None),
+            PickerItem::Snippet(name) => {
+                let escaped = name.replace('\\', "\\\\").replace('"', "\\\"");
+                (format!("{{snippet name=\"{escaped}\"}}"), None)
+            }
+        };
+        let mut text = before.text.clone();
+        text.replace_range(range.clone(), &inserted);
+        let (anchor, cursor) = match selected {
+            Some(v) => (range.start + v.start, range.start + v.end),
+            None => {
+                let end = range.start + inserted.len();
+                (end, end)
+            }
+        };
+        let after = Snapshot::new(text, anchor, cursor);
+        self.picker = None;
+        self.undo.record(&before, Change::Other);
+        self.restore(&after);
     }
 
     pub fn undo(&mut self) {

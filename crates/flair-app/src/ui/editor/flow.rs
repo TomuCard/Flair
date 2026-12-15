@@ -85,10 +85,46 @@ impl Flair {
     }
 
     /// `--dev-editor`: `new` or a snippet name, then `+icons`, `+select`
-    /// (the whole text) or `+tags:<text>`.
+    /// (the whole text), `+tags:<text>`, `+type:<text>` (typed at the end),
+    /// `+picker` or `+guide`; or `use:<name>` (the snippet used: its
+    /// arguments screen), then `+arg:<value>` and `+tab`.
     pub(in crate::ui) fn dev_editor(&mut self, spec: &str) -> Task<Message> {
         let mut parts = spec.split('+');
         let target = parts.next().unwrap_or_default();
+        // `use:<name>`: the snippet used (its arguments screen).
+        if let Some(name) = target.strip_prefix("use:") {
+            let id = self.snippets.store().and_then(|mut store| {
+                store
+                    .snippets()
+                    .iter()
+                    .find(|s| flair_core::snippets::same_name(&s.name, name))
+                    .map(|s| s.id.clone())
+            });
+            let Some(id) = id else {
+                return Task::none();
+            };
+            let mut task = self.use_snippet(
+                &format!("snippet:{id}"),
+                &id,
+                flair_core::result::SnippetMode::Copy,
+            );
+            for part in parts {
+                if let Some(value) = part.strip_prefix("arg:") {
+                    let index = self.args_focus();
+                    task = Task::batch([
+                        task,
+                        self.on_args(crate::ui::snippet_args::ArgsMsg::Input(
+                            index,
+                            value.to_owned(),
+                        )),
+                    ]);
+                } else if part == "tab" {
+                    let key = iced::keyboard::Key::Named(Named::Tab);
+                    task = Task::batch([task, self.args_key(&key, Modifiers::empty())]);
+                }
+            }
+            return task;
+        }
         let found = self.snippets.store().and_then(|mut store| {
             store
                 .snippets()
@@ -103,6 +139,22 @@ impl Flair {
         for part in parts {
             let next = if part == "icons" {
                 self.on_editor(Msg::ToggleIcons)
+            } else if part == "picker" {
+                self.on_editor(Msg::Placeholders)
+            } else if part == "guide" {
+                self.on_editor(Msg::Guide)
+            } else if let Some(typed) = part.strip_prefix("type:") {
+                let end = iced::widget::text_editor::Action::Move(
+                    iced::widget::text_editor::Motion::DocumentEnd,
+                );
+                let mut t = self.on_editor(Msg::Text(end));
+                for c in typed.chars() {
+                    let insert = iced::widget::text_editor::Action::Edit(
+                        iced::widget::text_editor::Edit::Insert(c),
+                    );
+                    t = Task::batch([t, self.on_editor(Msg::Text(insert))]);
+                }
+                t
             } else if part == "select" {
                 self.on_editor(Msg::Text(iced::widget::text_editor::Action::SelectAll))
             } else if let Some(typed) = part.strip_prefix("tags:") {
@@ -170,10 +222,147 @@ impl Flair {
             Some(mut store) => flair_core::snippets::validate(&candidate, store.snippets()),
             None => Ok(()),
         };
-        let warning = result.err().map(|invalid| self.invalid_message(&invalid));
+        let mut notes: Vec<String> = result
+            .err()
+            .map(|invalid| self.invalid_message(&invalid))
+            .into_iter()
+            .collect();
+        if let Some(e) = self.editor.as_deref() {
+            let (text, name) = (e.text(), e.name.clone());
+            notes.extend(self.placeholder_warnings(&text, &name));
+        }
+        let warning = (!notes.is_empty()).then(|| notes.join("\n"));
         if let Some(e) = self.editor.as_deref_mut() {
             e.warning = warning;
         }
+    }
+
+    /// Names of the snippets (the picker proposes to cite them).
+    fn snippet_names(&self) -> Vec<String> {
+        self.snippets
+            .store()
+            .map(|mut s| s.snippets().iter().map(|x| x.name.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Opens the placeholder picker, its examples computed now.
+    fn open_picker(&mut self, brace: Option<usize>) -> Task<Message> {
+        let examples = flair_core::snippets::catalog::PLACEHOLDERS
+            .iter()
+            .map(|entry| self.placeholder_now(entry.name))
+            .collect();
+        if let Some(e) = self.editor.as_deref_mut() {
+            e.icons = None;
+            e.tag_list.clear();
+            e.picker = Some(super::Picker {
+                selected: 0,
+                brace,
+                examples,
+            });
+        }
+        self.focus_field(TEXT_ID)
+    }
+
+    /// The guide of the placeholders, in the search screen; `Escape` comes
+    /// back to the editor.
+    fn open_guide(&mut self) -> Task<Message> {
+        let Some(e) = self.editor.as_deref_mut() else {
+            return Task::none();
+        };
+        e.guide = true;
+        e.picker = None;
+        e.icons = None;
+        e.tag_list.clear();
+        let words = self.words.shown("help").unwrap_or("help").to_owned();
+        let query = format!("> {words} snippets");
+        Task::batch([
+            self.search(query),
+            operation::focus(Id::new(crate::ui::INPUT_ID)),
+            self.resize(),
+        ])
+    }
+
+    /// Leaves the guide for the editor.
+    pub(in crate::ui) fn close_guide(&mut self) -> Task<Message> {
+        if let Some(e) = self.editor.as_deref_mut() {
+            e.guide = false;
+        }
+        Task::batch([self.focus_main(), self.resize()])
+    }
+
+    /// Notes on the placeholders of the text that do not prevent saving.
+    fn placeholder_warnings(&self, text: &str, own_name: &str) -> Vec<String> {
+        use flair_core::snippets::placeholder;
+        let found = placeholder::analyze(text);
+        let mut notes = Vec::new();
+        let invalid: Vec<&str> = found
+            .iter()
+            .filter(|f| !f.is_valid())
+            .map(|f| &text[f.range.clone()])
+            .collect();
+        if !invalid.is_empty() {
+            let mut list = invalid
+                .iter()
+                .take(3)
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", ");
+            if invalid.len() > 3 {
+                list.push_str(", …");
+            }
+            notes.push(self.i18n.t_args(
+                "snippet-warning-invalid",
+                &[("count", &invalid.len().to_string()), ("list", &list)],
+            ));
+        }
+        let named = |name: &'static str| {
+            found.iter().filter(move |f| {
+                f.is_valid() && f.placeholder.as_ref().is_some_and(|p| p.name == name)
+            })
+        };
+        let cursors = named("cursor").count();
+        if cursors > 1 {
+            notes.push(
+                self.i18n
+                    .t_args("snippet-warning-cursor", &[("count", &cursors.to_string())]),
+            );
+        }
+        let snippets: Vec<(String, String)> = self
+            .snippets
+            .store()
+            .map(|mut s| {
+                s.snippets()
+                    .iter()
+                    .map(|x| (x.name.to_lowercase(), x.text.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for f in named("snippet") {
+            let Some(name) = f.placeholder.as_ref().and_then(|p| p.option("name")) else {
+                continue;
+            };
+            let source = &text[f.range.clone()];
+            let name = name.to_lowercase();
+            let cited = snippets.iter().find(|(n, _)| *n == name);
+            match cited {
+                None if name != own_name.to_lowercase() => notes.push(
+                    self.i18n
+                        .t_args("snippet-warning-missing", &[("source", source)]),
+                ),
+                Some((_, cited))
+                    if placeholder::analyze(cited).iter().any(|c| {
+                        c.is_valid() && c.placeholder.as_ref().is_some_and(|p| p.name == "snippet")
+                    }) =>
+                {
+                    notes.push(
+                        self.i18n
+                            .t_args("snippet-warning-nested", &[("source", source)]),
+                    );
+                }
+                _ => {}
+            }
+        }
+        notes
     }
 
     pub(in crate::ui) fn on_editor(&mut self, message: Msg) -> Task<Message> {
@@ -183,12 +372,51 @@ impl Flair {
         match message {
             Msg::Text(action) => {
                 let edits = action.is_edit();
+                let brace = matches!(
+                    action,
+                    iced::widget::text_editor::Action::Edit(
+                        iced::widget::text_editor::Edit::Insert('{')
+                    )
+                );
                 e.perform(action);
+                if brace {
+                    // Typing `{` proposes the placeholders.
+                    let at = e.snapshot().cursor.saturating_sub(1);
+                    return self.open_picker(Some(at));
+                }
+                // Opened by `{}`: any edit closes it; opened by typing `{`:
+                // when what follows is no longer a name.
+                let opened_by_button = e.picker.as_ref().is_some_and(|p| p.brace.is_none());
+                if (opened_by_button && edits) || e.picker_filter().is_none() {
+                    e.picker = None;
+                }
+                if let Some(picker) = e.picker.as_mut() {
+                    picker.selected = 0;
+                }
                 if edits {
                     self.refresh_warning();
                 }
                 Task::none()
             }
+            Msg::Placeholders => {
+                if e.picker.take().is_some() {
+                    return self.focus_field(TEXT_ID);
+                }
+                self.open_picker(None)
+            }
+            Msg::PickPlaceholder(index) => {
+                let names = self.snippet_names();
+                let Some(e) = self.editor.as_deref() else {
+                    return Task::none();
+                };
+                let items = e.picker_items(&names);
+                if let (Some(item), Some(e)) = (items.get(index), self.editor.as_deref_mut()) {
+                    e.insert_placeholder(item, false);
+                    self.refresh_warning();
+                }
+                self.focus_field(TEXT_ID)
+            }
+            Msg::Guide => self.open_guide(),
             Msg::Tool(tool) => {
                 e.tool(tool);
                 self.focus_field(TEXT_ID)
@@ -296,6 +524,51 @@ impl Flair {
             return Task::none();
         };
         let emptied = std::mem::take(&mut e.tag_emptied);
+        if e.picker.is_some() {
+            let names = self.snippet_names();
+            let items = self
+                .editor
+                .as_deref()
+                .map(|e| e.picker_items(&names))
+                .unwrap_or_default();
+            let count = items.len();
+            let Some(e) = self.editor.as_deref_mut() else {
+                return Task::none();
+            };
+            let picker = e.picker.as_mut().map_or(0, |p| p.selected);
+            match key.as_ref() {
+                Key::Named(Named::Escape) => {
+                    e.picker = None;
+                    return self.focus_field(TEXT_ID);
+                }
+                Key::Named(Named::ArrowDown) => {
+                    if let Some(p) = e.picker.as_mut() {
+                        p.selected = (picker + 1).min(count.saturating_sub(1));
+                    }
+                    return Task::none();
+                }
+                Key::Named(Named::ArrowUp) => {
+                    if let Some(p) = e.picker.as_mut() {
+                        p.selected = picker.saturating_sub(1);
+                    }
+                    return Task::none();
+                }
+                Key::Named(Named::Enter | Named::Tab) if !modifiers.control() => {
+                    match items.get(picker) {
+                        Some(item) => {
+                            e.insert_placeholder(item, matches!(key, Key::Named(Named::Tab)));
+                            self.refresh_warning();
+                        }
+                        None => e.picker = None,
+                    }
+                    return self.focus_field(TEXT_ID);
+                }
+                _ => {}
+            }
+        }
+        let Some(e) = self.editor.as_deref_mut() else {
+            return Task::none();
+        };
         match key.as_ref() {
             Key::Named(Named::Escape) => self.editor_escape(),
             Key::Named(Named::Enter) if modifiers.control() => self.save_snippet(),

@@ -514,6 +514,7 @@ impl Flair {
             portable: false,
             update_available: None,
             snippets: None,
+            example: Some(&|name: &str| self.placeholder_example(name)),
         };
         f(&cx)
     }

@@ -8,6 +8,8 @@
 //! Privacy: snippets often hold personal data. Their texts, names and
 //! keywords are never logged: only ids, counts and sizes.
 
+pub mod catalog;
+pub mod datefmt;
 pub mod editing;
 pub mod markup;
 pub mod placeholder;

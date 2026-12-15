@@ -485,3 +485,59 @@ snippet-invalid-keyword-prefix = { $short } est le début de { $long } ({ $name 
 snippet-invalid-tag-long = Tag trop long ({ $len } / { $max } caractères)
 snippet-invalid-tag-char = Pas de # ni de virgule dans un tag
 snippet-invalid-tags = { $max } tags au plus
+snippet-args-argument = Argument
+
+## Placeholders of snippets (catalog: flair-core/src/snippets/catalog.rs)
+placeholder-clipboard = Le dernier texte copié
+placeholder-clipboard-help = Le texte du presse-papier au moment de l'utilisation ; vide s'il ne contient pas de texte.
+placeholder-clipboard-example = {"{"}clipboard | trim{"}"}
+placeholder-date = La date du jour
+placeholder-date-help = Suit le réglage date_format. Options : offset (+1d, -2M, +1y…), format (yyyy-MM-dd, EEEE d MMMM…), locale (fr, en-US, fr-CA…).
+placeholder-date-example = {"{"}date offset=+1d{"}"}
+placeholder-time = L'heure
+placeholder-time-help = Au format des résultats de Flair. Options : offset (+3h +30m), format (HH:mm, h:mm a…), locale.
+placeholder-time-example = {"{"}time offset="+3h +30m"{"}"}
+placeholder-datetime = La date et l'heure
+placeholder-datetime-help = La date puis l'heure. Options : offset, format, locale.
+placeholder-datetime-example = {"{"}datetime{"}"}
+placeholder-day = Le jour de la semaine
+placeholder-day-help = Options : offset (+1d pour demain), format, locale.
+placeholder-day-example = {"{"}day offset=+1d{"}"}
+placeholder-argument = Une valeur demandée avant la copie
+placeholder-argument-help = name partage la valeur entre plusieurs placeholders, default la rend facultative, options="a, b" propose une liste. 3 arguments au plus.
+placeholder-argument-example = {"{"}argument name="prénom" default="Camille"{"}"}
+placeholder-cursor = La place du curseur après le collage
+placeholder-cursor-help = Un seul par snippet : les suivants sont ignorés. Retiré sans effet pour une copie.
+placeholder-cursor-example = Bonjour {"{"}cursor{"}"},
+placeholder-snippet = Le texte d'un autre snippet
+placeholder-snippet-help = Par son nom (casse ignorée), mise en forme comprise. Un seul niveau : un snippet cité dans le snippet cité est ignoré.
+placeholder-snippet-example = {"{"}snippet name="Signature"{"}"}
+placeholder-calculator = Le résultat d'un calcul
+placeholder-calculator-help = Le résultat principal de la calculatrice de Flair. L'expression peut contenir d'autres placeholders.
+placeholder-calculator-example = {"{"}calculator expression="15% de 240"{"}"}
+placeholder-uuid = Un identifiant unique
+placeholder-uuid-help = Un UUID v4 aléatoire en minuscules, nouveau à chaque fois.
+placeholder-uuid-example = {"{"}uuid{"}"}
+placeholder-modifiers = Modificateurs
+placeholder-modifiers-help = Après |, sur tous les placeholders, appliqués de gauche à droite.
+placeholder-modifier-uppercase = En majuscules
+placeholder-modifier-lowercase = En minuscules
+placeholder-modifier-trim = Sans espaces ni sauts de ligne au début et à la fin
+placeholder-modifier-percent-encode = Encodé pour une adresse web
+placeholder-modifier-json-stringify = Sûr dans une chaîne JSON
+placeholder-modifier-raw = Pas encodé dans l'adresse d'un lien
+snippet-editor-guide = Guide des snippets
+snippet-editor-hint-before = Ajoutez des{" "}
+snippet-editor-hint-link = {"{"}placeholders dynamiques{"}"}
+snippet-editor-hint-after = {" "}: texte copié, date du jour…
+snippet-picker-snippet = Insère le snippet « { $name } »
+snippet-warning-invalid = { $count ->
+    [one] 1 placeholder non reconnu : { $list }
+   *[other] { $count } placeholders non reconnus : { $list }
+}
+snippet-warning-cursor = { $count } {"{"}cursor{"}"} : seul le premier compte
+snippet-warning-missing = { $source } : ce snippet n'existe pas
+snippet-warning-nested = { $source } : ses propres {"{"}snippet{"}"} seront ignorés
+help-placeholder-options = Options : { $options }
+help-placeholder-example = Exemple : { $example } → { $value }
+help-placeholder-modifiers = Modificateurs : { $list }
