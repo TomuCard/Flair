@@ -722,6 +722,7 @@ install = ["install"]
 uninstall = ["uninstall"]
 
 [arguments]
+new = ["new", "create"]
 on = ["yes", "enable", "enabled"]
 off = ["no", "disable", "disabled"]
 add = ["add"]

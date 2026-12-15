@@ -2,14 +2,42 @@
 //! name. What follows filters (`> snippets adr`, `> snippets #travail`);
 //! `Tab` on a `#ta` being typed completes the tag.
 
-use super::{Context, Row, info};
+use flair_core::result::BuiltinIcon;
+use flair_core::snippets::SnippetIcon;
+
+use super::{Context, Row, info, row};
 
 /// `> snippets` and what follows.
 pub fn rows(rest: &str, cx: &Context<'_>) -> Vec<Row> {
     let Some(snippets) = cx.snippets else {
         return Vec::new();
     };
+    let typed = cx.typed("snippets").unwrap_or_default();
+    // « Créer un snippet »: first with nothing typed, alone after `nouveau`.
+    let create = || Row {
+        item: row(
+            "snippet:new",
+            cx.t("snippet-new"),
+            Some(cx.t("snippet-new-desc")),
+            BuiltinIcon::Snippet(SnippetIcon::default()),
+        ),
+        completion: Some(format!(
+            "{typed} {}",
+            cx.words.argument_shown("new").unwrap_or_default()
+        )),
+    };
+    if cx.words.is_argument(rest, "new") {
+        return vec![create()];
+    }
     let items = snippets.list(rest);
+    if rest.trim().is_empty() {
+        let mut out = vec![create()];
+        out.extend(items.into_iter().map(|item| Row {
+            item,
+            completion: None,
+        }));
+        return out;
+    }
     if items.is_empty() {
         let id = if rest.trim().is_empty() {
             "snippets-none"
@@ -21,10 +49,7 @@ pub fn rows(rest: &str, cx: &Context<'_>) -> Vec<Row> {
             completion: None,
         }];
     }
-    let completion = tag_completion(rest, &snippets.tags()).map(|rest| {
-        let typed = cx.typed("snippets").unwrap_or_default();
-        format!("{typed} {rest}")
-    });
+    let completion = tag_completion(rest, &snippets.tags()).map(|rest| format!("{typed} {rest}"));
     items
         .into_iter()
         .map(|item| Row {

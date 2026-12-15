@@ -377,6 +377,7 @@ impl Flair {
                 let rows = super::stats_rows(&self.i18n, &crate::stats::snapshot());
                 self.message(rows)
             }
+            "snippet:new" => self.new_snippet(),
             "export" => self.set_screen(Some(Screen::Export)),
             "export:all" => self.pick_export(false),
             "export:settings" => self.pick_export(true),

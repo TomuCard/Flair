@@ -21,6 +21,8 @@
 //! found no partner become text. Linear in practice, never recursive on the
 //! input size except for link labels (links do not nest).
 
+use std::ops::Range;
+
 use super::placeholder;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +47,24 @@ pub enum Node {
     },
 }
 
+/// Where a style or a link is in the source, for the editor (highlighting,
+/// removing formatting). Byte ranges; the formatted part is
+/// `open.end..close.start`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    /// `None` for a link: `open` is its `[`, `close` its `](address)`.
+    pub style: Option<Style>,
+    pub open: Range<usize>,
+    pub close: Range<usize>,
+}
+
+impl Mark {
+    /// The formatted part, markers excluded.
+    pub fn inner(&self) -> Range<usize> {
+        self.open.end..self.close.start
+    }
+}
+
 /// Value of a placeholder, from its source; `None` keeps it as typed.
 pub type Resolve<'a> = &'a dyn Fn(&str) -> Option<String>;
 
@@ -54,24 +74,28 @@ pub fn keep(_: &str) -> Option<String> {
 }
 
 /// Accepted link schemes.
-const SCHEMES: [&str; 3] = ["http://", "https://", "mailto:"];
+pub(super) const SCHEMES: [&str; 3] = ["http://", "https://", "mailto:"];
 
 /// What the lexer found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Item {
     Node(Node),
-    /// A run of `*`, `+` or `~`.
+    /// A run of `*`, `+` or `~`, starting at byte `at` of the source.
     Delim {
         ch: char,
         len: usize,
         open: bool,
         close: bool,
+        at: usize,
     },
-    LinkOpen,
+    LinkOpen {
+        at: usize,
+    },
     /// `](address)`, with the address parsed and its source.
     LinkEnd {
         url: Vec<Node>,
         source: String,
+        at: usize,
     },
 }
 
@@ -164,6 +188,7 @@ fn lex(source: &str) -> Vec<Item> {
                             len,
                             open,
                             close,
+                            at: i,
                         });
                     } else {
                         push_text(&mut items, &rest[..len]);
@@ -173,11 +198,12 @@ fn lex(source: &str) -> Vec<Item> {
                 prev = Some(c);
                 continue;
             }
-            '[' => items.push(Item::LinkOpen),
+            '[' => items.push(Item::LinkOpen { at: i }),
             ']' if let Some((url, len)) = link_end(rest) => {
                 items.push(Item::LinkEnd {
                     url,
                     source: rest[..len].to_owned(),
+                    at: i,
                 });
                 i += len;
                 prev = Some(')');
@@ -192,24 +218,30 @@ fn lex(source: &str) -> Vec<Item> {
 }
 
 /// Pairs `[` with `](…)`: the nearest `[` wins, links do not nest.
-fn links(items: Vec<Item>) -> Vec<Item> {
+fn links(items: Vec<Item>, marks: &mut Vec<Mark>) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::new();
     let mut opened: Option<usize> = None;
     for item in items {
         match item {
-            Item::LinkOpen => {
+            Item::LinkOpen { .. } => {
                 if let Some(old) = opened {
                     out[old] = Item::Node(Node::Text("[".into()));
                 }
                 opened = Some(out.len());
-                out.push(Item::LinkOpen);
+                out.push(item);
             }
-            Item::LinkEnd { url, source } => match opened.take() {
+            Item::LinkEnd { url, source, at } => match opened.take() {
                 Some(start) => {
                     let label = out.split_off(start + 1);
-                    out.pop();
+                    if let Some(Item::LinkOpen { at: open }) = out.pop() {
+                        marks.push(Mark {
+                            style: None,
+                            open: open..open + 1,
+                            close: at..at + source.len(),
+                        });
+                    }
                     out.push(Item::Node(Node::Link {
-                        label: emphasis(label),
+                        label: emphasis(label, marks),
                         url,
                     }));
                 }
@@ -225,7 +257,7 @@ fn links(items: Vec<Item>) -> Vec<Item> {
 }
 
 /// Pairs the style markers of one level (the text, or a link label).
-fn emphasis(mut items: Vec<Item>) -> Vec<Node> {
+fn emphasis(mut items: Vec<Item>, marks: &mut Vec<Mark>) -> Vec<Node> {
     let mut openers: Vec<usize> = Vec::new();
     let mut i = 0;
     while i < items.len() {
@@ -234,6 +266,7 @@ fn emphasis(mut items: Vec<Item>) -> Vec<Node> {
             len,
             open,
             close,
+            at,
         } = items[i]
         else {
             i += 1;
@@ -255,7 +288,10 @@ fn emphasis(mut items: Vec<Item>) -> Vec<Node> {
             continue;
         };
         let o = openers[slot];
-        let Item::Delim { len: olen, .. } = items[o] else {
+        let Item::Delim {
+            len: olen, at: oat, ..
+        } = items[o]
+        else {
             i += 1;
             continue;
         };
@@ -270,13 +306,20 @@ fn emphasis(mut items: Vec<Item>) -> Vec<Node> {
             ('+', _) => Style::Underline,
             _ => Style::Strike,
         };
+        // The opener gives its last chars, the closer its first ones.
+        marks.push(Mark {
+            style: Some(style),
+            open: oat + olen - used..oat + olen,
+            close: at..at + used,
+        });
         // Openers inside the styled part found no partner: text.
         openers.truncate(slot);
         let inner: Vec<Item> = items.drain(o + 1..i).collect();
         items.insert(o + 1, Item::Node(Node::Styled(style, finish(inner))));
         let mut closer = o + 2;
-        if let Item::Delim { len: l, .. } = &mut items[closer] {
+        if let Item::Delim { len: l, at: a, .. } = &mut items[closer] {
             *l -= used;
+            *a += used;
         }
         if let Item::Delim { len: l, .. } = &mut items[o] {
             *l -= used;
@@ -305,7 +348,7 @@ fn finish(items: Vec<Item>) -> Vec<Node> {
         let node = match item {
             Item::Node(node) => node,
             Item::Delim { ch, len, .. } => Node::Text(ch.to_string().repeat(len)),
-            Item::LinkOpen => Node::Text("[".into()),
+            Item::LinkOpen { .. } => Node::Text("[".into()),
             Item::LinkEnd { source, .. } => Node::Text(source),
         };
         match (out.last_mut(), node) {
@@ -318,7 +361,20 @@ fn finish(items: Vec<Item>) -> Vec<Node> {
 
 /// Parses a snippet source. Never fails: what is not formatting is text.
 pub fn parse(source: &str) -> Vec<Node> {
-    emphasis(links(lex(source)))
+    parse_marked(source).0
+}
+
+/// The styles and links of a source and where their markers are, in no
+/// particular order.
+pub fn marks(source: &str) -> Vec<Mark> {
+    parse_marked(source).1
+}
+
+fn parse_marked(source: &str) -> (Vec<Node>, Vec<Mark>) {
+    let mut marks = Vec::new();
+    let items = links(lex(source), &mut marks);
+    let nodes = emphasis(items, &mut marks);
+    (nodes, marks)
 }
 
 /// Whether the text has any formatting (then it is copied as HTML too).
@@ -559,6 +615,27 @@ mod tests {
     ];
 
     #[test]
+    fn marks_locate_the_markers() {
+        let source = "a ***b*** [**c**](https://x.org) 2 * 3";
+        let mut found = marks(source);
+        found.sort_by_key(|m| m.open.start);
+        let found: Vec<_> = found
+            .iter()
+            .map(|m| (m.style, &source[m.inner()]))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                // As CommonMark: `<em><strong>b</strong></em>`.
+                (Some(Style::Italic), "**b**"),
+                (Some(Style::Bold), "b"),
+                (None, "**c**"),
+                (Some(Style::Bold), "c"),
+            ]
+        );
+    }
+
+    #[test]
     fn source_to_plain_and_html() {
         for (source, expected_plain, expected_html) in CASES {
             assert_eq!(plain_of(source), *expected_plain, "plain: {source}");
@@ -642,6 +719,46 @@ mod tests {
             #[test]
             fn plain_text_has_no_recognized_marker((source, text) in styled()) {
                 prop_assert_eq!(plain(&parse(&source), &keep), text);
+            }
+
+            #[test]
+            fn removing_the_marks_gives_the_plain_text((source, text) in styled()) {
+                // Styles only here: removing their markers is the plain text.
+                let mut ranges: Vec<_> = marks(&source)
+                    .into_iter()
+                    .flat_map(|m| [m.open, m.close])
+                    .collect();
+                ranges.sort_by_key(|r| std::cmp::Reverse(r.start));
+                let mut stripped = source.clone();
+                for r in ranges {
+                    stripped.replace_range(r, "");
+                }
+                prop_assert_eq!(stripped, text);
+            }
+
+            #[test]
+            fn marks_are_on_markers(source in "[*+~\\[\\]()a h:/ \n]{0,120}") {
+                for m in marks(&source) {
+                    let open = &source[m.open.clone()];
+                    let close = &source[m.close.clone()];
+                    match m.style {
+                        None => {
+                            prop_assert_eq!(open, "[");
+                            prop_assert!(close.starts_with("]("));
+                        }
+                        Some(style) => {
+                            let marker = match style {
+                                Style::Bold => "**",
+                                Style::Italic => "*",
+                                Style::Underline => "++",
+                                Style::Strike => "~~",
+                            };
+                            prop_assert_eq!(open, marker);
+                            prop_assert_eq!(close, marker);
+                        }
+                    }
+                    prop_assert!(m.open.end <= m.close.start);
+                }
             }
         }
     }

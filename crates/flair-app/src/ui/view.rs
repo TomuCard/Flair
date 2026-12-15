@@ -128,7 +128,9 @@ impl Flair {
             .height(design::SEPARATOR_HEIGHT)
             .style(move |_| p.separator());
         let mut content = column![field];
-        if self.favorites_shown() {
+        if let Some(editor) = self.editor.as_deref() {
+            content = column![self.editor_view(editor, p)];
+        } else if self.favorites_shown() {
             content = content.push(separator).push(self.favorites_bar(p));
         } else if !rows.is_empty() {
             let list = column(
@@ -301,8 +303,9 @@ impl Flair {
                 (true, true) => ("snippet-pinned", p.accent),
                 (true, false) => ("snippet-unpinned", p.text_secondary),
             };
+            let message = flash.message.clone().unwrap_or_else(|| self.i18n.t(key));
             line = line.push(
-                text(self.i18n.t(key))
+                text(message)
                     .size(design::HINT_SIZE)
                     .font(INTER_MEDIUM)
                     .color(color),

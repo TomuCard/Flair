@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use super::editing::rename_references;
 use super::{Invalid, Snippet, new_id, now, same_name, validate, validate_alone};
 
 /// Format written by this version.
@@ -282,19 +283,33 @@ impl SnippetStore {
         Ok(id)
     }
 
-    /// Replaces the snippet with the same id; `updated` becomes now. `false`
+    /// Replaces the snippet with the same id; `updated` becomes now. When
+    /// its name changes, the `{snippet name="…"}` of the other snippets
+    /// citing it follow, in the same write. The number of those, `None`
     /// when no snippet has this id (deleted meanwhile).
-    pub fn update(&mut self, mut snippet: Snippet) -> Result<bool, Invalid> {
+    pub fn update(&mut self, mut snippet: Snippet) -> Result<Option<usize>, Invalid> {
         self.ensure_loaded();
         snippet.normalize();
         validate(&snippet, &self.snippets)?;
-        let Some(slot) = self.snippets.iter_mut().find(|s| s.id == snippet.id) else {
-            return Ok(false);
+        let Some(index) = self.snippets.iter().position(|s| s.id == snippet.id) else {
+            return Ok(None);
         };
-        snippet.updated = now();
-        *slot = snippet;
+        let now = now();
+        let old = std::mem::take(&mut self.snippets[index].name);
+        let mut cited = 0;
+        if old != snippet.name {
+            for other in self.snippets.iter_mut().filter(|s| s.id != snippet.id) {
+                if let Some(text) = rename_references(&other.text, &old, &snippet.name) {
+                    other.text = text;
+                    other.updated = now;
+                    cited += 1;
+                }
+            }
+        }
+        snippet.updated = now;
+        self.snippets[index] = snippet;
         self.changed();
-        Ok(true)
+        Ok(Some(cited))
     }
 
     /// Deletes a snippet, kept for [`SnippetStore::undo_remove`].
@@ -459,12 +474,42 @@ mod tests {
 
         let mut changed = again.get(&id).cloned().expect("exists");
         changed.text = "8 avenue Foch".into();
-        again.update(changed).expect("valid");
+        assert_eq!(again.update(changed), Ok(Some(0)));
         assert_eq!(
             SnippetStore::new(file).get(&id).map(|s| s.text.clone()),
             Some("8 avenue Foch".into())
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn renaming_updates_the_snippets_citing_it() {
+        let mut store = SnippetStore::in_memory(Vec::new());
+        let id = store
+            .add(named("Signature", "Jeanne", None))
+            .expect("valid");
+        store
+            .add(named("Mail", r#"Merci {snippet name="signature"}"#, None))
+            .expect("valid");
+        store
+            .add(named("Autre", "{snippet name=\"X\"}", None))
+            .expect("valid");
+        let mut renamed = store.get(&id).cloned().expect("exists");
+        renamed.name = "Signature pro".into();
+        assert_eq!(store.update(renamed), Ok(Some(1)));
+        let texts: Vec<&str> = store.snippets().iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Jeanne",
+                r#"Merci {snippet name="Signature pro"}"#,
+                "{snippet name=\"X\"}"
+            ]
+        );
+        let mut gone = store.get(&id).cloned().expect("exists");
+        store.remove(&id);
+        gone.text = "x".into();
+        assert_eq!(store.update(gone), Ok(None));
     }
 
     #[test]

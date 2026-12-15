@@ -52,6 +52,74 @@ pub const MAX_VISIBLE_ROWS: usize = 8;
 /// Vertical position of the window: fraction of the screen height.
 pub const WINDOW_TOP_FRACTION: f32 = 0.25;
 
+/// Snippet editor: two columns between a header (the height of the search
+/// field) and a footer.
+pub const EDITOR_PADDING: f32 = 16.0;
+pub const EDITOR_COLUMN_GAP: f32 = 16.0;
+/// Right column (name, keyword, tags); the text takes the rest.
+pub const EDITOR_RIGHT_WIDTH: f32 = 256.0;
+/// Field labels (`Snippet`, `Nom et icône`…) and the gap to their field.
+pub const EDITOR_LABEL_SIZE: f32 = 12.0;
+pub const EDITOR_LABEL_HEIGHT: f32 = 16.0;
+pub const EDITOR_LABEL_GAP: f32 = 8.0;
+/// Between a field and the next label.
+pub const EDITOR_GROUP_GAP: f32 = 12.0;
+pub const EDITOR_FIELD_HEIGHT: f32 = 36.0;
+pub const EDITOR_FIELD_RADIUS: f32 = 8.0;
+pub const EDITOR_FIELD_PADDING: f32 = 12.0;
+pub const EDITOR_TEXT_SIZE: f32 = 14.0;
+/// Formatting bar under the text: square buttons with their icon.
+pub const EDITOR_TOOLBAR_HEIGHT: f32 = 36.0;
+pub const EDITOR_TOOL_SIZE: f32 = 28.0;
+pub const EDITOR_TOOL_ICON: f32 = 16.0;
+pub const EDITOR_SMALL_GAP: f32 = 4.0;
+/// Back arrow of the header.
+pub const EDITOR_HEADER_ICON: f32 = 20.0;
+pub const EDITOR_FOOTER_HEIGHT: f32 = 40.0;
+/// Keys drawn in the footer (`Ctrl` `↵`) and tag chips.
+pub const EDITOR_KEYCAP_HEIGHT: f32 = 20.0;
+pub const EDITOR_CHIP_HEIGHT: f32 = 20.0;
+pub const EDITOR_CHIP_PADDING: f32 = 8.0;
+/// Icon grid: square cells, columns.
+pub const EDITOR_ICON_CELL: f32 = 36.0;
+pub const EDITOR_ICON_SIZE: f32 = 20.0;
+pub const EDITOR_ICON_COLUMNS: usize = 6;
+/// Lists opened under a field (tags).
+pub const EDITOR_POPUP_ROW_HEIGHT: f32 = 32.0;
+pub const EDITOR_POPUP_ROWS: usize = 3;
+pub const EDITOR_POPUP_PADDING: f32 = 8.0;
+
+#[cfg(test)]
+/// Height of the editor body, between the header and the footer, inside
+/// the window border (the window is as tall as it can be).
+pub fn editor_body_height() -> f32 {
+    max_window_height()
+        - 2.0 * BORDER_WIDTH
+        - INPUT_HEIGHT
+        - 2.0 * SEPARATOR_HEIGHT
+        - EDITOR_FOOTER_HEIGHT
+}
+
+/// Top of the n-th field group (label then field) of the right column.
+pub fn editor_group_top(n: usize) -> f32 {
+    #[allow(clippy::cast_precision_loss)]
+    let n = n as f32;
+    n * (EDITOR_LABEL_HEIGHT + EDITOR_LABEL_GAP + EDITOR_FIELD_HEIGHT + EDITOR_GROUP_GAP)
+}
+
+#[cfg(test)]
+/// Height of the icon grid: its filter field, then rows of cells.
+pub fn editor_icon_grid_height(icons: usize) -> f32 {
+    let rows = icons.div_ceil(EDITOR_ICON_COLUMNS);
+    #[allow(clippy::cast_precision_loss)]
+    let rows = rows as f32;
+    2.0 * EDITOR_POPUP_PADDING
+        + EDITOR_FIELD_HEIGHT
+        + EDITOR_SMALL_GAP
+        + rows * EDITOR_ICON_CELL
+        + (rows - 1.0).max(0.0) * EDITOR_SMALL_GAP
+}
+
 /// Height of a result row.
 pub fn row_height(has_subtitle: bool) -> f32 {
     if has_subtitle {
@@ -125,6 +193,33 @@ mod tests {
     }
 
     #[test]
+    fn the_editor_and_its_lists_fit_in_the_window() {
+        let body = editor_body_height() - 2.0 * EDITOR_PADDING;
+        // Three field groups on the right.
+        assert!(editor_group_top(3) - EDITOR_GROUP_GAP <= body, "{body}");
+        // The icon grid, opened under the name field.
+        let grid = editor_icon_grid_height(flair_core::snippets::SnippetIcon::ALL.len());
+        assert!(
+            editor_group_top(1) - EDITOR_GROUP_GAP + grid <= body,
+            "{grid}"
+        );
+        // Its columns fit in the right column.
+        #[allow(clippy::cast_precision_loss)]
+        let columns = EDITOR_ICON_COLUMNS as f32;
+        let width = 2.0 * EDITOR_POPUP_PADDING
+            + columns * EDITOR_ICON_CELL
+            + (columns - 1.0) * EDITOR_SMALL_GAP;
+        assert!(width <= EDITOR_RIGHT_WIDTH, "{width}");
+        // The tag list, under the tags field.
+        #[allow(clippy::cast_precision_loss)]
+        let list = 2.0 * EDITOR_POPUP_PADDING + EDITOR_POPUP_ROWS as f32 * EDITOR_POPUP_ROW_HEIGHT;
+        assert!(
+            editor_group_top(3) - EDITOR_GROUP_GAP + list <= body,
+            "{list}"
+        );
+    }
+
+    #[test]
     fn dimensions_follow_the_4px_grid() {
         for v in [
             WINDOW_WIDTH,
@@ -145,6 +240,28 @@ mod tests {
             FAVORITE_GAP,
             FAVORITES_BAR_HEIGHT,
             SCROLLBAR_WIDTH,
+            EDITOR_PADDING,
+            EDITOR_COLUMN_GAP,
+            EDITOR_RIGHT_WIDTH,
+            EDITOR_LABEL_HEIGHT,
+            EDITOR_LABEL_GAP,
+            EDITOR_GROUP_GAP,
+            EDITOR_FIELD_HEIGHT,
+            EDITOR_FIELD_RADIUS,
+            EDITOR_FIELD_PADDING,
+            EDITOR_TOOLBAR_HEIGHT,
+            EDITOR_TOOL_SIZE,
+            EDITOR_TOOL_ICON,
+            EDITOR_SMALL_GAP,
+            EDITOR_HEADER_ICON,
+            EDITOR_FOOTER_HEIGHT,
+            EDITOR_KEYCAP_HEIGHT,
+            EDITOR_CHIP_HEIGHT,
+            EDITOR_CHIP_PADDING,
+            EDITOR_ICON_CELL,
+            EDITOR_ICON_SIZE,
+            EDITOR_POPUP_ROW_HEIGHT,
+            EDITOR_POPUP_PADDING,
         ] {
             assert_eq!(v % 4.0, 0.0, "{v} is not on the 4 px grid");
         }

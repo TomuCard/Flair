@@ -85,6 +85,45 @@ svg_handle!(SNIPPET_RECEIPT, "../../../assets/ui-icons/receipt.svg");
 svg_handle!(SNIPPET_BUG, "../../../assets/ui-icons/bug.svg");
 svg_handle!(SNIPPET_BOOK_OPEN, "../../../assets/ui-icons/book-open.svg");
 
+// Snippet editor.
+svg_handle!(ARROW_LEFT, "../../../assets/ui-icons/arrow-left.svg");
+svg_handle!(BOLD, "../../../assets/ui-icons/bold.svg");
+svg_handle!(ITALIC, "../../../assets/ui-icons/italic.svg");
+svg_handle!(UNDERLINE, "../../../assets/ui-icons/underline.svg");
+svg_handle!(STRIKETHROUGH, "../../../assets/ui-icons/strikethrough.svg");
+svg_handle!(
+    REMOVE_FORMATTING,
+    "../../../assets/ui-icons/remove-formatting.svg"
+);
+svg_handle!(CHEVRON_DOWN, "../../../assets/ui-icons/chevron-down.svg");
+
+/// Icons of the snippet editor (Lucide).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorIcon {
+    Back,
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    Link,
+    ClearFormatting,
+    ChevronDown,
+}
+
+pub fn editor(icon: EditorIcon) -> svg::Handle {
+    let handle = match icon {
+        EditorIcon::Back => &ARROW_LEFT,
+        EditorIcon::Bold => &BOLD,
+        EditorIcon::Italic => &ITALIC,
+        EditorIcon::Underline => &UNDERLINE,
+        EditorIcon::Strike => &STRIKETHROUGH,
+        EditorIcon::Link => &SNIPPET_LINK,
+        EditorIcon::ClearFormatting => &REMOVE_FORMATTING,
+        EditorIcon::ChevronDown => &CHEVRON_DOWN,
+    };
+    (*handle).clone()
+}
+
 /// The Flair logo (≥ 20 px version), shown in the search field.
 pub fn logo() -> svg::Handle {
     LOGO.clone()

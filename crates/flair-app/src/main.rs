@@ -121,6 +121,12 @@ struct Cli {
     /// Development: open the favorites bar once the window is shown.
     #[arg(long, hide = true)]
     dev_favorites: bool,
+
+    /// Development: open the snippet editor once shown: `new`, or the name
+    /// of a snippet to edit; `+icons` opens the icon grid, `+tags:per` types
+    /// in the tags field.
+    #[arg(long, hide = true, value_name = "SPEC")]
+    dev_editor: Option<String>,
 }
 
 /// `flair --version` output (clap needs a `'static` string).
@@ -323,6 +329,7 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
             query: cli.dev_query,
             screenshot: cli.dev_screenshot,
             favorites: cli.dev_favorites,
+            editor: cli.dev_editor,
             shot_pending: false,
             awaiting_results: false,
             ready: false,

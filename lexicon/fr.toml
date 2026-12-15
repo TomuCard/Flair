@@ -850,6 +850,7 @@ install = ["installer"]
 uninstall = ["désinstaller"]
 
 [arguments]
+new = ["nouveau", "nouvel", "créer", "ajouter un"]
 on = ["oui", "activer", "activé", "vrai"]
 off = ["non", "désactiver", "désactivé", "faux"]
 add = ["ajouter", "ajoute"]

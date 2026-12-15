@@ -2,7 +2,7 @@
 //! widget colors are chosen, always from the tokens.
 
 use flair_core::theme::{self, Tokens};
-use iced::widget::{container, scrollable, svg, text_input};
+use iced::widget::{container, scrollable, svg, text_editor, text_input};
 use iced::{Background, Border, Color, Shadow, Theme, border};
 
 use crate::design;
@@ -108,6 +108,81 @@ impl Palette {
             placeholder: self.text_muted,
             value: self.text,
             selection: self.selection,
+        }
+    }
+
+    /// Frame of an editor field: `hover` background, accent border when
+    /// it has the focus.
+    pub fn field(self, focused: bool) -> container::Style {
+        container::Style {
+            background: Some(Background::Color(self.hover)),
+            border: Border {
+                color: if focused { self.accent } else { self.border },
+                width: design::BORDER_WIDTH,
+                radius: design::EDITOR_FIELD_RADIUS.into(),
+            },
+            ..container::Style::default()
+        }
+    }
+
+    /// A one-line editor field drawing its own frame.
+    pub fn field_input(self, status: text_input::Status) -> text_input::Style {
+        let focused = matches!(status, text_input::Status::Focused { .. });
+        let frame = self.field(focused);
+        text_input::Style {
+            background: Background::Color(self.hover),
+            border: frame.border,
+            ..self.input()
+        }
+    }
+
+    /// The snippet text: its frame is drawn around it and its toolbar.
+    pub fn editor_text(self) -> text_editor::Style {
+        text_editor::Style {
+            background: Background::Color(Color::TRANSPARENT),
+            border: Border::default(),
+            placeholder: self.text_muted,
+            value: self.text,
+            selection: self.selection,
+        }
+    }
+
+    /// A list or grid opened over the editor: opaque, bordered.
+    pub fn popup(self) -> container::Style {
+        container::Style {
+            background: Some(Background::Color(Color {
+                a: 1.0,
+                ..self.background
+            })),
+            border: Border {
+                color: self.border,
+                width: design::BORDER_WIDTH,
+                radius: design::EDITOR_FIELD_RADIUS.into(),
+            },
+            ..container::Style::default()
+        }
+    }
+
+    /// A key drawn in the footer (`Ctrl` `↵`).
+    pub fn keycap(self) -> container::Style {
+        container::Style {
+            border: Border {
+                color: self.border,
+                width: design::BORDER_WIDTH,
+                radius: 4.0.into(),
+            },
+            text_color: Some(self.text_secondary),
+            ..container::Style::default()
+        }
+    }
+
+    /// A chosen tag.
+    pub fn chip(self) -> container::Style {
+        container::Style {
+            background: Some(Background::Color(self.selection)),
+            border: border::rounded(design::EDITOR_CHIP_HEIGHT / 2.0),
+            text_color: Some(self.text),
+            ..container::Style::default()
         }
     }
 
