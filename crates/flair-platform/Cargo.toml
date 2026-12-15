@@ -9,6 +9,10 @@ license.workspace = true
 
 [dependencies]
 flair-core.workspace = true
+# Clipboard with HTML (Windows CF_HTML, X11). Iced only writes plain text.
+# Without images; on Wayland the X11 clipboard of XWayland is used, as for
+# Flair's window.
+arboard = { version = "3.7.0", default-features = false }
 directories.workspace = true
 interprocess.workspace = true
 memmap2 = "0.9.12"

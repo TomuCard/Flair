@@ -8,10 +8,10 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use flair_core::frecency::Frecency;
-use flair_core::rank::{Match, Prepared, Ranker, fold_text};
+use flair_core::rank::{Match, PENALTY_ALTERNATIVE, Prepared, Ranker, fold_text};
 use flair_core::result::{BuiltinIcon, SnippetMode};
-use flair_core::snippets::Snippet;
 use flair_core::snippets::store::SnippetStore;
+use flair_core::snippets::{Snippet, markup};
 use flair_core::{
     Action, CancellationToken, IconSource, Provider, ProviderKind, Query, ResultItem,
 };
@@ -50,20 +50,23 @@ struct Index {
 
 #[derive(Debug)]
 struct Folded {
-    /// Name, keyword and tags: a query char missing here cannot match them.
-    names: String,
+    /// Name, then keyword and tags: a query char missing from one of them
+    /// cannot match it.
+    names: Vec<String>,
     /// The whole text, its spaces and line breaks made single spaces.
     text: String,
 }
 
 impl Folded {
     fn new(s: &Snippet) -> Self {
-        let mut names = fold_text(&s.name);
-        for alternative in s.keyword.iter().chain(&s.tags) {
-            names.push(' ');
-            names.push_str(&fold_text(alternative));
-        }
-        let text = fold_text(&s.text)
+        let names = std::iter::once(&s.name)
+            .chain(&s.keyword)
+            .chain(&s.tags)
+            .map(|n| fold_text(n))
+            .collect();
+        // What is pasted is searched, without the formatting markers.
+        let plain = markup::plain(&markup::parse(&s.text), &markup::keep);
+        let text = fold_text(&plain)
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
@@ -120,7 +123,12 @@ impl Settings {
             mode,
         };
         if !self.can_paste {
-            return vec![action(SnippetMode::Copy)];
+            // `Ctrl+Enter` copies too, `Alt+Enter` without formatting.
+            return vec![
+                action(SnippetMode::Copy),
+                action(SnippetMode::Copy),
+                action(SnippetMode::PastePlain),
+            ];
         }
         let secondary = match self.primary {
             SnippetMode::Copy => SnippetMode::Paste,
@@ -189,17 +197,32 @@ impl Parsed {
                 indices: Vec::new(),
             });
         }
-        // Cheap test first: the fuzzy matcher only runs when every char of
-        // the query is somewhere in the names.
-        if self.chars.iter().all(|c| folded.names.contains(*c)) {
-            let alternatives = snippet
-                .keyword
-                .iter()
-                .chain(&snippet.tags)
-                .map(String::as_str);
-            if let Some(m) = ranker.match_names(&self.prepared, &snippet.name, alternatives) {
-                return Some(m);
+        // The name (highlighted), then the keyword and tags (small penalty),
+        // as `Ranker::match_names`. Cheap test first: the fuzzy matcher only
+        // runs on a field holding every char of the query.
+        let mut best: Option<Match> = None;
+        let fields = std::iter::once(&snippet.name)
+            .chain(&snippet.keyword)
+            .chain(&snippet.tags);
+        for (i, (field, folded)) in fields.zip(&folded.names).enumerate() {
+            if !self.chars.iter().all(|c| folded.contains(*c)) {
+                continue;
             }
+            let Some(mut m) = ranker.match_text(&self.prepared, field) else {
+                continue;
+            };
+            if i > 0 {
+                m = Match {
+                    score: m.score - PENALTY_ALTERNATIVE,
+                    indices: Vec::new(),
+                };
+            }
+            if best.as_ref().is_none_or(|b| m.score > b.score) {
+                best = Some(m);
+            }
+        }
+        if best.is_some() {
+            return best;
         }
         self.words
             .iter()
@@ -228,13 +251,16 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// The first non-empty line of the source text, cut at a word end.
+/// The first non-empty line of the text, formatting markers removed,
+/// placeholders as typed, cut at a word end.
 fn preview(text: &str) -> String {
     let line = text
         .lines()
         .map(str::trim)
         .find(|l| !l.is_empty())
         .unwrap_or_default();
+    let line = markup::plain(&markup::parse(line), &markup::keep);
+    let line = line.trim();
     if line.chars().count() <= SUBTITLE_CHARS {
         return line.to_owned();
     }
@@ -498,7 +524,7 @@ mod tests {
         let p = sample();
         let r = p.query(&Query::parse("adresse pro"), &CancellationToken::new());
         let row = r.iter().find(|i| i.title == "Adresse pro").expect("row");
-        assert_eq!(row.subtitle.as_deref(), Some(";adr · **Jeanne Martin**"));
+        assert_eq!(row.subtitle.as_deref(), Some(";adr · Jeanne Martin"));
         assert_eq!(snippet_id(&row.id).map(str::len), Some(36));
         assert_eq!(row.provider, ProviderKind::Snippet);
         let long = "mot ".repeat(40);
@@ -519,8 +545,16 @@ mod tests {
                 })
                 .collect()
         };
-        // Pasting not possible here: copy only, labeled as such.
-        assert_eq!(modes(Settings::default()), [SnippetMode::Copy]);
+        // Pasting not possible here: copy, labeled as such (plain text with
+        // Alt+Enter).
+        assert_eq!(
+            modes(Settings::default()),
+            [
+                SnippetMode::Copy,
+                SnippetMode::Copy,
+                SnippetMode::PastePlain
+            ]
+        );
         let paste = Settings {
             primary: SnippetMode::Paste,
             can_paste: true,

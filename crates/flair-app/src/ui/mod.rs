@@ -21,6 +21,7 @@ use flair_core::favorites::{Favorites, MAX_FAVORITES, Toggled};
 use flair_core::i18n::I18n;
 use flair_core::result::SnippetMode;
 use flair_core::settings::{Config, ConfigIssue};
+use flair_core::snippets::markup;
 use flair_core::theme::Tokens;
 use flair_core::{Action, CancellationToken, Provider, ProviderKind, Query, ResultItem};
 use iced::keyboard::key::{Code, Named, Physical};
@@ -1100,8 +1101,9 @@ impl Flair {
         Some(name)
     }
 
-    /// Copies a snippet (pasting comes later): its source text, placeholders
-    /// as typed. Counted as a use (frecency).
+    /// Copies a snippet (pasting comes later): as HTML and plain text when
+    /// it has formatting, plain text only otherwise or with `Alt+Enter`;
+    /// placeholders as typed. Counted as a use (frecency).
     fn use_snippet(&mut self, row_id: &str, id: &str, mode: SnippetMode) -> Task<Message> {
         let Some(sources) = &self.sources else {
             return Task::none();
@@ -1113,9 +1115,17 @@ impl Flair {
         let Some(text) = text else {
             return Task::none();
         };
-        tracing::info!(%id, ?mode, chars = text.chars().count(), "snippet used");
+        let nodes = markup::parse(&text);
+        let plain = markup::plain(&nodes, &markup::keep);
+        let formatted = mode != SnippetMode::PastePlain && markup::has_formatting(&nodes);
+        tracing::info!(%id, ?mode, formatted, chars = plain.chars().count(), "snippet used");
+        if formatted {
+            flair_platform::clipboard::set_html(markup::html(&nodes, &markup::keep), plain);
+        } else {
+            flair_platform::clipboard::set_text(plain);
+        }
         sources.record_launch(row_id);
-        Task::batch([iced::clipboard::write(text), self.hide()])
+        self.hide()
     }
 
     /// Swaps the favorite at `index` with its neighbor; the selection follows.

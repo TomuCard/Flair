@@ -50,6 +50,7 @@ const SHORTCUTS: &[(&str, Group)] = &[
     ("fav-remove", Group::Favorites),
     ("fav-close", Group::Favorites),
     ("snippet-use", Group::Snippets),
+    ("snippet-plain", Group::Snippets),
     ("snippet-pin", Group::Snippets),
     ("snippet-delete", Group::Snippets),
     ("snippet-tag", Group::Snippets),

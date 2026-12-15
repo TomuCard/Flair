@@ -8,6 +8,8 @@
 //! Privacy: snippets often hold personal data. Their texts, names and
 //! keywords are never logged: only ids, counts and sizes.
 
+pub mod markup;
+pub mod placeholder;
 pub mod store;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};

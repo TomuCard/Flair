@@ -7,6 +7,7 @@
 
 pub mod apps;
 pub mod autostart;
+pub mod clipboard;
 pub mod console;
 #[cfg(target_os = "linux")]
 mod dbus;
