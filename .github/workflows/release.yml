@@ -1,7 +1,8 @@
 name: Release
 
-# Every push to `main` publishes a signed pre-release `X.Y.Z-main.N` (channel
-# "main"); every `vX.Y.Z` tag publishes a stable release (channel "stable").
+# Every push to `main` publishes a signed pre-release `X.Y.Z-beta.N` (channel
+# "beta"); every `vX.Y.Z` tag publishes a stable release (channel "stable").
+# Before 1.1.1 the pre-releases were `X.Y.Z-main.N` (channel "main").
 # Nothing is published if a test fails.
 on:
   push:
@@ -18,12 +19,12 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # Oldest Flair whose updater can install this release ("-0": also every
-  # pre-release of that version, e.g. 0.1.0-main.1).
+  # pre-release of that version, e.g. 0.1.0-beta.1).
   MIN_UPDATER_VERSION: "0.1.0-0"
   # Set to "true" for the rare release that must reset the settings.
   REQUIRES_RESET: "false"
-  # Pre-releases of the main channel kept on GitHub.
-  KEEP_MAIN_RELEASES: "20"
+  # Pre-releases of the beta channel kept on GitHub.
+  KEEP_BETA_RELEASES: "20"
 
 jobs:
   version:
@@ -45,8 +46,14 @@ jobs:
               exit 1
             fi
           else
-            version="$base-main.$GITHUB_RUN_NUMBER"
-            channel=main
+            # After the stable vX.Y.Z, X.Y.Z-beta.N would sort before it and
+            # never be offered: the version must be raised first.
+            if git ls-remote --exit-code --tags origin "refs/tags/v$base" >/dev/null; then
+              echo "::error::v$base is already released: raise the version in Cargo.toml (e.g. the next patch)"
+              exit 1
+            fi
+            version="$base-beta.$GITHUB_RUN_NUMBER"
+            channel=beta
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
@@ -164,6 +171,15 @@ jobs:
 
       - name: Release notes
         run: |
+          # Handwritten notes (stable versions): the release page shows the
+          # whole file, `> update` its top-level items without markdown.
+          handwritten="docs/releases/$VERSION.md"
+          if [ -f "$handwritten" ]; then
+            cp "$handwritten" notes.md
+            sed -n 's/^- //p' "$handwritten" | sed 's/\*\*//g; s/`//g' > notes.txt
+            cat notes.txt
+            exit 0
+          fi
           previous=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty' || true)
           if [ -n "$previous" ] && git rev-parse -q --verify "refs/tags/$previous" >/dev/null; then
             git log --no-merges --format='%s' "$previous..HEAD" | head -n 30 > notes.txt || true
@@ -196,23 +212,25 @@ jobs:
       - name: Publish
         run: |
           flags=""
-          if [ "$CHANNEL" = "main" ]; then flags="--prerelease"; fi
-          {
-            echo "Flair $VERSION ($CHANNEL)"
-            echo
-            sed 's/^/- /' notes.txt
-          } > notes.md
+          if [ "$CHANNEL" = "beta" ]; then flags="--prerelease"; fi
+          if [ ! -f notes.md ]; then
+            {
+              echo "Flair $VERSION ($CHANNEL)"
+              echo
+              sed 's/^/- /' notes.txt
+            } > notes.md
+          fi
           gh release create "v$VERSION" \
             dist/flair-windows-x86_64.exe dist/flair-windows-x86_64.exe.minisig \
             dist/flair-linux-x86_64 dist/flair-linux-x86_64.minisig \
             dist/manifest.json \
             --title "Flair $VERSION" --notes-file notes.md --target "$GITHUB_SHA" $flags
 
-      - name: Keep the last main pre-releases
-        if: env.CHANNEL == 'main'
+      - name: Keep the last beta pre-releases
+        if: env.CHANNEL == 'beta'
         run: |
           gh release list --limit 200 --json tagName,isPrerelease,createdAt \
-            --jq '[.[] | select(.isPrerelease)] | sort_by(.createdAt) | reverse | .[env.KEEP_MAIN_RELEASES | tonumber:] | .[].tagName' |
+            --jq '[.[] | select(.isPrerelease)] | sort_by(.createdAt) | reverse | .[env.KEEP_BETA_RELEASES | tonumber:] | .[].tagName' |
           while read -r tag; do
             echo "Deleting $tag"
             gh release delete "$tag" --yes --cleanup-tag

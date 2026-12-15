@@ -60,6 +60,7 @@ pub enum BuiltinIcon {
     Restart,
     LogOut,
     Trash,
+    Keyboard,
 }
 
 /// What to start for [`Action::Launch`].

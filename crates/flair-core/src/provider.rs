@@ -33,6 +33,12 @@ pub trait Provider: Send + Sync {
 
     /// Background indexing or refresh; must not block the caller.
     fn refresh(&self) {}
+
+    /// The results with these ids, in the same order, unknown ids skipped
+    /// (favorites bar). Only sources keeping an index of items answer.
+    fn items(&self, _ids: &[String]) -> Vec<ResultItem> {
+        Vec::new()
+    }
 }
 
 #[cfg(test)]

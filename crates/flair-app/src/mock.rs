@@ -58,31 +58,43 @@ impl MockProvider {
         Self { i18n, max_results }
     }
 
+    /// Title of a fake app in the interface language.
+    fn app_title(&self, fr: &'static str, en: &'static str) -> &'static str {
+        match self.i18n.lang() {
+            flair_core::i18n::Lang::Fr => fr,
+            flair_core::i18n::Lang::En => en,
+        }
+    }
+
+    fn app_item(&self, fr: &'static str, en: &'static str) -> ResultItem {
+        ResultItem {
+            id: format!("app:{en}"),
+            title: self.app_title(fr, en).to_owned(),
+            subtitle: Some(self.i18n.t("kind-application")),
+            icon: IconSource::Builtin(BuiltinIcon::App),
+            score: ProviderKind::App.rank_bonus(),
+            match_indices: vec![],
+            actions: vec![Action::Launch {
+                target: LaunchTarget::Path {
+                    path: PathBuf::from(en),
+                    args: vec![],
+                },
+            }],
+            provider: ProviderKind::App,
+        }
+    }
+
     fn apps(&self, text: &str, out: &mut Vec<ResultItem>) {
         for (fr, en) in APPS {
             // Both names are searchable; the interface language picks the title.
-            let title = match self.i18n.lang() {
-                flair_core::i18n::Lang::Fr => *fr,
-                flair_core::i18n::Lang::En => *en,
-            };
+            let title = self.app_title(fr, en);
             let other = if title == *fr { *en } else { *fr };
             let found = fuzzy(text, title).or_else(|| fuzzy(text, other).map(|(s, _)| (s, vec![])));
             if let Some((score, indices)) = found {
-                out.push(ResultItem {
-                    id: format!("app:{en}"),
-                    title: title.to_owned(),
-                    subtitle: Some(self.i18n.t("kind-application")),
-                    icon: IconSource::Builtin(BuiltinIcon::App),
-                    score: score + ProviderKind::App.rank_bonus(),
-                    match_indices: indices,
-                    actions: vec![Action::Launch {
-                        target: LaunchTarget::Path {
-                            path: PathBuf::from(en),
-                            args: vec![],
-                        },
-                    }],
-                    provider: ProviderKind::App,
-                });
+                let mut item = self.app_item(fr, en);
+                item.score += score;
+                item.match_indices = indices;
+                out.push(item);
             }
         }
     }
@@ -185,6 +197,13 @@ impl Provider for MockProvider {
             self.web(&q.text, &mut out);
         }
         out
+    }
+
+    fn items(&self, ids: &[String]) -> Vec<ResultItem> {
+        ids.iter()
+            .filter_map(|id| APPS.iter().find(|(_, en)| *id == format!("app:{en}")))
+            .map(|(fr, en)| self.app_item(fr, en))
+            .collect()
     }
 }
 

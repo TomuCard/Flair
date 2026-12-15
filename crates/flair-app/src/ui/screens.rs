@@ -295,6 +295,13 @@ impl Flair {
         if archive.frecency.is_some() {
             contents.push(t("import-contents-frecency"));
         }
+        if let Some(favorites) = &archive.favorites {
+            let count = flair_core::favorites::parse(favorites).len();
+            contents.push(ta(
+                "import-contents-favorites",
+                &[("count", &count.to_string())],
+            ));
+        }
         let mut rows = vec![
             row(
                 "import:replace",
@@ -820,7 +827,7 @@ impl Flair {
         let channel = if name == "stable" {
             UpdateChannel::Stable
         } else {
-            UpdateChannel::Main
+            UpdateChannel::Beta
         };
         let result = flair_core::settings::edit::set_in_file(
             &self.paths.config_file(),

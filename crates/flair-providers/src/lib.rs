@@ -76,6 +76,16 @@ impl Provider for Providers {
         out
     }
 
+    fn items(&self, ids: &[String]) -> Vec<ResultItem> {
+        ids.iter()
+            .filter_map(|id| {
+                self.sources
+                    .iter()
+                    .find_map(|s| s.items(std::slice::from_ref(id)).into_iter().next())
+            })
+            .collect()
+    }
+
     fn refresh(&self) {
         for source in &self.sources {
             source.refresh();

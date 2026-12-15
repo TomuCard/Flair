@@ -3,6 +3,7 @@
 //! - [`query`]: user query and prefix parsing;
 //! - [`result`]: result items and their actions;
 //! - [`rank`]: fuzzy matching and ranking bonuses; [`frecency`]: launch history;
+//! - [`favorites`]: the apps of the favorites bar;
 //! - [`provider`]: the [`Provider`](provider::Provider) trait every result source implements;
 //! - [`settings`]: the single settings registry and the TOML configuration;
 //! - [`theme`]: 3 colors → full set of contrast-checked UI tokens;
@@ -10,6 +11,7 @@
 
 pub mod archive;
 pub mod command_words;
+pub mod favorites;
 pub mod frecency;
 pub mod history;
 pub mod i18n;

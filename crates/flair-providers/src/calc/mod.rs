@@ -296,6 +296,8 @@ pub struct Calculator {
     order: DateOrder,
     /// Exchange rates, when currency conversions are enabled.
     rates: Option<currency::SharedRates>,
+    /// Told when a calculation asks for a rate.
+    on_rates_use: Option<currency::OnUse>,
     /// `taux du %s` / `rates of %s`.
     rates_label: String,
 }
@@ -394,6 +396,7 @@ impl Calculator {
         };
         Self {
             rates: None,
+            on_rates_use: None,
             rates_label: settings.labels.rates_date.clone(),
             clock: Arc::new(SystemClock),
             names,
@@ -416,6 +419,14 @@ impl Calculator {
     #[must_use]
     pub fn with_rates(mut self, rates: currency::SharedRates) -> Self {
         self.rates = Some(rates);
+        self
+    }
+
+    /// Calls `on_use` each time a calculation asks for an exchange rate, so
+    /// that missing or old rates are fetched when they are needed.
+    #[must_use]
+    pub fn on_rates_use(mut self, on_use: currency::OnUse) -> Self {
+        self.on_rates_use = Some(on_use);
         self
     }
 
@@ -463,6 +474,7 @@ impl Calculator {
         let env = Env {
             deadline: Deadline::after(BUDGET),
             rates: self.rates.clone(),
+            on_rates_use: self.on_rates_use.clone(),
         };
         let deadline = &env;
         let input = &powers(input);
@@ -1108,6 +1120,30 @@ mod tests {
         assert_eq!(main("1 Gio en Mo"), "1073,741824 Mo");
         assert_eq!(main("10 kW * 3h"), "30 kWh");
         assert_eq!(calc("10^10^10^10"), Some(Calculation::TooBig));
+    }
+
+    #[test]
+    fn currency_calculations_ask_for_rates() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let asked = Arc::new(AtomicUsize::new(0));
+        let on_use: currency::OnUse = {
+            let asked = Arc::clone(&asked);
+            Arc::new(move || {
+                asked.fetch_add(1, Ordering::Relaxed);
+            })
+        };
+        // No rates yet (first start, or offline at startup).
+        let calculator = Calculator::new(&Settings::default(), &[])
+            .with_rates(Arc::new(std::sync::RwLock::new(None)))
+            .on_rates_use(on_use);
+        let cancel = CancellationToken::new();
+        for input in ["2+2", "5 km en miles", "15% de 240", "firefox"] {
+            let _ = calculator.calculate(input, &cancel);
+        }
+        assert_eq!(asked.load(Ordering::Relaxed), 0);
+        assert_eq!(calculator.calculate("100 usd en eur", &cancel), None);
+        assert!(asked.load(Ordering::Relaxed) > 0);
     }
 
     #[test]

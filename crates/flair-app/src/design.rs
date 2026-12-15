@@ -37,6 +37,12 @@ pub const HINT_SIZE: f32 = 12.0;
 /// Main calculator result, in monospaced digits.
 pub const CALC_RESULT_SIZE: f32 = 22.0;
 
+/// Favorites bar: one square cell per app icon, like a taskbar.
+pub const FAVORITE_CELL: f32 = 44.0;
+pub const FAVORITE_ICON_SIZE: f32 = 28.0;
+pub const FAVORITE_GAP: f32 = 4.0;
+pub const FAVORITES_BAR_HEIGHT: f32 = FAVORITE_CELL + 2.0 * LIST_PADDING;
+
 /// Scrollbar width.
 pub const SCROLLBAR_WIDTH: f32 = 4.0;
 
@@ -71,6 +77,20 @@ pub fn window_height(rows: impl IntoIterator<Item = f32>) -> f32 {
     }
 }
 
+/// Window height with the favorites bar under the field.
+pub fn favorites_window_height() -> f32 {
+    INPUT_HEIGHT + 2.0 * BORDER_WIDTH + SEPARATOR_HEIGHT + FAVORITES_BAR_HEIGHT
+}
+
+/// Width left right of `count` favorite icons for the name of one and its
+/// `↵ Ouvrir` hint, inside the window border and the padding of the bar.
+pub fn favorites_label_width(count: usize) -> f32 {
+    #[allow(clippy::cast_precision_loss)]
+    let n = count as f32;
+    let icons = n * FAVORITE_CELL + (n - 1.0).max(0.0) * FAVORITE_GAP;
+    WINDOW_WIDTH - 2.0 * BORDER_WIDTH - 2.0 * LIST_PADDING - icons - ROW_GAP - ROW_PADDING
+}
+
 /// Tallest possible window: the field and [`MAX_VISIBLE_ROWS`] full rows.
 pub fn max_window_height() -> f32 {
     window_height([ROW_HEIGHT; MAX_VISIBLE_ROWS])
@@ -96,6 +116,15 @@ mod tests {
     }
 
     #[test]
+    fn the_favorites_bar_fits_in_the_tallest_window() {
+        assert!(favorites_window_height() <= max_window_height());
+        // Every favorite fits in the width, with room for a name and its hint.
+        let room = favorites_label_width(flair_core::favorites::MAX_FAVORITES);
+        assert!(room >= 160.0, "{room}");
+        assert!(favorites_label_width(1) > room);
+    }
+
+    #[test]
     fn dimensions_follow_the_4px_grid() {
         for v in [
             WINDOW_WIDTH,
@@ -111,6 +140,10 @@ mod tests {
             LIST_PADDING,
             ROW_GAP,
             ICON_SIZE,
+            FAVORITE_CELL,
+            FAVORITE_ICON_SIZE,
+            FAVORITE_GAP,
+            FAVORITES_BAR_HEIGHT,
             SCROLLBAR_WIDTH,
         ] {
             assert_eq!(v % 4.0, 0.0, "{v} is not on the 4 px grid");

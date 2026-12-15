@@ -57,8 +57,7 @@ struct Case {
 }
 
 /// Exchange rates of the tests (currency conversions enabled by `rates`).
-const RATES: &str =
-    r#"{"base":"EUR","date":"2026-11-26","rates":{"USD":1.1,"GBP":0.85,"CHF":0.95}}"#;
+const RATES: &str = r#"{"base":"EUR","date":"2026-11-26","rates":{"USD":1.1,"GBP":0.85,"CHF":0.95,"JPY":160.0,"CAD":1.5}}"#;
 
 /// The tests run on Thursday, November 26, 2026, 14:12 in Paris.
 const NOW: &str = "2026-11-26T14:12:00+01:00[Europe/Paris]";

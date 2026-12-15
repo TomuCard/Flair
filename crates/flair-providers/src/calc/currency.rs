@@ -17,8 +17,12 @@ pub struct Rates {
 /// Rates shared between the fetcher and the calculator.
 pub type SharedRates = Arc<RwLock<Option<Rates>>>;
 
+/// Called each time a calculation asks for a rate: the application fetches
+/// new rates when its own are missing or old. Must return at once.
+pub type OnUse = Arc<dyn Fn() + Send + Sync>;
+
 /// Source of the rates.
-pub const URL: &str = "https://api.frankfurter.app/latest";
+pub const URL: &str = "https://api.frankfurter.dev/v1/latest";
 
 impl Rates {
     /// Reads Frankfurter's answer (also the cache format):
@@ -63,7 +67,10 @@ impl Rates {
 }
 
 /// Handler given to fend: rates from the shared value, never a network call.
-pub struct Handler(pub SharedRates);
+pub struct Handler {
+    pub rates: SharedRates,
+    pub on_use: Option<OnUse>,
+}
 
 impl fend_core::ExchangeRateFnV2 for Handler {
     fn relative_to_base_currency(
@@ -71,7 +78,10 @@ impl fend_core::ExchangeRateFnV2 for Handler {
         currency: &str,
         _options: &fend_core::ExchangeRateFnV2Options,
     ) -> Result<f64, Box<dyn std::error::Error + Send + Sync + 'static>> {
-        self.0
+        if let Some(on_use) = &self.on_use {
+            on_use();
+        }
+        self.rates
             .read()
             .ok()
             .and_then(|r| r.as_ref().and_then(|r| r.per_euro(currency)))
@@ -100,8 +110,33 @@ mod tests {
     fn fend_converts_with_the_handler() {
         let shared: SharedRates = Arc::new(RwLock::new(Rates::parse(SAMPLE)));
         let mut context = fend_core::Context::new();
-        context.set_exchange_rate_handler_v2(Handler(shared));
+        context.set_exchange_rate_handler_v2(Handler {
+            rates: shared,
+            on_use: None,
+        });
         let result = fend_core::evaluate("100 EUR to USD", &mut context).expect("conversion");
         assert_eq!(result.get_main_result(), "110 USD");
+    }
+
+    #[test]
+    fn the_hook_runs_when_a_rate_is_asked_even_without_rates() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let used = Arc::new(AtomicUsize::new(0));
+        let on_use: OnUse = {
+            let used = Arc::clone(&used);
+            Arc::new(move || {
+                used.fetch_add(1, Ordering::Relaxed);
+            })
+        };
+        let mut context = fend_core::Context::new();
+        context.set_exchange_rate_handler_v2(Handler {
+            rates: Arc::new(RwLock::new(None)),
+            on_use: Some(on_use),
+        });
+        assert!(fend_core::evaluate("5 km to miles", &mut context).is_ok());
+        assert_eq!(used.load(Ordering::Relaxed), 0);
+        assert!(fend_core::evaluate("100 EUR to USD", &mut context).is_err());
+        assert!(used.load(Ordering::Relaxed) > 0);
     }
 }

@@ -4,6 +4,7 @@
 //! thread. Each query has a sequence number; late answers to an older query
 //! are dropped, and starting a new query cancels the previous one.
 
+mod fit;
 mod key_guard;
 mod screens;
 mod view;
@@ -16,6 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use flair_core::favorites::{Favorites, MAX_FAVORITES, Toggled};
 use flair_core::i18n::I18n;
 use flair_core::settings::{Config, ConfigIssue};
 use flair_core::theme::Tokens;
@@ -23,7 +25,7 @@ use flair_core::{Action, CancellationToken, Provider, ProviderKind, Query, Resul
 use iced::keyboard::key::{Code, Named, Physical};
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::{Id, operation};
-use iced::{Event, Point, Size, Subscription, Task, event, window};
+use iced::{Event, Point, Size, Subscription, Task, event, mouse, window};
 
 use flair_core::IconSource;
 use flair_core::result::BuiltinIcon;
@@ -41,6 +43,18 @@ use screens::{Done, Screen};
 const INPUT_ID: &str = "search";
 /// Id of the result list.
 const LIST_ID: &str = "results";
+/// How long the confirmation of `Ctrl+F` stays on the row.
+const FAVORITE_FLASH: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Short confirmation on a row after `Ctrl+F`, replacing `↵ Ouvrir`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FavoriteFlash {
+    /// Result id of the row.
+    id: String,
+    added: bool,
+    /// Tells a late end of an older confirmation from the current one.
+    seq: u64,
+}
 
 pub struct Flair {
     /// The launcher window. Kept alive (hidden) between uses, except where it
@@ -94,6 +108,19 @@ pub struct Flair {
     selected: usize,
     hovered: Option<usize>,
     ctrl_held: bool,
+    /// Apps of the favorites bar (ids, saved in `favorites.json`).
+    favorites: Favorites,
+    /// Their rows (title, icon, launch), resolved when the bar may show.
+    favorite_items: Vec<ResultItem>,
+    /// The pointer is over the window: the bar shows when nothing is listed.
+    pointer_inside: bool,
+    /// Opened with the keyboard (`↓` when nothing is listed): the selected
+    /// favorite.
+    favorite_selected: Option<usize>,
+    /// Favorite under the pointer.
+    favorite_hovered: Option<usize>,
+    favorite_flash: Option<FavoriteFlash>,
+    flash_seq: u64,
     /// Key of the global shortcut that just showed the window, ignored until
     /// released (see `key_guard`).
     held_key: Option<Key>,
@@ -129,6 +156,13 @@ pub enum Message {
     Scrolled(f32),
     Hover(Option<usize>),
     Activate(usize),
+    /// The pointer entered or left the window.
+    Pointer(bool),
+    FavoriteHover(Option<usize>),
+    /// Click on a favorite of the bar.
+    LaunchFavorite(usize),
+    /// End of the confirmation of `Ctrl+F` number `n`.
+    FavoriteFlashEnd(u64),
     Frame,
     Screenshot(window::Screenshot),
     /// Shortcut, tray menu or another `flair` process.
@@ -153,8 +187,14 @@ enum Which {
 pub struct Dev {
     pub query: Option<String>,
     pub screenshot: Option<std::path::PathBuf>,
+    /// Open the favorites bar (as with `↓`) once shown.
+    pub favorites: bool,
     /// A screenshot will be taken at the next frame.
     pub shot_pending: bool,
+    /// The query searches the sources: the screenshot waits for its results.
+    pub awaiting_results: bool,
+    /// The window is shown: a screenshot can be taken.
+    pub ready: bool,
 }
 
 /// What the list shows first.
@@ -212,6 +252,12 @@ impl Flair {
         let lexicon_dir = init.paths.lexicon_dir();
         let words = crate::commands::words(&init.config, &lexicon_dir, init.i18n.lang());
         let languages = crate::commands::languages(&lexicon_dir);
+        // UI tests (no real sources) never touch the user's file.
+        let favorites = if init.sources.is_some() {
+            Favorites::load(&init.paths.data_dir.join("favorites.json"))
+        } else {
+            Favorites::in_memory()
+        };
         let mut state = Self {
             window: None,
             visible: false,
@@ -245,6 +291,13 @@ impl Flair {
             selected: 0,
             hovered: None,
             ctrl_held: false,
+            favorites,
+            favorite_items: Vec::new(),
+            pointer_inside: false,
+            favorite_selected: None,
+            favorite_hovered: None,
+            favorite_flash: None,
+            flash_seq: 0,
             held_key: None,
             notices,
             info_rows: messages,
@@ -256,6 +309,11 @@ impl Flair {
             started: init.started,
             dev: init.dev,
         };
+        // Development: the bar is open before the window is created at its size.
+        if state.dev.favorites {
+            state.refresh_favorites();
+            state.favorite_selected = Some(0);
+        }
         let initial = match init.initial {
             Initial::Search => Task::none(),
             Initial::Install => state.set_screen(Some(Screen::Install { autostart: true })),
@@ -330,17 +388,15 @@ impl Flair {
                     since_start_ms = self.started.elapsed().as_millis(),
                     "window opened"
                 );
-                let mut tasks = vec![
+                self.dev.ready = true;
+                if self.dev.screenshot.is_some() && !self.dev.awaiting_results {
+                    self.dev.shot_pending = true;
+                }
+                Task::batch([
                     window::set_mode(id, window::Mode::Windowed),
                     window::gain_focus(id),
                     operation::focus(Id::new(INPUT_ID)),
-                ];
-                if let Some(query) = self.dev.query.clone() {
-                    tasks.push(self.search(query));
-                } else if self.dev.screenshot.is_some() {
-                    self.dev.shot_pending = true;
-                }
-                Task::batch(tasks)
+                ])
             }
             Message::InputChanged(value) => self.search(value),
             Message::Results(seq, results) => {
@@ -350,15 +406,11 @@ impl Flair {
                 }
                 self.results = results;
                 self.keep_last_calc();
-                // Monochrome icons: no handle, the generic tinted icon is drawn.
-                if self.config.theme.icons == flair_core::settings::config::IconStyle::Color {
-                    self.icon_handles.update(&self.results);
-                } else {
-                    self.icon_handles.update(&[]);
-                }
+                self.update_icon_handles();
                 self.selected = 0;
                 self.hovered = None;
-                self.dev.shot_pending = self.dev.screenshot.is_some();
+                self.dev.awaiting_results = false;
+                self.dev.shot_pending = self.dev.screenshot.is_some() && self.dev.ready;
                 Task::batch([self.resize(), self.scroll_to(0.0)])
             }
             Message::Key(key, physical, modifiers) => {
@@ -405,6 +457,31 @@ impl Flair {
                 Task::none()
             }
             Message::Activate(index) => self.activate(index, Which::Primary),
+            Message::Pointer(inside) => {
+                let shown = self.favorites_shown();
+                self.pointer_inside = inside;
+                if inside {
+                    self.refresh_favorites();
+                } else {
+                    self.favorite_hovered = None;
+                }
+                if self.favorites_shown() == shown {
+                    Task::none()
+                } else {
+                    self.resize()
+                }
+            }
+            Message::FavoriteHover(index) => {
+                self.favorite_hovered = index;
+                Task::none()
+            }
+            Message::LaunchFavorite(index) => self.launch_favorite(index, Which::Primary),
+            Message::FavoriteFlashEnd(seq) => {
+                if self.favorite_flash.as_ref().is_some_and(|f| f.seq == seq) {
+                    self.favorite_flash = None;
+                }
+                Task::none()
+            }
             Message::Screenshot(shot) => {
                 tracing::debug!(size = ?shot.size, "screenshot");
                 if let Some(path) = &self.dev.screenshot {
@@ -563,9 +640,21 @@ impl Flair {
             self.results.clear();
             self.selected = 0;
         }
+        // Icons loaded or apps (un)installed since the last show.
+        self.refresh_favorites();
+        // Development: the query is typed before the window opens, so that
+        // it opens at the height of its rows.
+        let dev_query = match self.dev.query.take() {
+            Some(query) => {
+                self.dev.awaiting_results =
+                    Query::parse(&query).filter != Some(ProviderKind::Command);
+                self.search(query)
+            }
+            None => Task::none(),
+        };
 
         let Some(id) = self.window else {
-            return Task::batch([self.open_window(), auto_check]);
+            return Task::batch([dev_query, self.open_window(), auto_check]);
         };
         let mut tasks = Vec::new();
         if let Some(position) = position_under_mouse() {
@@ -579,6 +668,7 @@ impl Flair {
             tasks.push(operation::select_all(Id::new(INPUT_ID)));
         }
         tasks.push(auto_check);
+        tasks.push(dev_query);
         Task::batch(tasks)
     }
 
@@ -628,6 +718,9 @@ impl Flair {
         self.languages = crate::commands::languages(&lexicon_dir);
         self.config = config;
         self.apply_look();
+        // An import may have replaced the favorites.
+        self.favorites.reload();
+        self.refresh_favorites();
         tracing::info!("configuration reloaded");
     }
 
@@ -668,6 +761,8 @@ impl Flair {
         }
         self.input = value;
         self.pending_confirm = None;
+        self.favorite_selected = None;
+        self.favorite_flash = None;
         self.completions.clear();
         self.cancel.cancel();
         self.cancel = CancellationToken::new();
@@ -693,7 +788,7 @@ impl Flair {
             self.results = rows.into_iter().map(|r| r.item).collect();
             self.selected = 0;
             self.update_preview();
-            self.dev.shot_pending = self.dev.screenshot.is_some();
+            self.dev.shot_pending = self.dev.screenshot.is_some() && self.dev.ready;
             return Task::batch([self.resize(), self.scroll_to(0.0)]);
         }
         self.end_preview();
@@ -714,6 +809,9 @@ impl Flair {
     }
 
     fn on_key(&mut self, key: &Key, physical: Physical, modifiers: Modifiers) -> Task<Message> {
+        if let Some(task) = self.on_favorites_key(key, physical, modifiers) {
+            return task;
+        }
         let ctrl = modifiers.control();
         let len = self.rows().len();
         match key.as_ref() {
@@ -721,16 +819,8 @@ impl Flair {
             Key::Named(Named::ArrowUp) => self.select(self.selected.saturating_sub(1)),
             Key::Character("n") if ctrl => self.select(self.selected.saturating_add(1)),
             Key::Character("p") if ctrl => self.select(self.selected.saturating_sub(1)),
-            Key::Named(Named::Enter) if len > 0 => {
-                let which = if ctrl {
-                    Which::Secondary
-                } else if modifiers.alt() {
-                    Which::Raw
-                } else {
-                    Which::Primary
-                };
-                self.activate(self.selected, which)
-            }
+            Key::Named(Named::Enter) if len > 0 => self.activate(self.selected, which(modifiers)),
+            Key::Character("f" | "F") if ctrl && len > 0 => self.toggle_favorite(self.selected),
             Key::Named(Named::Tab) => self.complete(),
             Key::Character("c") if ctrl && len > 0 => {
                 let text = self.rows()[self.selected].copy_text();
@@ -766,8 +856,180 @@ impl Flair {
         }
         self.selected = index.min(len - 1);
         self.pending_confirm = None;
+        self.favorite_flash = None;
         self.update_preview();
         self.ensure_visible()
+    }
+
+    /// Keys of the favorites bar, while nothing is listed. `None`: not for
+    /// the bar (typing goes on in the field).
+    fn on_favorites_key(
+        &mut self,
+        key: &Key,
+        physical: Physical,
+        modifiers: Modifiers,
+    ) -> Option<Task<Message>> {
+        if !self.rows().is_empty() || self.screen.is_some() {
+            return None;
+        }
+        let ctrl = modifiers.control();
+        // `Ctrl+1…9` launch a favorite whenever the bar is shown.
+        if ctrl
+            && self.favorites_shown()
+            && let Some(n) = digit(physical)
+        {
+            return Some(self.launch_favorite(n - 1, Which::Primary));
+        }
+        let Some(selected) = self.favorite_selected else {
+            // Closed (or only shown under the pointer): an arrow opens it.
+            // `←` and `→` only in an empty field, where they move nothing.
+            let empty = self.input.is_empty();
+            let last = match key.as_ref() {
+                Key::Named(Named::ArrowDown) => false,
+                Key::Named(Named::ArrowRight) if empty => false,
+                Key::Named(Named::ArrowLeft) if empty => true,
+                _ => return None,
+            };
+            self.refresh_favorites();
+            let len = self.favorite_items.len();
+            self.favorite_selected = Some(if last { len.saturating_sub(1) } else { 0 });
+            return Some(self.resize());
+        };
+        let len = self.favorite_items.len();
+        let task = match key.as_ref() {
+            // `Ctrl+←` / `Ctrl+→` move the selected favorite in the bar.
+            Key::Named(Named::ArrowLeft) if ctrl => self.move_favorite(selected, false),
+            Key::Named(Named::ArrowRight) if ctrl => self.move_favorite(selected, true),
+            Key::Named(Named::ArrowLeft) => {
+                self.favorite_selected = Some(selected.saturating_sub(1));
+                Task::none()
+            }
+            Key::Named(Named::ArrowRight) => {
+                self.favorite_selected = Some((selected + 1).min(len.saturating_sub(1)));
+                Task::none()
+            }
+            Key::Named(Named::ArrowDown) => Task::none(),
+            Key::Named(Named::ArrowUp | Named::Escape) => {
+                self.favorite_selected = None;
+                // The text field drops its focus on Escape: take it back.
+                Task::batch([self.resize(), operation::focus(Id::new(INPUT_ID))])
+            }
+            Key::Named(Named::Enter) => self.launch_favorite(selected, which(modifiers)),
+            Key::Character("f" | "F") if ctrl => self.remove_favorite(selected),
+            _ => return None,
+        };
+        Some(task)
+    }
+
+    /// The favorites bar shows under the field when nothing is listed:
+    /// opened with the keyboard, or while the pointer is over the window
+    /// (if there are favorites).
+    fn favorites_shown(&self) -> bool {
+        self.screen.is_none()
+            && self.rows().is_empty()
+            && (self.favorite_selected.is_some()
+                || (self.pointer_inside && !self.favorite_items.is_empty()))
+    }
+
+    /// Resolves the favorite ids into rows (apps uninstalled are skipped),
+    /// keeping the keyboard selection on an existing one.
+    fn refresh_favorites(&mut self) {
+        self.favorite_items = self.provider.items(self.favorites.ids());
+        let last = self.favorite_items.len().saturating_sub(1);
+        if let Some(selected) = &mut self.favorite_selected {
+            *selected = (*selected).min(last);
+        }
+        if self.favorite_hovered.is_some_and(|h| h > last) {
+            self.favorite_hovered = None;
+        }
+        self.update_icon_handles();
+    }
+
+    /// Renderer handles for the app icons of the results and the bar.
+    /// Monochrome icons: no handle, the generic tinted icon is drawn.
+    fn update_icon_handles(&mut self) {
+        if self.config.theme.icons == flair_core::settings::config::IconStyle::Color {
+            self.icon_handles
+                .update(self.results.iter().chain(&self.favorite_items));
+        } else {
+            self.icon_handles.update([]);
+        }
+    }
+
+    fn launch_favorite(&mut self, index: usize, which: Which) -> Task<Message> {
+        match self.favorite_items.get(index).cloned() {
+            Some(item) => self.activate_item(item, which),
+            None => Task::none(),
+        }
+    }
+
+    /// `Ctrl+F` on an app row: adds it to the bar or removes it.
+    fn toggle_favorite(&mut self, index: usize) -> Task<Message> {
+        let showing_results = std::ptr::eq(self.rows().as_ptr(), self.results.as_ptr());
+        let Some(item) = self
+            .rows()
+            .get(index)
+            .filter(|item| showing_results && item.provider == ProviderKind::App)
+        else {
+            return Task::none();
+        };
+        let id = item.id.clone();
+        let toggled = self.favorites.toggle(&id);
+        tracing::info!(%id, ?toggled, "favorite");
+        self.refresh_favorites();
+        if toggled == Toggled::Full {
+            let hint = self
+                .i18n
+                .t_args("favorites-full", &[("max", &MAX_FAVORITES.to_string())]);
+            if let Some(row) = self.results.get_mut(index) {
+                row.subtitle = Some(hint);
+            }
+            return Task::none();
+        }
+        // A short confirmation on the row, gone after a moment.
+        self.flash_seq += 1;
+        let seq = self.flash_seq;
+        self.favorite_flash = Some(FavoriteFlash {
+            id,
+            added: toggled == Toggled::Added,
+            seq,
+        });
+        after(FAVORITE_FLASH, Message::FavoriteFlashEnd(seq))
+    }
+
+    /// Swaps the favorite at `index` with its neighbor; the selection follows.
+    fn move_favorite(&mut self, index: usize, right: bool) -> Task<Message> {
+        let target = if right {
+            index + 1
+        } else if let Some(target) = index.checked_sub(1) {
+            target
+        } else {
+            return Task::none();
+        };
+        let (Some(a), Some(b)) = (
+            self.favorite_items.get(index),
+            self.favorite_items.get(target),
+        ) else {
+            return Task::none();
+        };
+        let (a, b) = (a.id.clone(), b.id.clone());
+        if self.favorites.swap(&a, &b) {
+            self.favorite_items.swap(index, target);
+            self.favorite_selected = Some(target);
+            self.favorite_hovered = None;
+        }
+        Task::none()
+    }
+
+    /// `Ctrl+F` on a favorite of the bar.
+    fn remove_favorite(&mut self, index: usize) -> Task<Message> {
+        if let Some(item) = self.favorite_items.get(index) {
+            let id = item.id.clone();
+            self.favorites.remove(&id);
+            tracing::info!(%id, "favorite removed");
+        }
+        self.refresh_favorites();
+        self.resize()
     }
 
     /// Scrolls the list so the selected row is visible.
@@ -819,9 +1081,13 @@ impl Flair {
     }
 
     fn activate(&mut self, index: usize, which: Which) -> Task<Message> {
-        let Some(item) = self.rows().get(index).cloned() else {
-            return Task::none();
-        };
+        match self.rows().get(index).cloned() {
+            Some(item) => self.activate_item(item, which),
+            None => Task::none(),
+        }
+    }
+
+    fn activate_item(&mut self, item: ResultItem, which: Which) -> Task<Message> {
         let action = match which {
             Which::Primary => item.primary_action(),
             Which::Secondary => item.secondary_action().or(item.primary_action()),
@@ -956,6 +1222,10 @@ impl Flair {
         self.ctrl_held = false;
         self.held_key = None;
         self.pending_confirm = None;
+        self.pointer_inside = false;
+        self.favorite_selected = None;
+        self.favorite_hovered = None;
+        self.favorite_flash = None;
         self.end_preview();
         self.schedule_release();
         if !self.config.keep_last_query {
@@ -1085,7 +1355,11 @@ impl Flair {
     }
 
     fn frame_height(&self) -> f32 {
-        design::window_height(self.rows().iter().map(view::row_height))
+        if self.favorites_shown() {
+            design::favorites_window_height()
+        } else {
+            design::window_height(self.rows().iter().map(view::row_height))
+        }
     }
 
     fn resize(&self) -> Task<Message> {
@@ -1116,7 +1390,39 @@ fn on_event(event: Event, _status: event::Status, _window: window::Id) -> Option
         Event::Window(window::Event::Focused) => Some(Message::WindowFocused),
         Event::Window(window::Event::Unfocused) => Some(Message::WindowUnfocused),
         Event::Window(window::Event::CloseRequested) => Some(Message::CloseRequested),
+        Event::Mouse(mouse::Event::CursorEntered) => Some(Message::Pointer(true)),
+        Event::Mouse(mouse::Event::CursorLeft) => Some(Message::Pointer(false)),
         _ => None,
+    }
+}
+
+/// `message` after `delay`, from a short-lived thread: nothing wakes up
+/// later than that, and no timer runs at rest.
+fn after(delay: std::time::Duration, message: Message) -> Task<Message> {
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    let spawned = std::thread::Builder::new()
+        .name("delay".into())
+        .spawn(move || {
+            std::thread::sleep(delay);
+            let _ = tx.send(());
+        });
+    match spawned {
+        Ok(_) => Task::perform(rx, move |_| message),
+        Err(e) => {
+            tracing::debug!(error = %e, "cannot start a delay");
+            Task::none()
+        }
+    }
+}
+
+/// Which action `Enter` runs: `Ctrl` the secondary one, `Alt` the raw value.
+fn which(modifiers: Modifiers) -> Which {
+    if modifiers.control() {
+        Which::Secondary
+    } else if modifiers.alt() {
+        Which::Raw
+    } else {
+        Which::Primary
     }
 }
 
@@ -1497,6 +1803,199 @@ mod tests {
             Modifiers::CTRL,
         );
         assert!(!app.visible, "2nd result launched, window hidden");
+    }
+
+    fn ctrl(app: &mut Flair, c: &str, code: Code) {
+        press(app, Key::Character(c.into()), code, Modifiers::CTRL);
+    }
+
+    /// Adds the first result of `text` to the favorites with `Ctrl+F`.
+    fn add_favorite(app: &mut Flair, text: &str) {
+        type_text(app, text);
+        ctrl(app, "f", Code::KeyF);
+    }
+
+    #[test]
+    fn ctrl_f_toggles_the_selected_app_only() {
+        let mut app = app();
+        add_favorite(&mut app, "vsc");
+        assert_eq!(app.favorites.ids(), ["app:Visual Studio Code"]);
+        ctrl(&mut app, "f", Code::KeyF);
+        assert!(app.favorites.ids().is_empty(), "a second Ctrl+F removes it");
+        // A file is not an app: nothing happens.
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        assert_eq!(app.results[app.selected].provider, ProviderKind::File);
+        ctrl(&mut app, "f", Code::KeyF);
+        assert!(app.favorites.ids().is_empty());
+    }
+
+    #[test]
+    fn ctrl_f_shows_a_short_confirmation_on_the_row() {
+        let mut app = app();
+        add_favorite(&mut app, "vsc");
+        let flash = app.favorite_flash.clone().expect("confirmation");
+        assert_eq!(flash.id, "app:Visual Studio Code");
+        assert!(flash.added);
+        ctrl(&mut app, "f", Code::KeyF);
+        let removed = app.favorite_flash.clone().expect("confirmation");
+        assert!(!removed.added);
+        // The end of the first one does not hide the second one.
+        let _ = app.update(Message::FavoriteFlashEnd(flash.seq));
+        assert!(app.favorite_flash.is_some());
+        let _ = app.update(Message::FavoriteFlashEnd(removed.seq));
+        assert!(app.favorite_flash.is_none());
+        // Moving or typing ends it at once.
+        ctrl(&mut app, "f", Code::KeyF);
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        assert!(app.favorite_flash.is_none());
+        named(&mut app, Named::ArrowUp, Code::ArrowUp);
+        ctrl(&mut app, "f", Code::KeyF);
+        type_text(&mut app, "vs");
+        assert!(app.favorite_flash.is_none());
+    }
+
+    #[test]
+    fn arrows_open_and_drive_the_favorites_bar() {
+        let mut app = app();
+        add_favorite(&mut app, "vsc");
+        add_favorite(&mut app, "firefox");
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(
+            app.input.is_empty() && !app.favorites_shown(),
+            "hidden by default"
+        );
+        assert_eq!(app.frame_height(), design::window_height([]));
+
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        assert!(app.favorites_shown());
+        assert_eq!(app.favorite_selected, Some(0));
+        assert_eq!(app.frame_height(), design::favorites_window_height());
+        named(&mut app, Named::ArrowRight, Code::ArrowRight);
+        named(&mut app, Named::ArrowRight, Code::ArrowRight);
+        assert_eq!(app.favorite_selected, Some(1), "stops at the last one");
+        named(&mut app, Named::ArrowLeft, Code::ArrowLeft);
+        assert_eq!(app.favorite_selected, Some(0));
+
+        // Escape closes the bar first, then hides the window.
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(!app.favorites_shown());
+        assert!(app.visible);
+        named(&mut app, Named::ArrowLeft, Code::ArrowLeft);
+        assert_eq!(app.favorite_selected, Some(1), "← opens on the last one");
+        named(&mut app, Named::ArrowUp, Code::ArrowUp);
+        assert!(!app.favorites_shown(), "↑ closes it too");
+
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        named(&mut app, Named::Enter, Code::Enter);
+        assert!(!app.visible, "Enter launches the favorite and hides Flair");
+    }
+
+    #[test]
+    fn typing_leaves_the_bar_and_ctrl_digit_launches_a_favorite() {
+        let mut app = app();
+        add_favorite(&mut app, "vsc");
+        named(&mut app, Named::Escape, Code::Escape);
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        type_text(&mut app, "fire");
+        assert_eq!(app.favorite_selected, None);
+        assert!(!app.favorites_shown());
+        // Nothing found (web search disabled): the arrows open the bar again
+        // (`←`/`→` only move the cursor of a non-empty field).
+        let _ = app.update(Message::InputChanged("zzzz".into()));
+        let _ = app.update(Message::Results(app.query_seq, vec![]));
+        named(&mut app, Named::ArrowRight, Code::ArrowRight);
+        assert!(!app.favorites_shown());
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        assert!(app.favorites_shown());
+        ctrl(&mut app, "&", Code::Digit1);
+        assert!(!app.visible, "Ctrl+1 launches the first favorite");
+    }
+
+    #[test]
+    fn the_pointer_shows_the_bar_when_there_are_favorites() {
+        let mut app = app();
+        let _ = app.update(Message::Pointer(true));
+        assert!(!app.favorites_shown(), "no favorites: nothing to show");
+        add_favorite(&mut app, "vsc");
+        assert!(!app.favorites_shown(), "results listed");
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(app.favorites_shown());
+        let _ = app.update(Message::Pointer(false));
+        assert!(!app.favorites_shown());
+        let _ = app.update(Message::Pointer(true));
+        let _ = app.update(Message::LaunchFavorite(0));
+        assert!(!app.visible, "a click launches it");
+    }
+
+    #[test]
+    fn the_bar_without_favorites_explains_how_to_add_one() {
+        let mut app = app();
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        assert!(app.favorites_shown());
+        assert!(app.favorite_items.is_empty());
+        named(&mut app, Named::Enter, Code::Enter);
+        assert!(app.visible, "nothing to launch");
+    }
+
+    #[test]
+    fn ctrl_arrows_move_the_selected_favorite() {
+        let mut app = app();
+        for name in ["vsc", "firefox", "terminal"] {
+            add_favorite(&mut app, name);
+        }
+        named(&mut app, Named::Escape, Code::Escape);
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        let ctrl_arrow = |app: &mut Flair, named: Named, code: Code| {
+            press(app, Key::Named(named), code, Modifiers::CTRL);
+        };
+        ctrl_arrow(&mut app, Named::ArrowLeft, Code::ArrowLeft);
+        assert_eq!(app.favorite_selected, Some(0), "already the first one");
+        ctrl_arrow(&mut app, Named::ArrowRight, Code::ArrowRight);
+        ctrl_arrow(&mut app, Named::ArrowRight, Code::ArrowRight);
+        ctrl_arrow(&mut app, Named::ArrowRight, Code::ArrowRight);
+        assert_eq!(app.favorite_selected, Some(2), "the selection follows");
+        assert_eq!(
+            app.favorites.ids(),
+            ["app:Firefox", "app:Terminal", "app:Visual Studio Code"]
+        );
+        let titles: Vec<&str> = app
+            .favorite_items
+            .iter()
+            .map(|i| i.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Firefox", "Terminal", "Visual Studio Code"]);
+        ctrl_arrow(&mut app, Named::ArrowLeft, Code::ArrowLeft);
+        assert_eq!(app.favorite_selected, Some(1));
+        assert_eq!(app.favorites.ids()[1], "app:Visual Studio Code");
+    }
+
+    #[test]
+    fn ctrl_f_in_the_bar_removes_the_favorite() {
+        let mut app = app();
+        add_favorite(&mut app, "vsc");
+        add_favorite(&mut app, "firefox");
+        named(&mut app, Named::Escape, Code::Escape);
+        named(&mut app, Named::ArrowLeft, Code::ArrowLeft);
+        ctrl(&mut app, "f", Code::KeyF);
+        assert_eq!(app.favorites.ids(), ["app:Visual Studio Code"]);
+        assert_eq!(app.favorite_selected, Some(0), "selection kept in the bar");
+        assert!(app.favorites_shown());
+    }
+
+    #[test]
+    fn a_full_bar_refuses_with_a_message() {
+        let mut app = app();
+        for name in ["vsc", "fichiers", "terminal", "calculatrice", "paramètres"] {
+            add_favorite(&mut app, name);
+        }
+        for name in ["explorateur", "gestionnaire", "spotify", "discord", "gimp"] {
+            add_favorite(&mut app, name);
+        }
+        assert_eq!(app.favorites.ids().len(), MAX_FAVORITES);
+        add_favorite(&mut app, "firefox");
+        assert!(!app.favorites.contains("app:Firefox"));
+        let subtitle = app.results[0].subtitle.clone().unwrap_or_default();
+        assert!(subtitle.contains("pleine"), "{subtitle}");
     }
 
     #[test]

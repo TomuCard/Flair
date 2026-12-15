@@ -450,6 +450,30 @@ input = "20 livres sterling en francs suisses"
 rates = true
 expect = "22.35294118 CHF"
 
+[[case]]
+id = "currency-yen"
+input = "3120 yen en euro"
+rates = true
+expect = "19.5 euros"
+
+[[case]]
+id = "currency-euros-yens"
+input = "20 euros en yens"
+rates = true
+expect = "3200 JPY"
+
+[[case]]
+id = "currency-dollars"
+input = "110 dollars en euros"
+rates = true
+expect = "100 euros"
+
+[[case]]
+id = "currency-qualified"
+input = "30 dollars canadiens en euros"
+rates = true
+expect = "20 euros"
+
 # ---------------------------------------------------------------- dates et heures : formes ajoutées
 
 [[case]]

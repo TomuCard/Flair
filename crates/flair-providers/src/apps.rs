@@ -352,30 +352,48 @@ impl Provider for AppsProvider {
                 continue;
             };
             let bonus = frecency.as_ref().map_or(0.0, |f| f.bonus(&e.app.id, now));
-            let mut actions = vec![Action::Launch {
-                target: e.app.target.clone(),
-            }];
-            if e.app.can_elevate {
-                actions.push(Action::LaunchAsAdmin {
-                    target: e.app.target.clone(),
-                });
-            }
-            out.push(ResultItem {
-                id: e.app.id.clone(),
-                title: title.to_owned(),
-                subtitle: Some(texts.subtitle.clone()),
-                icon: e.icon.clone(),
-                score: m.score + ProviderKind::App.rank_bonus() + bonus,
-                match_indices: m.indices,
-                actions,
-                provider: ProviderKind::App,
-            });
+            let mut item = result(e, &texts);
+            item.score = m.score + ProviderKind::App.rank_bonus() + bonus;
+            item.match_indices = m.indices;
+            out.push(item);
         }
         out
     }
 
     fn refresh(&self) {
         self.start_scan();
+    }
+
+    fn items(&self, ids: &[String]) -> Vec<ResultItem> {
+        let (Ok(texts), Ok(index)) = (self.shared.texts.read(), self.shared.index.read()) else {
+            return Vec::new();
+        };
+        ids.iter()
+            .filter_map(|id| index.entries.iter().find(|e| &e.app.id == id))
+            .map(|e| result(e, &texts))
+            .collect()
+    }
+}
+
+/// The result row of an app (no score, nothing highlighted).
+fn result(e: &Entry, texts: &Texts) -> ResultItem {
+    let mut actions = vec![Action::Launch {
+        target: e.app.target.clone(),
+    }];
+    if e.app.can_elevate {
+        actions.push(Action::LaunchAsAdmin {
+            target: e.app.target.clone(),
+        });
+    }
+    ResultItem {
+        id: e.app.id.clone(),
+        title: e.app.title(&texts.lang).to_owned(),
+        subtitle: Some(texts.subtitle.clone()),
+        icon: e.icon.clone(),
+        score: 0.0,
+        match_indices: vec![],
+        actions,
+        provider: ProviderKind::App,
     }
 }
 
@@ -506,6 +524,20 @@ mod tests {
         assert!(matches!(
             r[0].secondary_action(),
             Some(Action::LaunchAsAdmin { .. })
+        ));
+    }
+
+    #[test]
+    fn items_follow_the_ids_and_skip_unknown_ones() {
+        let p = provider(sample(), "fr", Frecency::in_memory());
+        let ids = ["firefox", "gone", "files"].map(String::from);
+        let items = p.items(&ids);
+        let titles: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
+        // In the language of the interface, in the order of the ids.
+        assert_eq!(titles, ["Firefox", "Fichiers"]);
+        assert!(matches!(
+            items[0].primary_action(),
+            Some(Action::Launch { .. })
         ));
     }
 }

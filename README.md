@@ -6,7 +6,7 @@ Launcher clavier façon Spotlight / Raycast / PowerToys Run, en Rust, pour **Win
 |---|---|---|
 | ![](docs/screenshots/dark-en-apps.png) | ![](docs/screenshots/dark-en-calc.png) | ![](docs/screenshots/light-fr-apps.png) |
 
-> **État : tous les jalons du cahier des charges sont faits ; la version stable 1.0 est en préparation.** Flair est résident (icône de notification, raccourci global, instance unique, aucun réveil fenêtre cachée), s'installe lui-même, se met à jour par `> mise à jour` avec des versions signées (stables, ou à chaque push sur `main` pour qui le choisit), et sauvegarde tout dans un fichier `.flair`. Il trouve et lance les **applications installées** (Windows et Linux, avec leurs icônes), classées par `nucleo-matcher` et par la frecency, et **calcule** en français et en anglais à la fois (nombres, fonctions, unités, octets, durées, heures, dates, fuseaux horaires, horodatages Unix, bases, opérations bit à bit, temps de transfert, devises), et **cherche les fichiers** dans un index compact ouvert depuis le disque, tenu à jour en direct. La recherche web passe par des mots-clés configurables, les commandes système (verrouiller, éteindre…) sont reconnues en français et en anglais avec confirmation, et **tout se règle depuis Flair** avec les commandes `>` (`> config`, `> langue`, `> help`). Le cahier des charges complet est dans [`PROMPT.md`](PROMPT.md).
+> **État : version 1.0.0, première version stable — tous les jalons du cahier des charges sont faits** ([notes de version](docs/releases/1.0.0.md)). Flair est résident (icône de notification, raccourci global, instance unique, aucun réveil fenêtre cachée), s'installe lui-même, se met à jour par `> mise à jour` avec des versions signées publiées à chaque push sur `main`, et sauvegarde tout dans un fichier `.flair`. Il trouve et lance les **applications installées** (Windows et Linux, avec leurs icônes), classées par `nucleo-matcher` et par la frecency, et **calcule** en français et en anglais à la fois (nombres, fonctions, unités, octets, durées, heures, dates, fuseaux horaires, horodatages Unix, bases, opérations bit à bit, temps de transfert, devises), et **cherche les fichiers** dans un index compact ouvert depuis le disque, tenu à jour en direct. La recherche web passe par des mots-clés configurables, les commandes système (verrouiller, éteindre…) sont reconnues en français et en anglais avec confirmation, et **tout se règle depuis Flair** avec les commandes `>` (`> config`, `> langue`, `> help`). Le cahier des charges complet est dans [`PROMPT.md`](PROMPT.md).
 
 ## Applications
 
@@ -14,6 +14,14 @@ Launcher clavier façon Spotlight / Raycast / PowerToys Run, en Rust, pour **Win
 - **Linux** : fichiers `.desktop` de `$XDG_DATA_HOME`, `$XDG_DATA_DIRS`, Flatpak et Snap, en respectant `NoDisplay`, `Hidden`, `OnlyShowIn`/`NotShowIn` et `TryExec`. `Name`, `Name[fr]`, `GenericName` et `Keywords` dans les deux langues sont indexés : `Fichiers` et `Files` trouvent tous les deux le gestionnaire de fichiers. Codes de `Exec` (`%f`, `%U`, `%i`, `%c`, `%k`…) et `Terminal=true` gérés. Icônes du thème courant (`freedesktop-icons`), PNG et SVG.
 - **Mise à jour à chaud** : les dossiers sources sont surveillés (`notify`) ; un changement relance l'indexation après 2 s de calme. « Réindexer » dans l'icône de notification force un nouveau parcours.
 - **Classement** : `nucleo-matcher` (accents et casse ignorés), bonus si la requête est le début du nom, d'un mot ou des initiales (`vsc` → **V**isual **S**tudio **C**ode), applications avant fichiers à score égal, et **frecency** : chaque lancement est enregistré dans `frecency.json` (nombre et date du dernier usage, inclus dans les exports `.flair`), et ce qui est lancé souvent et récemment remonte. Les correspondances trop dispersées (`calc` dans « Lo**c**al Security Poli**c**y ») sont écartées.
+
+### Barre de favoris
+
+Jusqu'à 10 applications, en icônes côte à côte comme une barre des tâches. Cachée par défaut, elle apparaît sous le champ quand rien n'est listé (champ vide, ou aucun résultat) :
+- **à la souris** : en passant le pointeur sur la fenêtre (s'il y a au moins un favori). Un clic lance l'application ; le nom de celle survolée s'affiche à droite ;
+- **au clavier** : `↓` (ou `←` / `→` dans un champ vide) l'ouvre, `←` / `→` choisissent, `Entrée` lance (`Ctrl+Entrée` : en administrateur), `Ctrl+←` / `Ctrl+→` déplacent le favori choisi, `↑` ou `Échap` la referment ; `Ctrl+1…9` lancent le favori correspondant dès qu'elle est affichée. Taper du texte la referme.
+
+**Ajouter ou retirer** : `Ctrl+F` sur une application de la liste (un second `Ctrl+F` la retire), ou `Ctrl+F` sur le favori choisi dans la barre. Les favoris sont dans `favorites.json` (dossier de données), dans l'ordre de la barre, et partent dans les exports `.flair`. Une application désinstallée disparaît de la barre.
 
 ## Fichiers
 
@@ -43,7 +51,7 @@ On tape un calcul, en français, en anglais ou en mélangeant les deux : `15% de
 - **Unix et fuseaux** : `@1700000000` = `14/11/2023 22:13:20 UTC` (heure locale en variante), `maintenant en unix`, `unix 1700000000`, `heure à Tokyo` / `time in Tokyo`, `heure au Japon`, `now in UTC`, `heure à Tokyo en Paris` / `now Tokyo to Paris` (avec `Tokyo 22h12 → Paris 14h12` en variante), `15h Tokyo en Paris`, `3pm Tokyo` (vers l'heure locale), `9am PST to Paris`, `midi Tokyo en Paris`. Abréviations (`PST`, `EST`, `CET`, `JST`…) et pays d'un seul fuseau (`Japon`, `Chine`, `Inde`, `UK`…). Les villes sont cherchées dans la base des fuseaux (système sous Linux, intégrée au binaire sous Windows) ; les noms français qui diffèrent (`Londres`, `Pékin`, `Moscou`…) sont dans `fr.toml`.
 - **Transferts** : `4 Go à 100 Mbit/s` = `5 min 20 s`, `1.5 To à 250 Mo/s` = `1h40` (`a` sans accent accepté entre une quantité et un débit).
 - **Bases et bit à bit** : `0xff & 0x0f`, `5 xor 3`, `6 | 3`, `1 << 4`, `not 5` / `~5` (complément à deux), `42 en base 36` ; le résultat est affiché en décimal avec ses formes hexadécimale, binaire et octale en variantes.
-- **Devises** (`currency = true` dans la config, désactivé par défaut) : `100 € en $`, `50 usd en eur`, `20 livres sterling en francs suisses`. Taux de la BCE via [Frankfurter](https://www.frankfurter.app) (gratuit, sans clé), récupérés en arrière-plan au démarrage, mis en cache (`rates.json` dans le dossier de cache) et rafraîchis au plus toutes les 6 heures ; hors ligne, le cache sert. La date des taux s'affiche en variante. Seule requête réseau de la calculatrice, sans aucune information sur l'utilisateur.
+- **Devises** (activées par défaut ; `> calc devises off` ou `currency = false` dans la config pour les couper) : `100 € en $`, `50 usd en eur`, `3120 yens en euros`, `20 livres sterling en francs suisses`. Taux de la BCE via [Frankfurter](https://frankfurter.dev) (gratuit, sans clé), récupérés en arrière-plan au démarrage, mis en cache (`rates.json` dans le dossier de cache), puis rafraîchis quand un calcul de devise est tapé et qu'ils ont plus de 6 heures ; hors ligne, le cache sert et un nouvel essai a lieu au calcul de devise suivant (au plus un par minute). La date des taux s'affiche en variante. Seule requête réseau de la calculatrice, sans aucune information sur l'utilisateur.
 - **Historique** : chaque calcul copié est enregistré (`history.json`, `calc.history_size` entrées, inclus dans les exports `.flair`) ; `=` seul les affiche, recalculés.
 - **Pendant la frappe** : une saisie qui ne calcule pas encore (`5h36 +`) garde le dernier résultat valide, en grisé.
 - **Surfaces et volumes** : `1 ha en m²`, `100 m2 en pieds carrés`, `20 mètres carrés`, `2 cm3 en ml`, `square feet`, `cubic meters` ; résultat affiché `m²`. Aussi `5'11" en cm`, `1m80 en pieds`, `100 c to f`.
@@ -120,7 +128,7 @@ Flair tourne en permanence en arrière-plan ; la fenêtre est cachée et réaffi
 
 ### Commandes `>`
 
-Tout ce qui se règle dans `config.toml` se règle aussi depuis Flair. `>` seul affiche les commandes les plus utiles et `> help` / `> aide` en dernier ; `> help` les liste **toutes** par catégorie (Réglages, Apparence, Langues, Recherche et fichiers, Web, Calcul, Système, Flair), avec une description et un exemple ; `> help fich` filtre ; `Entrée` sur une commande affiche sa syntaxe, `Tab` l'écrit dans le champ. L'aide est générée depuis le catalogue des commandes, les fichiers de langue et le registre des réglages (un test vérifie que chaque commande a un titre, une description et un exemple dans les deux langues, et des mots dans chaque langue).
+Tout ce qui se règle dans `config.toml` se règle aussi depuis Flair. `>` seul affiche les commandes les plus utiles, puis `> help` / `> aide` et `> raccourcis` / `> shortcuts` en dernier ; `> help` les liste **toutes** par catégorie (Réglages, Apparence, Langues, Recherche et fichiers, Web, Calcul, Système, Flair), avec une description et un exemple ; `> help fich` filtre ; `Entrée` sur une commande affiche sa syntaxe, `Tab` l'écrit dans le champ. L'aide est générée depuis le catalogue des commandes, les fichiers de langue et le registre des réglages (un test vérifie que chaque commande a un titre, une description et un exemple dans les deux langues, et des mots dans chaque langue).
 
 **Mots des commandes** : dans les fichiers de langue (`[commands]`, `[arguments]` de `lexicon/fr.toml`, `en.toml`), ils suivent donc les langues actives : avec le français désactivé, `> verrouiller` n'est plus reconnu, `> lock` l'est. `> help` / `> aide`, `> config` et `> langue` / `> language` sont aussi dans `common.toml` et marchent toujours (on peut toujours réactiver une langue). Accents et casse ignorés ; la forme la plus longue l'emporte (`> redémarrer flair` avant `> redémarrer`). **Autocomplétion** : `> con`, `> config the`, `> config theme.mode ` proposent les commandes, les réglages puis les valeurs ; `Tab` complète.
 
@@ -140,6 +148,7 @@ Tout ce qui se règle dans `config.toml` se règle aussi depuis Flair. `>` seul 
 | `> réindexer` / `> reindex` | Reparcourt les applications et les fichiers |
 | `> historique effacer` / `> history clear` | Efface l'historique des calculs et la frecency (second `Entrée`) |
 | `> statistiques` / `> stats`, `> journaux` / `> logs` | Statistiques ; ouvre le dossier des journaux |
+| `> raccourcis` / `> shortcuts` (aussi `> touches` / `> keys`) | Tous les raccourcis clavier et préfixes de recherche, par groupe (Partout, Liste, Barre de favoris, Préfixes), dans la langue de l'interface ; `> raccourcis fav` filtre. Le raccourci global et les mots-clés web sont ceux de la config ; `Entrée` sur le raccourci global écrit `> raccourci ` pour le changer |
 | `> mise à jour` / `> update` (+ `annuler` / `rollback`, `canal stable`) | Mise à jour, retour à la version précédente, canal |
 | `> exporter` / `> export`, `> importer` / `> import` | Fichier `.flair` (voir plus bas) |
 | `> redémarrer flair` / `> restart flair` | Relance Flair (proposé après un réglage appliqué au démarrage : `log_level`, `resources.renderer`) |
@@ -171,13 +180,20 @@ Si le raccourci est déjà pris par une autre application, Flair démarre quand 
 
 ## Mises à jour
 
-Chaque push sur `main` dont les tests passent publie une pré-version `X.Y.Z-main.N` (canal `main`) ; un tag `vX.Y.Z` publie une version stable (canal `stable`). Une nouvelle installation suit le canal `stable` ; `> config update.channel main` suit aussi les pré-versions (une config qui contient déjà `channel = "main"` le garde). Le workflow `.github/workflows/release.yml` :
+Chaque push sur `main` dont les tests passent publie une pré-version `X.Y.Z-beta.N` (canal `beta`) ; un tag `vX.Y.Z` publie une version stable (canal `stable`, celui par défaut). Une installation faite avec une pré-version garde le canal `beta` écrit dans sa config ; `> mise à jour canal stable` passe aux versions stables. Avant la 1.1.1, ce canal s'appelait `main` (pré-versions `X.Y.Z-main.N`) : la migration de config 3 le renomme, et `> mise à jour canal main` reste compris. Le workflow `.github/workflows/release.yml` :
 1. relance fmt, clippy et les tests sur Windows et Linux (**s'ils échouent, rien n'est publié**) ;
-2. compile nativement sur `windows-latest` et `ubuntu-latest`, avec la version, le commit et la date intégrés (`flair --version`) ;
+2. compile nativement sur `windows-latest` et `ubuntu-24.04` (glibc 2.39 au plus, pour qu'Ubuntu 24.04 et Debian 13 lancent le binaire), avec la version, le commit et la date intégrés (`flair --version`) ;
 3. signe chaque binaire (minisign, avec `rsign2`) avec le secret `FLAIR_SIGNING_KEY`, puis vérifie la signature avec la clé publique intégrée au code ;
-4. écrit `manifest.json` (version, notes générées depuis les commits, `min_updater_version`, `config_version`, `requires_reset`, SHA-256 de chaque binaire) ;
+4. écrit `manifest.json` (version, notes de version, `min_updater_version`, `config_version`, `requires_reset`, SHA-256 de chaque binaire) ;
 5. vérifie que **la version publiée précédente sait lire le nouveau manifest** (`--check-manifest`) ;
-6. publie la release GitHub et ne garde que les 20 dernières pré-versions `main`.
+6. publie la release GitHub et ne garde que les 20 dernières pré-versions `beta`.
+
+**Notes de version** : pour une pré-version, les messages de commit depuis la version précédente. Pour une version stable, le fichier écrit à la main `docs/releases/X.Y.Z.md` s'il existe : la page de la release l'affiche en entier, `> mise à jour` ses points de premier niveau.
+
+**Publier une version stable** :
+1. sur `dev`, mettre `version = "X.Y.Z"` dans `Cargo.toml` et écrire `docs/releases/X.Y.Z.md`, puis fusionner dans `main` (pré-version `X.Y.Z-beta.N`) ;
+2. `git tag vX.Y.Z origin/main && git push origin vX.Y.Z` (le workflow refuse un tag différent de `Cargo.toml`) ;
+3. aussitôt après, passer `Cargo.toml` à la version suivante (`X.Y.Z+1`) : une pré-version `X.Y.Z-beta.N` publiée après `X.Y.Z` serait plus ancienne qu'elle et jamais proposée, et le workflow refuse de la publier.
 
 **Sécurité** :
 - signature Ed25519 (minisign) **et** SHA-256 vérifiés **avant** de toucher à quoi que ce soit ; la clé publique est dans le binaire, la clé privée seulement dans le secret GitHub ;
@@ -195,7 +211,7 @@ Chaque push sur `main` dont les tests passent publie une pré-version `X.Y.Z-mai
 
 ## Exporter et importer : fichiers `.flair`
 
-Un `.flair` est une archive ZIP de fichiers texte : `manifest.json`, `config.toml`, `themes/*.toml`, `lexicon/*.toml`, `data/history.json`, `data/frecency.json`. Jamais l'index, le cache d'icônes, les logs ni du code. Les chemins du dossier personnel sont écrits `~` pour rester valables sur un autre PC (Windows ↔ Linux).
+Un `.flair` est une archive ZIP de fichiers texte : `manifest.json`, `config.toml`, `themes/*.toml`, `lexicon/*.toml`, `data/history.json`, `data/frecency.json`, `data/favorites.json`. Jamais l'index, le cache d'icônes, les logs ni du code. Les chemins du dossier personnel sont écrits `~` pour rester valables sur un autre PC (Windows ↔ Linux).
 
 Un `.flair` n'est pas fiable par défaut : seuls les chemins attendus sont lus, un chemin absolu ou avec `..` fait refuser toute l'archive, la taille est limitée (10 Mo par fichier, 50 Mo au total une fois décompressé), chaque fichier est validé comme s'il était écrit à la main, et **rien n'est écrit avant que toute l'archive soit lue et vérifiée**. Un fichier d'une version plus récente est refusé ; un fichier plus ancien passe par les migrations.
 
@@ -234,7 +250,7 @@ Pour une barre de 680 px de large, le rendu logiciel est largement assez rapide 
 
 ## Sobriété : mesures
 
-Mesuré sous WSLg (Wayland et X11 via XWayland, rendu logiciel), build release :
+Mesuré sous WSLg (Wayland et X11 via XWayland, rendu logiciel), build release. Vérifié aussi sur un vrai Windows avec l'exe d'une release : premier lancement, avertissement SmartScreen et installation, `Alt+Espace` sous les 50 ms, RAM fenêtre cachée sous les 40 Mo, `> mise à jour` d'une pré-version à la suivante.
 
 | Mesure | Résultat | Objectif |
 |---|---|---|
@@ -283,7 +299,7 @@ La CI (GitHub Actions, `.github/workflows/ci.yml`) lance `fmt`, `clippy`, `test`
 ```
 crates/
 ├── flair-core/       types, trait Provider, registre des réglages, config, thèmes, i18n (sans UI)
-├── flair-providers/  sources de résultats : applications, calculatrice, fichiers, web, système
+├── flair-providers/  sources de résultats : applications, calculatrice, fichiers (web, système à venir)
 ├── flair-platform/   code propre à l'OS : chemins, raccourci global, icône de notification, IPC,
 │                     démarrage auto, mémoire, écran sous la souris (seul crate avec `unsafe`)
 └── flair-app/        binaire `flair` : interface Iced, logs, lancement
@@ -330,7 +346,7 @@ Réglages (table générée depuis le registre, `UPDATE_README=1 cargo test -p f
 | `calc.angle_unit` | `"deg"` | Unité par défaut des fonctions trigonométriques (deg \| rad) |
 | `calc.significant_digits` | `10` | Chiffres significatifs affichés (1 à 100) |
 | `calc.binary_prefixes` | `false` | Ko/Mo/Go en 1024 (comme l'Explorateur Windows) au lieu de 1000 |
-| `calc.currency` | `false` | Conversions de devises (taux téléchargés et mis en cache) |
+| `calc.currency` | `true` | Conversions de devises (taux téléchargés et mis en cache) |
 | `calc.history_size` | `50` | Nombre de calculs gardés dans l'historique (0 à 1000) |
 | `theme.mode` | `"system"` | Suivre le système, ou forcer le thème clair ou sombre (system \| light \| dark) |
 | `theme.light` | `"Flair clair"` | Thème utilisé en mode clair |
@@ -352,7 +368,7 @@ Réglages (table générée depuis le registre, `UPDATE_README=1 cargo test -p f
 | `providers.calculator` | `true` | Calculs et conversions |
 | `providers.web` | `true` | Mots-clés de recherche web |
 | `providers.system` | `true` | Verrouiller, éteindre, redémarrer… |
-| `update.channel` | `"stable"` | main : chaque push sur main ; stable : versions taguées (main \| stable) |
+| `update.channel` | `"stable"` | beta : pré-versions, à chaque nouveauté ; stable : versions taguées (beta \| stable) |
 | `update.auto_check` | `true` | Vérifier au plus une fois par jour, à l'ouverture de Flair |
 | `web` | `g, ddg, wiki, yt` | Mots-clés et adresses des moteurs de recherche ({query} = la recherche) |
 <!-- settings:end -->
@@ -401,6 +417,10 @@ Conflits entre fichiers de langue (même forme, sens différents) : la commande 
 flair lexicon check                 # toutes les combinaisons de langues
 flair lexicon check --langs fr,en   # une seule (fichiers de l'utilisateur compris)
 ```
+
+## Licence
+
+Flair est distribué sous la licence MIT ou la licence Apache 2.0, au choix ([`LICENSE-MIT`](LICENSE-MIT), [`LICENSE-APACHE`](LICENSE-APACHE)). Sauf mention contraire, une contribution proposée à Flair est publiée sous ces deux mêmes licences.
 
 ## Licences des ressources
 

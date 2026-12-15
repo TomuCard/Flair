@@ -10,6 +10,7 @@
 //! lexicon/*.toml     personal language files
 //! data/history.json  calculation history
 //! data/frecency.json usage data
+//! data/favorites.json favorites bar
 //! ```
 //!
 //! A `.flair` file is untrusted: only the paths above are read, any absolute
@@ -41,6 +42,7 @@ pub const KEPT_BACKUPS: usize = 10;
 
 const HISTORY: &str = "history.json";
 const FRECENCY: &str = "frecency.json";
+const FAVORITES: &str = "favorites.json";
 
 /// Where the user files live (from `flair_platform::paths`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +89,8 @@ pub struct Contents {
     pub lexicons: Vec<String>,
     pub history_entries: Option<usize>,
     pub frecency: bool,
+    /// Apps of the favorites bar.
+    pub favorites: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +148,7 @@ pub struct Archive {
     pub lexicons: Vec<(String, String)>,
     pub history: Option<String>,
     pub frecency: Option<String>,
+    pub favorites: Option<String>,
     pub warnings: Vec<Warning>,
 }
 
@@ -242,6 +247,10 @@ pub fn export(
             contents.frecency = true;
             files.push((format!("data/{FRECENCY}"), bytes));
         }
+        if let Ok(text) = fs::read_to_string(layout.data_dir.join(FAVORITES)) {
+            contents.favorites = Some(crate::favorites::parse(&text).len());
+            files.push((format!("data/{FAVORITES}"), text.into_bytes()));
+        }
     }
 
     let manifest = ArchiveManifest {
@@ -295,6 +304,7 @@ enum Slot {
     Lexicon(String),
     History,
     Frecency,
+    Favorites,
     Unknown,
 }
 
@@ -315,6 +325,7 @@ fn slot(name: &str) -> Result<Slot, ArchiveError> {
         Some(("lexicon", file)) if is_plain_name(file) => Slot::Lexicon(file.to_owned()),
         Some(("data", HISTORY)) => Slot::History,
         Some(("data", FRECENCY)) => Slot::Frecency,
+        Some(("data", FAVORITES)) => Slot::Favorites,
         _ => Slot::Unknown,
     })
 }
@@ -383,13 +394,15 @@ pub fn read(path: &Path, home: &Path) -> Result<Archive, ArchiveError> {
                 Ok(_) => archive.lexicons.push((file, text)),
                 Err(e) => archive.warnings.push(invalid(e.message().to_owned())),
             },
-            Slot::History | Slot::Frecency => {
+            Slot::History | Slot::Frecency | Slot::Favorites => {
                 if let Err(e) = serde_json::from_str::<serde_json::Value>(&text) {
                     archive.warnings.push(invalid(e.to_string()));
-                } else if matches!(slot, Slot::History) {
-                    archive.history = Some(text);
                 } else {
-                    archive.frecency = Some(text);
+                    match slot {
+                        Slot::History => archive.history = Some(text),
+                        Slot::Frecency => archive.frecency = Some(text),
+                        _ => archive.favorites = Some(text),
+                    }
                 }
             }
             Slot::Unknown => {}
@@ -495,6 +508,9 @@ pub fn apply(
             }
             if let Some(frecency) = &archive.frecency {
                 write_atomic(&layout.data_dir.join(FRECENCY), frecency.as_bytes())?;
+            }
+            if let Some(favorites) = &archive.favorites {
+                write_atomic(&layout.data_dir.join(FAVORITES), favorites.as_bytes())?;
             }
         }
         ImportMode::AddThemesAndLexicons => {
@@ -629,6 +645,11 @@ mod tests {
                 b"{\"app:Firefox\": 3}",
             )
             .expect("frecency");
+            write_atomic(
+                &self.layout.data_dir.join(FAVORITES),
+                b"[\"app:Firefox\", \"app:Code\"]",
+            )
+            .expect("favorites");
         }
 
         fn origin() -> Origin {
@@ -649,7 +670,7 @@ mod tests {
                     files.push((format!("{prefix}/{name}"), fs::read(path).expect("read")));
                 }
             }
-            for file in [HISTORY, FRECENCY] {
+            for file in [HISTORY, FRECENCY, FAVORITES] {
                 if let Ok(data) = fs::read(self.layout.data_dir.join(file)) {
                     files.push((file.into(), data));
                 }
@@ -696,6 +717,7 @@ mod tests {
         assert_eq!(manifest.contents.themes, ["lavande.toml"]);
         assert_eq!(manifest.contents.history_entries, Some(2));
         assert!(manifest.contents.frecency);
+        assert_eq!(manifest.contents.favorites, Some(2));
 
         // Same PC (same home): byte for byte identical, except `~` in roots.
         let target = Sandbox::new("dst");

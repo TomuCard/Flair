@@ -204,7 +204,7 @@ pub mod tests_support {
             manifest: Manifest {
                 schema: 1,
                 version: version.into(),
-                channel: "main".into(),
+                channel: "beta".into(),
                 min_updater_version: "0.1.0".into(),
                 config_version: 2,
                 assets,
@@ -229,11 +229,11 @@ mod tests {
     #[test]
     fn manifest_is_read_tolerantly() {
         let json = r#"{
-            "schema": 7, "version": "0.4.0-main.57", "future_field": {"x": 1},
+            "schema": 7, "version": "0.4.0-beta.57", "future_field": {"x": 1},
             "assets": {"windows-x86_64": {"file": "flair.exe", "sha256": "ab", "new": 1}}
         }"#;
         let m = Manifest::parse(json).expect("tolerant");
-        assert_eq!(m.version, "0.4.0-main.57");
+        assert_eq!(m.version, "0.4.0-beta.57");
         assert!(!m.requires_reset);
         assert_eq!(m.assets["windows-x86_64"].file, "flair.exe");
         assert!(Manifest::parse("not json").is_err());
@@ -242,7 +242,7 @@ mod tests {
     #[test]
     fn spec_example_manifest_parses() {
         let json = r#"{
-          "schema": 1, "version": "0.4.0-main.57", "channel": "main", "commit": "a1b2c3d",
+          "schema": 1, "version": "0.4.0-beta.57", "channel": "beta", "commit": "a1b2c3d",
           "date": "2026-12-03T14:12:00Z", "notes": ["Calcul : fuseaux horaires"],
           "min_updater_version": "0.2.0", "config_version": 3, "requires_reset": false,
           "assets": {
@@ -253,6 +253,19 @@ mod tests {
         let m = Manifest::parse(json).expect("valid");
         assert_eq!(m.config_version, 3);
         assert!(m.asset().is_some());
+    }
+
+    #[test]
+    fn pre_releases_named_main_before_beta_are_updated() {
+        // `beta` sorts before `main`: the rename came with a new version.
+        assert_eq!(
+            decide("1.1.0-main.13", &manifest("1.1.1-beta.14", "0.1.0-0")),
+            Ok(Decision::Available)
+        );
+        assert_eq!(
+            decide("1.1.0-main.13", &manifest("1.1.0-beta.14", "0.1.0-0")),
+            Ok(Decision::UpToDate)
+        );
     }
 
     fn manifest(version: &str, min: &str) -> Manifest {
@@ -268,33 +281,33 @@ mod tests {
 
     #[test]
     fn decisions() {
-        let m = manifest("0.4.0-main.57", "0.2.0");
-        assert_eq!(decide("0.4.0-main.52", &m), Ok(Decision::Available));
-        assert_eq!(decide("0.4.0-main.57", &m), Ok(Decision::UpToDate));
+        let m = manifest("0.4.0-beta.57", "0.2.0");
+        assert_eq!(decide("0.4.0-beta.52", &m), Ok(Decision::Available));
+        assert_eq!(decide("0.4.0-beta.57", &m), Ok(Decision::UpToDate));
         assert_eq!(
-            decide("0.4.0-main.60", &m),
+            decide("0.4.0-beta.60", &m),
             Ok(Decision::UpToDate),
             "never downgrade"
         );
         // A stable release is newer than its pre-releases.
         assert_eq!(
-            decide("0.4.0-main.99", &manifest("0.4.0", "")),
+            decide("0.4.0-beta.99", &manifest("0.4.0", "")),
             Ok(Decision::Available)
         );
         assert_eq!(decide("0.1.0", &m), Ok(Decision::ManualDownload));
         assert!(decide("garbage", &m).is_err());
         // `-0`: every pre-release of the minimum version may update.
         assert_eq!(
-            decide("0.1.0-main.1", &manifest("0.2.0", "0.1.0-0")),
+            decide("0.1.0-beta.1", &manifest("0.2.0", "0.1.0-0")),
             Ok(Decision::Available)
         );
         assert_eq!(
-            decide("0.1.0-main.1", &manifest("0.2.0", "0.1.0")),
+            decide("0.1.0-beta.1", &manifest("0.2.0", "0.1.0")),
             Ok(Decision::ManualDownload)
         );
         let mut no_asset = m.clone();
         no_asset.assets.clear();
-        assert_eq!(decide("0.4.0-main.1", &no_asset), Err(UpdateError::NoAsset));
+        assert_eq!(decide("0.4.0-beta.1", &no_asset), Err(UpdateError::NoAsset));
     }
 
     #[test]

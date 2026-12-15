@@ -15,15 +15,61 @@ pub struct Migration {
 }
 
 /// All migrations, in order.
-pub static MIGRATIONS: &[Migration] = &[Migration {
-    from: 1,
-    description: "remove theme.animations (window animations removed)",
-    apply: |doc| {
-        if let Some(theme) = doc.get_mut("theme").and_then(Item::as_table_mut) {
-            theme.remove("animations");
-        }
+pub static MIGRATIONS: &[Migration] = &[
+    Migration {
+        from: 1,
+        description: "remove theme.animations (window animations removed)",
+        apply: |doc| {
+            if let Some(theme) = doc.get_mut("theme").and_then(Item::as_table_mut) {
+                theme.remove("animations");
+            }
+        },
     },
-}];
+    Migration {
+        from: 2,
+        description: "update.channel: the pre-release channel `main` is now `beta`",
+        apply: rename_main_channel,
+    },
+];
+
+/// Comments written by Flair next to `update.channel` before version 3.
+const OLD_CHANNEL_COMMENTS: [(&str, &str); 2] = [
+    (
+        "main : chaque push sur main ; stable : versions taguées (main | stable)",
+        "beta : pré-versions, à chaque nouveauté ; stable : versions taguées (beta | stable)",
+    ),
+    (
+        "main: every push to main; stable: tagged versions (main | stable)",
+        "beta: pre-releases, at every change; stable: tagged versions (beta | stable)",
+    ),
+];
+
+/// `channel = "main"` becomes `channel = "beta"`; Flair's own comment is
+/// updated, any other comment is kept as written.
+fn rename_main_channel(doc: &mut DocumentMut) {
+    let Some(item) = doc
+        .get_mut("update")
+        .and_then(Item::as_table_like_mut)
+        .and_then(|update| update.get_mut("channel"))
+    else {
+        return;
+    };
+    let Some(old) = item.as_value_mut() else {
+        return;
+    };
+    let mut decor = old.decor().clone();
+    if let Some(suffix) = decor.suffix().and_then(|s| s.as_str()) {
+        let mut suffix = suffix.to_owned();
+        for (before, after) in OLD_CHANNEL_COMMENTS {
+            suffix = suffix.replace(before, after);
+        }
+        decor.set_suffix(suffix);
+    }
+    if old.as_str() == Some("main") {
+        *old = toml_edit::Value::from("beta");
+    }
+    *old.decor_mut() = decor;
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MigrateError {
@@ -180,6 +226,36 @@ mod tests {
             .expect("ok")
             .expect("changed");
         assert!(out.text.contains("b = 10"));
+    }
+
+    #[test]
+    fn v2_renames_the_main_channel_to_beta() {
+        let text = "config_version = 2\n\n[update]\nchannel = \"main\"            # main: every push to main; stable: tagged versions (main | stable)\nauto_check = true\n";
+        let out = migrate(text).expect("migrates").expect("changed");
+        assert!(
+            out.text.contains(
+                "channel = \"beta\"            # beta: pre-releases, at every change; stable: tagged versions (beta | stable)"
+            ),
+            "{}",
+            out.text
+        );
+        assert!(out.text.contains("auto_check = true"));
+        // Stable stays stable, and a comment of the user stays as written.
+        let text = "config_version = 2\n[update]\nchannel = \"stable\" # mine\n";
+        let out = migrate(text).expect("migrates").expect("changed");
+        assert!(
+            out.text.contains("channel = \"stable\" # mine"),
+            "{}",
+            out.text
+        );
+        // Inline table and no channel at all.
+        let text = "config_version = 2\nupdate = { channel = \"main\" }\n";
+        let out = migrate(text).expect("migrates").expect("changed");
+        assert!(out.text.contains("channel = \"beta\""), "{}", out.text);
+        let out = migrate("config_version = 2\n")
+            .expect("migrates")
+            .expect("changed");
+        assert!(!out.text.contains("channel"));
     }
 
     #[test]

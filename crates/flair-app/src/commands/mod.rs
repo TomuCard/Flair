@@ -17,6 +17,7 @@
 
 pub mod help;
 pub mod settings;
+pub mod shortcuts;
 pub mod theme;
 
 use flair_core::command_words::CommandWords;
@@ -145,6 +146,7 @@ pub const CATALOG: &[Command] = &[
         Run::System(SystemCommand::EmptyTrash),
     ),
     cmd("help", Category::Flair, Run::Args),
+    cmd("shortcuts", Category::Flair, Run::Args),
     cmd("stats", Category::Flair, Run::Action),
     cmd("logs", Category::Flair, Run::Action),
     cmd("update", Category::Flair, Run::Args),
@@ -315,7 +317,7 @@ pub fn fill(text: &str) -> Action {
 
 pub fn channel_name(channel: UpdateChannel) -> &'static str {
     match channel {
-        UpdateChannel::Main => "main",
+        UpdateChannel::Beta => "beta",
         UpdateChannel::Stable => "stable",
     }
 }
@@ -379,8 +381,10 @@ pub fn rows(text: &str, cx: &Context<'_>) -> Vec<Row> {
                 out.push(command_row(c, cx));
             }
         }
-        if let Some(c) = find("help") {
-            out.push(command_row(c, cx));
+        for c in ["help", "shortcuts"].into_iter().filter_map(find) {
+            if cx.available(c) {
+                out.push(command_row(c, cx));
+            }
         }
         return out;
     }
@@ -414,6 +418,7 @@ fn command_rows(c: &Command, rest: &str, cx: &Context<'_>) -> Vec<Row> {
         Run::Setting(key) => settings::setting_command(c, key, rest, cx),
         Run::Args => match c.id {
             "help" => help::rows(rest, cx),
+            "shortcuts" => shortcuts::rows(rest, cx),
             "config" => settings::config(rest, cx),
             "language" => settings::language(rest, cx),
             "files" => settings::files(rest, cx),
@@ -450,9 +455,14 @@ fn update(c: &Command, rest: &str, cx: &Context<'_>) -> Vec<Row> {
                 cx.words.argument_shown("rollback").unwrap_or_default()
             )),
         }],
-        "channel" => ["main", "stable"]
+        "channel" => ["beta", "stable"]
             .iter()
-            .filter(|name| value.is_empty() || name.starts_with(&value.to_lowercase()))
+            .filter(|name| {
+                let typed = value.to_lowercase();
+                // `main`: the former name of `beta`.
+                let former = !typed.is_empty() && "main".starts_with(&typed);
+                name.starts_with(&typed) || (former && **name == "beta")
+            })
             .map(|name| Row {
                 item: row(
                     &format!("update:channel:{name}"),
@@ -545,7 +555,9 @@ pub mod tests {
         assert_eq!(actions("réindexer"), ["reindex"]);
         assert_eq!(actions("mise à jour")[0], "update");
         assert_eq!(actions("update channel stable"), ["update:channel:stable"]);
-        assert_eq!(actions("mise à jour canal main"), ["update:channel:main"]);
+        assert_eq!(actions("mise à jour canal beta"), ["update:channel:beta"]);
+        // Former name of the channel.
+        assert_eq!(actions("update channel main"), ["update:channel:beta"]);
         assert_eq!(actions("mise a jour annuler"), ["update:rollback"]);
         let restart = actions("redémarrer");
         assert_eq!(restart[0], "system:Restart");
@@ -560,7 +572,8 @@ pub mod tests {
             let r = rows("transp", cx);
             assert_eq!(r[0].completion.as_deref(), Some("> transparence "));
             let r = rows("", cx);
-            assert_eq!(r.last().map(|r| r.item.id.as_str()), Some("cmd:help"));
+            let last: Vec<&str> = r.iter().rev().take(2).map(|r| r.item.id.as_str()).collect();
+            assert_eq!(last, ["cmd:shortcuts", "cmd:help"]);
         });
         with(&["fr", "en"], Lang::En, |cx| {
             assert_eq!(rows("verr", cx)[0].completion.as_deref(), Some("> lock"));
