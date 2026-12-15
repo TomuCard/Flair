@@ -18,6 +18,7 @@
 pub mod help;
 pub mod settings;
 pub mod shortcuts;
+pub mod snippets;
 pub mod theme;
 
 use flair_core::command_words::CommandWords;
@@ -40,18 +41,20 @@ pub enum Category {
     Files,
     Web,
     Calc,
+    Snippets,
     System,
     Flair,
 }
 
 impl Category {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Settings,
         Self::Appearance,
         Self::Languages,
         Self::Files,
         Self::Web,
         Self::Calc,
+        Self::Snippets,
         Self::System,
         Self::Flair,
     ];
@@ -64,6 +67,7 @@ impl Category {
             Self::Files => "help-cat-files",
             Self::Web => "help-cat-web",
             Self::Calc => "help-cat-calc",
+            Self::Snippets => "help-cat-snippets",
             Self::System => "help-cat-system",
             Self::Flair => "help-cat-flair",
         }
@@ -123,6 +127,7 @@ pub const CATALOG: &[Command] = &[
     cmd("web", Category::Web, Run::Args),
     cmd("calc", Category::Calc, Run::Args),
     cmd("history_clear", Category::Calc, Run::Action),
+    cmd("snippets", Category::Snippets, Run::Args),
     cmd("lock", Category::System, Run::System(SystemCommand::Lock)),
     cmd("sleep", Category::System, Run::System(SystemCommand::Sleep)),
     cmd(
@@ -238,6 +243,8 @@ pub struct Context<'a> {
     pub portable: bool,
     /// Version found by the last automatic check, if newer.
     pub update_available: Option<&'a str>,
+    /// The snippets (`> snippets`); `None` without sources (UI tests).
+    pub snippets: Option<&'a flair_providers::snippets::SnippetsProvider>,
 }
 
 impl Context<'_> {
@@ -419,6 +426,7 @@ fn command_rows(c: &Command, rest: &str, cx: &Context<'_>) -> Vec<Row> {
         Run::Args => match c.id {
             "help" => help::rows(rest, cx),
             "shortcuts" => shortcuts::rows(rest, cx),
+            "snippets" => snippets::rows(rest, cx),
             "config" => settings::config(rest, cx),
             "language" => settings::language(rest, cx),
             "files" => settings::files(rest, cx),
@@ -503,6 +511,7 @@ pub mod tests {
             languages: &languages,
             portable: false,
             update_available: None,
+            snippets: None,
         };
         f(&cx)
     }

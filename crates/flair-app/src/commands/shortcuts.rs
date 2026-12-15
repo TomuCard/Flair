@@ -14,6 +14,7 @@ enum Group {
     Anywhere,
     List,
     Favorites,
+    Snippets,
     Prefixes,
 }
 
@@ -23,6 +24,7 @@ impl Group {
             Self::Anywhere => "keys-group-anywhere",
             Self::List => "keys-group-list",
             Self::Favorites => "keys-group-favorites",
+            Self::Snippets => "keys-group-snippets",
             Self::Prefixes => "keys-group-prefixes",
         }
     }
@@ -47,6 +49,10 @@ const SHORTCUTS: &[(&str, Group)] = &[
     ("fav-nth", Group::Favorites),
     ("fav-remove", Group::Favorites),
     ("fav-close", Group::Favorites),
+    ("snippet-use", Group::Snippets),
+    ("snippet-pin", Group::Snippets),
+    ("snippet-delete", Group::Snippets),
+    ("snippet-tag", Group::Snippets),
     ("prefix-command", Group::Prefixes),
     ("prefix-calc", Group::Prefixes),
     ("prefix-web", Group::Prefixes),

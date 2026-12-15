@@ -295,10 +295,11 @@ impl Flair {
         // Just after `Ctrl+F`, a short confirmation instead of `↵ Ouvrir`.
         let flash = self.favorite_flash.as_ref().filter(|f| f.id == item.id);
         if let Some(flash) = flash {
-            let (key, color) = if flash.added {
-                ("favorite-added", p.accent)
-            } else {
-                ("favorite-removed", p.text_secondary)
+            let (key, color) = match (flash.snippet, flash.added) {
+                (false, true) => ("favorite-added", p.accent),
+                (false, false) => ("favorite-removed", p.text_secondary),
+                (true, true) => ("snippet-pinned", p.accent),
+                (true, false) => ("snippet-unpinned", p.text_secondary),
             };
             line = line.push(
                 text(self.i18n.t(key))

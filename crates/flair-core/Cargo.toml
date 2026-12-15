@@ -24,6 +24,7 @@ toml.workspace = true
 toml_edit.workspace = true
 tracing.workspace = true
 unic-langid.workspace = true
+uuid.workspace = true
 
 [features]
 # Signing helpers for tests of other crates (never in release binaries).

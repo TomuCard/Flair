@@ -4,6 +4,7 @@
 //! - [`result`]: result items and their actions;
 //! - [`rank`]: fuzzy matching and ranking bonuses; [`frecency`]: launch history;
 //! - [`favorites`]: the apps of the favorites bar;
+//! - [`snippets`]: saved texts pasted anywhere, and `snippets.json`;
 //! - [`provider`]: the [`Provider`](provider::Provider) trait every result source implements;
 //! - [`settings`]: the single settings registry and the TOML configuration;
 //! - [`theme`]: 3 colors → full set of contrast-checked UI tokens;
@@ -21,6 +22,7 @@ pub mod query;
 pub mod rank;
 pub mod result;
 pub mod settings;
+pub mod snippets;
 pub mod theme;
 pub mod time;
 pub mod update;

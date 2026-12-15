@@ -837,6 +837,7 @@ logout = ["se déconnecter", "déconnecter", "déconnexion", "fermer la session"
 empty_trash = ["vider la corbeille", "corbeille"]
 stats = ["statistiques", "stats"]
 history_clear = ["historique effacer", "effacer l'historique", "effacer historique"]
+snippets = ["snippets", "snippet", "extraits"]
 logs = ["logs", "journaux"]
 export = ["exporter", "sauvegarder"]
 import = ["importer", "restaurer"]

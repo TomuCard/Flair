@@ -302,6 +302,12 @@ impl Flair {
                 &[("count", &count.to_string())],
             ));
         }
+        if let Some(snippets) = &archive.snippets {
+            contents.push(ta(
+                "import-contents-snippets",
+                &[("count", &snippets.len().to_string())],
+            ));
+        }
         let mut rows = vec![
             row(
                 "import:replace",
@@ -379,7 +385,14 @@ impl Flair {
             "import:replace" => self.apply_import(ImportMode::ReplaceAll),
             "import:merge" => self.apply_import(ImportMode::AddThemesAndLexicons),
             "undo" => {
-                if self.last_setting.is_some() {
+                if self.undo_snippet {
+                    match self.undo_delete_snippet() {
+                        Some(name) => {
+                            self.say(self.i18n.t_args("snippet-restored", &[("name", &name)]))
+                        }
+                        None => self.say(self.i18n.t("undo-nothing")),
+                    }
+                } else if self.last_setting.is_some() {
                     self.undo_setting()
                 } else {
                     self.undo_import()
@@ -499,6 +512,7 @@ impl Flair {
             languages: &self.languages,
             portable: false,
             update_available: None,
+            snippets: None,
         };
         f(&cx)
     }
@@ -550,6 +564,7 @@ impl Flair {
             return self.say(self.i18n.t_args("setting-failed", &[("error", &error)]));
         }
         tracing::info!(key, value = %value, "setting changed");
+        self.undo_snippet = false;
         self.last_setting = Some((key.to_owned(), old));
         self.reload_config();
         let shown = self.with_command_context(|cx| commands::settings::display(&value, cx));
@@ -599,6 +614,7 @@ impl Flair {
                     .t_args("setting-failed", &[("error", &e.to_string())]),
             );
         }
+        self.undo_snippet = false;
         self.last_setting = Some((slot.to_owned(), old));
         self.reload_config();
         let kind = self
@@ -1098,8 +1114,22 @@ impl Flair {
             }
             Done::Imported(Ok((applied, backup))) => {
                 self.last_import_backup = backup;
+                self.undo_snippet = false;
                 self.reload_config();
                 let mut rows = vec![info(self.i18n.t("import-done"), None)];
+                if let Some(m) = applied.snippets {
+                    rows.push(info(
+                        self.i18n.t_args(
+                            "import-snippets-merged",
+                            &[
+                                ("added", &m.added.to_string()),
+                                ("renamed", &m.renamed.to_string()),
+                                ("identical", &m.identical.to_string()),
+                            ],
+                        ),
+                        None,
+                    ));
+                }
                 rows.extend(applied.renamed.iter().map(|(from, to)| {
                     info(
                         self.i18n

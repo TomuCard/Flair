@@ -19,6 +19,7 @@ use std::time::Instant;
 
 use flair_core::favorites::{Favorites, MAX_FAVORITES, Toggled};
 use flair_core::i18n::I18n;
+use flair_core::result::SnippetMode;
 use flair_core::settings::{Config, ConfigIssue};
 use flair_core::theme::Tokens;
 use flair_core::{Action, CancellationToken, Provider, ProviderKind, Query, ResultItem};
@@ -52,6 +53,8 @@ struct FavoriteFlash {
     /// Result id of the row.
     id: String,
     added: bool,
+    /// A snippet pinned or unpinned (not a favorite app).
+    snippet: bool,
     /// Tells a late end of an older confirmation from the current one.
     seq: u64,
 }
@@ -87,6 +90,10 @@ pub struct Flair {
     completions: Vec<Option<String>>,
     /// Id of the row waiting for a second `Enter` (shut down, restart…).
     pending_confirm: Option<String>,
+    /// Id of the snippet row waiting for a second `Ctrl+Delete`.
+    pending_delete: Option<String>,
+    /// The last undoable change is a deleted snippet (`> undo` restores it).
+    undo_snippet: bool,
     /// A setting is previewed (the look differs from the configuration).
     previewing: bool,
     /// Counts hides: a memory release only applies to the latest one.
@@ -275,6 +282,8 @@ impl Flair {
             languages,
             completions: Vec::new(),
             pending_confirm: None,
+            pending_delete: None,
+            undo_snippet: false,
             previewing: false,
             hides: 0,
             i18n: init.i18n,
@@ -761,6 +770,7 @@ impl Flair {
         }
         self.input = value;
         self.pending_confirm = None;
+        self.pending_delete = None;
         self.favorite_selected = None;
         self.favorite_flash = None;
         self.completions.clear();
@@ -775,6 +785,10 @@ impl Flair {
                 flair_platform::install::location(&exe)
                     == flair_platform::install::Location::Portable
             });
+            let snippets = self
+                .sources
+                .as_ref()
+                .map(|s| s.snippets_provider(&self.config));
             let cx = crate::commands::Context {
                 i18n: &self.i18n,
                 words: &self.words,
@@ -782,6 +796,7 @@ impl Flair {
                 languages: &self.languages,
                 portable,
                 update_available: self.update_available.as_deref(),
+                snippets: snippets.as_ref(),
             };
             let rows = crate::commands::rows(&query.text, &cx);
             self.completions = rows.iter().map(|r| r.completion.clone()).collect();
@@ -822,9 +837,17 @@ impl Flair {
             Key::Named(Named::Enter) if len > 0 => self.activate(self.selected, which(modifiers)),
             Key::Character("f" | "F") if ctrl && len > 0 => self.toggle_favorite(self.selected),
             Key::Named(Named::Tab) => self.complete(),
+            Key::Named(Named::Delete) if ctrl && len > 0 => self.delete_snippet(self.selected),
             Key::Character("c") if ctrl && len > 0 => {
-                let text = self.rows()[self.selected].copy_text();
-                iced::clipboard::write(text)
+                let item = &self.rows()[self.selected];
+                // A snippet is evaluated when used: same path as its copy.
+                if item.provider == ProviderKind::Snippet
+                    && let Some(id) = flair_providers::snippets::snippet_id(&item.id)
+                {
+                    let (row, id) = (item.id.clone(), id.to_owned());
+                    return self.use_snippet(&row, &id, SnippetMode::Copy);
+                }
+                iced::clipboard::write(item.copy_text())
             }
             Key::Named(Named::Escape) => {
                 if self.input.is_empty() && self.screen.is_some() {
@@ -856,6 +879,7 @@ impl Flair {
         }
         self.selected = index.min(len - 1);
         self.pending_confirm = None;
+        self.pending_delete = None;
         self.favorite_flash = None;
         self.update_preview();
         self.ensure_visible()
@@ -966,6 +990,13 @@ impl Flair {
     /// `Ctrl+F` on an app row: adds it to the bar or removes it.
     fn toggle_favorite(&mut self, index: usize) -> Task<Message> {
         let showing_results = std::ptr::eq(self.rows().as_ptr(), self.results.as_ptr());
+        if showing_results
+            && let Some(item) = self.rows().get(index)
+            && item.provider == ProviderKind::Snippet
+        {
+            let id = item.id.clone();
+            return self.toggle_pin(id);
+        }
         let Some(item) = self
             .rows()
             .get(index)
@@ -992,9 +1023,99 @@ impl Flair {
         self.favorite_flash = Some(FavoriteFlash {
             id,
             added: toggled == Toggled::Added,
+            snippet: false,
             seq,
         });
         after(FAVORITE_FLASH, Message::FavoriteFlashEnd(seq))
+    }
+
+    /// `Ctrl+F` on a snippet: pins it (first in `> snippets`) or unpins it.
+    fn toggle_pin(&mut self, row_id: String) -> Task<Message> {
+        let Some(id) = flair_providers::snippets::snippet_id(&row_id) else {
+            return Task::none();
+        };
+        let pinned = self
+            .sources
+            .as_ref()
+            .and_then(|s| s.snippets.store())
+            .and_then(|mut store| store.toggle_pin(id));
+        let Some(pinned) = pinned else {
+            return Task::none();
+        };
+        tracing::info!(%id, pinned, "snippet pin");
+        self.flash_seq += 1;
+        let seq = self.flash_seq;
+        self.favorite_flash = Some(FavoriteFlash {
+            id: row_id,
+            added: pinned,
+            snippet: true,
+            seq,
+        });
+        after(FAVORITE_FLASH, Message::FavoriteFlashEnd(seq))
+    }
+
+    /// `Ctrl+Delete` on a snippet, twice: deletes it (`> undo` restores it).
+    fn delete_snippet(&mut self, index: usize) -> Task<Message> {
+        let Some(item) = self
+            .rows()
+            .get(index)
+            .filter(|item| item.provider == ProviderKind::Snippet)
+        else {
+            return Task::none();
+        };
+        let row_id = item.id.clone();
+        if self.pending_delete.as_deref() != Some(row_id.as_str()) {
+            let hint = self.i18n.t("snippet-delete-again");
+            if let Some(row) = self.results.iter_mut().find(|r| r.id == row_id) {
+                row.subtitle = Some(hint);
+            }
+            self.pending_delete = Some(row_id);
+            return Task::none();
+        }
+        self.pending_delete = None;
+        let Some(id) = flair_providers::snippets::snippet_id(&row_id) else {
+            return Task::none();
+        };
+        let removed = self
+            .sources
+            .as_ref()
+            .and_then(|s| s.snippets.store())
+            .and_then(|mut store| store.remove(id));
+        if removed.is_some() {
+            tracing::info!(%id, "snippet deleted");
+            self.undo_snippet = true;
+        }
+        // The list again, without it.
+        self.search(self.input.clone())
+    }
+
+    /// `> undo` after deleting a snippet.
+    fn undo_delete_snippet(&mut self) -> Option<String> {
+        self.undo_snippet = false;
+        let sources = self.sources.as_ref()?;
+        let mut store = sources.snippets.store()?;
+        let id = store.undo_remove()?;
+        let name = store.get(&id)?.name.clone();
+        tracing::info!(%id, "snippet restored");
+        Some(name)
+    }
+
+    /// Copies a snippet (pasting comes later): its source text, placeholders
+    /// as typed. Counted as a use (frecency).
+    fn use_snippet(&mut self, row_id: &str, id: &str, mode: SnippetMode) -> Task<Message> {
+        let Some(sources) = &self.sources else {
+            return Task::none();
+        };
+        let text = sources
+            .snippets
+            .store()
+            .and_then(|mut store| store.get(id).map(|s| s.text.clone()));
+        let Some(text) = text else {
+            return Task::none();
+        };
+        tracing::info!(%id, ?mode, chars = text.chars().count(), "snippet used");
+        sources.record_launch(row_id);
+        Task::batch([iced::clipboard::write(text), self.hide()])
     }
 
     /// Swaps the favorite at `index` with its neighbor; the selection follows.
@@ -1067,7 +1188,10 @@ impl Flair {
         let text = match (item.provider, item.primary_action()) {
             (ProviderKind::File, _) => file_completion(&item.copy_text(), &self.input),
             // Commands keep their `>` prefix: `> ver` + Tab gives `> version`.
-            (ProviderKind::Command | ProviderKind::System, _) if command_completion.is_some() => {
+            // `> snippets #tr` + Tab completes the tag.
+            (ProviderKind::Command | ProviderKind::System | ProviderKind::Snippet, _)
+                if command_completion.is_some() =>
+            {
                 command_completion.unwrap_or_default()
             }
             // Information rows (notices, statistics) cannot be completed.
@@ -1111,6 +1235,7 @@ impl Flair {
             return Task::none();
         }
         self.pending_confirm = None;
+        self.pending_delete = None;
         tracing::info!(id = %item.id, ?action, "activate");
         // Copied calculations go to the history (`=` alone lists them).
         if item.provider == ProviderKind::Calculator
@@ -1156,6 +1281,7 @@ impl Flair {
                 self.hide()
             }
             Action::Internal { command } => self.run_command(&command),
+            Action::Snippet { id, mode } => self.use_snippet(&item.id, &id, mode),
             Action::Launch { target } => {
                 launch(target, false);
                 self.hide()
@@ -1222,6 +1348,7 @@ impl Flair {
         self.ctrl_held = false;
         self.held_key = None;
         self.pending_confirm = None;
+        self.pending_delete = None;
         self.pointer_inside = false;
         self.favorite_selected = None;
         self.favorite_hovered = None;

@@ -61,6 +61,19 @@ On tape un calcul, en français, en anglais ou en mélangeant les deux : `15% de
 - **Ce que Flair ajoute à fend-core** (vérifié avant de coder) : les unités `kbit`/`Mbit`/`Gbit` et `Kibit`/`Mibit`, `Mbps`, les octets français (`Ko`, `Mo`, `Go`, `Kio`…, `Mo` étant le mois pour fend) ; `gcd`/`pgcd`, `lcm`/`ppcm`, test de primalité (Miller-Rabin) et forme fonction de `nCr(n; k)`/`nPr` ; l'ajout et le retrait de pourcentages (`240 + 15%` = 276, fend donne 240,15) ; le regroupement des quantités (`100 km / 1.5h`, que fend lit `(100 km / 1.5) × h`) ; `5 ft 11 in` et `5 pieds 11` additionnés ; les degrés par défaut en trigonométrie (`angle_unit`) ; `kWh` pour une puissance multipliée par une durée (fend répond en joules) ; `x` et `·` pour multiplier ; les préfixes `0x`/`0b`/`0o` des conversions de base ; l'arrondi aux chiffres significatifs et la notation scientifique en sortie.
 - **Tests** : `lexicon/tests/{common,fr,en}.toml`, environ 400 cas exécutés avec chaque combinaison de langues (`fr`, `en`, `fr`+`en`, `en`+`fr`) et dans les deux langues d'interface ; chaque cas français a son jumeau anglais au même résultat ; tests de propriétés (`proptest`) : aucune saisie ne fait paniquer le moteur.
 
+## Snippets
+
+Des textes enregistrés une fois, retrouvés en quelques touches : on tape le nom, le mot-clé (`;adr`), un tag (`#travail`) ou un morceau du texte, sans préfixe, et les snippets se mêlent aux autres résultats. `> snippets` les liste tous : épinglés d'abord, puis les plus utilisés, puis par nom ; `> snippets adr` et `> snippets #travail` filtrent, `Tab` complète un tag.
+
+> **En cours** (jalon S1 de [`PROMPT_SNIPPET.md`](PROMPT_SNIPPET.md)) : `Entrée` et `Ctrl+C` **copient** le texte source, tel qu'il est écrit (mise en forme et placeholders compris). Le collage dans l'application active, la mise en forme, l'éditeur, les placeholders dynamiques, l'expansion des mots-clés et l'import JSON arrivent dans les jalons suivants. En attendant l'éditeur, les snippets s'écrivent à la main dans `snippets.json`.
+
+- **Fichier** : `snippets.json` dans le dossier de données, à côté de `favorites.json`, lu à la première utilisation (pas au démarrage) et écrit de façon atomique. Format versionné : `{"format": 1, "snippets": [{"name": "Adresse pro", "text": "…", "keyword": ";adr", "tags": ["travail"], "icon": "map-pin"}]}` ; `id`, `pinned`, `created` et `updated` sont ajoutés s'ils manquent. Un snippet invalide est ignoré (et signalé dans les logs, sans son texte), les autres restent. Un fichier d'un format plus récent n'est jamais écrasé : il est mis de côté en `snippets.json.newer` avant la première écriture.
+- **Règles** : nom obligatoire (100 caractères au plus), unique sans tenir compte de la casse ni des accents ; texte non vide, 65 535 caractères au plus ; mot-clé facultatif, 32 caractères au plus, sans espace, guillemet ni accent grave, unique, et jamais le début d'un autre mot-clé (`;a` et `;adr` ne peuvent pas coexister) ; 10 tags au plus, sans `#` ni virgule. Icônes : une trentaine d'icônes Lucide (`file-text` par défaut, `mail`, `map-pin`, `pen-line`, `house`…).
+- **Classement** : le nom compte le plus (lettres trouvées surlignées), puis le mot-clé et les tags ; un mot du texte classe le snippet sous tout nom qui correspond, donc jamais devant une application au nom exact. Un mot-clé tapé exactement met son snippet en premier. Chaque utilisation compte dans la frecency (`snippet:<id>`). Moins de 2 ms pour 5 000 snippets (`cargo bench -p flair-providers -- snippets_5000`).
+- **Touches** : `Entrée` ou `Ctrl+C` copie, `Ctrl+F` épingle ou désépingle, `Ctrl+Suppr` deux fois supprime (`> annuler` juste après le restaure). Le groupe « Snippets » de `> raccourcis` les rappelle.
+- **`.flair`** : `data/snippets.json` fait partie de l'export **Tout**, pas de « Réglages seulement », qui sert à partager (les snippets contiennent souvent des adresses ou des numéros). « Tout remplacer » remplace les snippets ; « Ajouter les thèmes, lexiques et snippets » les fusionne : un snippet identique (même nom, même texte) est ignoré, un même nom avec un autre texte devient `Nom (2)`, un mot-clé déjà pris est retiré.
+- **Vie privée** : jamais de texte de snippet dans les logs, seulement des identifiants, des nombres et des tailles.
+
 ## Installer
 
 Télécharger `flair-windows-x86_64.exe` (ou `flair-linux-x86_64`) depuis la [page des versions](https://github.com/TomuCard/Flair/releases) et le lancer. Au premier lancement, Flair propose :
@@ -211,7 +224,7 @@ Chaque push sur `main` dont les tests passent publie une pré-version `X.Y.Z-bet
 
 ## Exporter et importer : fichiers `.flair`
 
-Un `.flair` est une archive ZIP de fichiers texte : `manifest.json`, `config.toml`, `themes/*.toml`, `lexicon/*.toml`, `data/history.json`, `data/frecency.json`, `data/favorites.json`. Jamais l'index, le cache d'icônes, les logs ni du code. Les chemins du dossier personnel sont écrits `~` pour rester valables sur un autre PC (Windows ↔ Linux).
+Un `.flair` est une archive ZIP de fichiers texte : `manifest.json`, `config.toml`, `themes/*.toml`, `lexicon/*.toml`, `data/history.json`, `data/frecency.json`, `data/favorites.json`, `data/snippets.json` (sauf dans « Réglages seulement »). Jamais l'index, le cache d'icônes, les logs ni du code. Les chemins du dossier personnel sont écrits `~` pour rester valables sur un autre PC (Windows ↔ Linux).
 
 Un `.flair` n'est pas fiable par défaut : seuls les chemins attendus sont lus, un chemin absolu ou avec `..` fait refuser toute l'archive, la taille est limitée (10 Mo par fichier, 50 Mo au total une fois décompressé), chaque fichier est validé comme s'il était écrit à la main, et **rien n'est écrit avant que toute l'archive soit lue et vérifiée**. Un fichier d'une version plus récente est refusé ; un fichier plus ancien passe par les migrations.
 
@@ -298,8 +311,9 @@ La CI (GitHub Actions, `.github/workflows/ci.yml`) lance `fmt`, `clippy`, `test`
 
 ```
 crates/
-├── flair-core/       types, trait Provider, registre des réglages, config, thèmes, i18n (sans UI)
-├── flair-providers/  sources de résultats : applications, calculatrice, fichiers (web, système à venir)
+├── flair-core/       types, trait Provider, registre des réglages, config, thèmes, i18n,
+│                     snippets et snippets.json (sans UI)
+├── flair-providers/  sources de résultats : applications, calculatrice, fichiers, web, système, snippets
 ├── flair-platform/   code propre à l'OS : chemins, raccourci global, icône de notification, IPC,
 │                     démarrage auto, mémoire, écran sous la souris (seul crate avec `unsafe`)
 └── flair-app/        binaire `flair` : interface Iced, logs, lancement
@@ -368,6 +382,14 @@ Réglages (table générée depuis le registre, `UPDATE_README=1 cargo test -p f
 | `providers.calculator` | `true` | Calculs et conversions |
 | `providers.web` | `true` | Mots-clés de recherche web |
 | `providers.system` | `true` | Verrouiller, éteindre, redémarrer… |
+| `providers.snippets` | `true` | Rechercher dans les snippets |
+| `snippets.primary_action` | `"paste"` | Ce que fait Entrée sur un snippet : coller ou copier (copier sous Wayland) (paste \| copy) |
+| `snippets.restore_clipboard` | `true` | Remettre l'ancien texte du presse-papier après un collage |
+| `snippets.paste_delay` | `50` | Millisecondes entre le retour du focus et Ctrl+V (0 à 1000) |
+| `snippets.expansion` | `false` | Remplacer les mots-clés tapés dans les autres applications |
+| `snippets.expansion_mode` | `"immediate"` | Dès le mot-clé tapé, ou après un délimiteur (gardé ou retiré) (immediate \| after_delimiter \| after_delimiter_discard) |
+| `snippets.expand_within_words` | `false` | Déclencher aussi un mot-clé au milieu d'un mot |
+| `snippets.excluded_apps` | `["keepassxc", "keepass", "1password", "bitwarden"]` | Pas d'expansion dans ces applications (processus ou WM_CLASS) |
 | `update.channel` | `"stable"` | beta : pré-versions, à chaque nouveauté ; stable : versions taguées (beta \| stable) |
 | `update.auto_check` | `true` | Vérifier au plus une fois par jour, à l'ouverture de Flair |
 | `web` | `g, ddg, wiki, yt` | Mots-clés et adresses des moteurs de recherche ({query} = la recherche) |
