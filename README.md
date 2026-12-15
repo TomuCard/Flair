@@ -434,7 +434,7 @@ flair --show --dev-query "vsc" --dev-screenshot capture.png
 flair --show --dev-editor "Adresse pro+icons" --dev-screenshot editeur.png
 ```
 
-Elles tapent la requête (ou ouvrent l'éditeur de snippets : `new`, ou le nom d'un snippet à modifier, puis `+icons` pour la grille d'icônes ou `+tags:per` pour taper dans le champ des tags), enregistrent une capture PNG de la fenêtre, puis quittent (les captures du haut de cette page sont faites ainsi).
+Elles tapent la requête (ou ouvrent l'éditeur de snippets : `new`, ou le nom d'un snippet à modifier, puis `+icons` pour la grille d'icônes, `+select` pour sélectionner le texte ou `+tags:per` pour taper dans le champ des tags), enregistrent une capture PNG de la fenêtre, puis quittent (les captures du haut de cette page sont faites ainsi).
 
 Conflits entre fichiers de langue (même forme, sens différents) : la commande les liste avec un exemple de saisie, et échoue s'il en reste un non résolu. La CI la lance.
 

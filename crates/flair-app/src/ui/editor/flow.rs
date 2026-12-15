@@ -84,8 +84,8 @@ impl Flair {
         Task::batch([self.resize(), self.focus_field(TEXT_ID)])
     }
 
-    /// `--dev-editor`: `new` or a snippet name, then `+icons` or
-    /// `+tags:<text>`.
+    /// `--dev-editor`: `new` or a snippet name, then `+icons`, `+select`
+    /// (the whole text) or `+tags:<text>`.
     pub(in crate::ui) fn dev_editor(&mut self, spec: &str) -> Task<Message> {
         let mut parts = spec.split('+');
         let target = parts.next().unwrap_or_default();
@@ -103,6 +103,8 @@ impl Flair {
         for part in parts {
             let next = if part == "icons" {
                 self.on_editor(Msg::ToggleIcons)
+            } else if part == "select" {
+                self.on_editor(Msg::Text(iced::widget::text_editor::Action::SelectAll))
             } else if let Some(typed) = part.strip_prefix("tags:") {
                 let focus = self.focus_field(TAGS_ID);
                 Task::batch([focus, self.on_editor(Msg::TagInput(typed.to_owned()))])

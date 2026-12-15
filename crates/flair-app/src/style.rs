@@ -107,7 +107,7 @@ impl Palette {
             icon: self.text_muted,
             placeholder: self.text_muted,
             value: self.text,
-            selection: self.selection,
+            selection: self.text_selection(),
         }
     }
 
@@ -143,7 +143,7 @@ impl Palette {
             border: Border::default(),
             placeholder: self.text_muted,
             value: self.text,
-            selection: self.selection,
+            selection: self.text_selection(),
         }
     }
 
@@ -183,6 +183,16 @@ impl Palette {
             border: border::rounded(design::EDITOR_CHIP_HEIGHT / 2.0),
             text_color: Some(self.text),
             ..container::Style::default()
+        }
+    }
+
+    /// Selected text in a field: the accent, see-through. The `selection`
+    /// token (a selected row) is too close to the `hover` background of the
+    /// editor fields to be seen.
+    pub fn text_selection(self) -> Color {
+        Color {
+            a: 0.35,
+            ..self.accent
         }
     }
 
