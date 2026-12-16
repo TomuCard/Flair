@@ -382,6 +382,13 @@ theme-invalid = Thème ignoré : { $file }
 
 # Snippets
 action-paste = Coller
+snippet-paste-elevated = Collage impossible dans une application lancée en administrateur : le snippet est copié
+snippet-paste-failed = Le snippet n'a pas pu être collé : il est copié, Ctrl+V le colle
+snippet-paste-clipboard = Presse-papier indisponible : le snippet n'est ni collé ni copié
+keys-snippet-other = Ctrl+Entrée
+keys-snippet-other-desc = Copier le snippet au lieu de le coller (ou l'inverse)
+snippet-guide-wayland = Sous Wayland, les snippets sont copiés
+snippet-guide-wayland-desc = Wayland ne laisse aucune application coller dans une autre : Ctrl+V après Entrée
 help-cat-snippets = Snippets
 cmd-snippets = Snippets
 cmd-snippets-desc = Tous les snippets, filtrés par nom, mot-clé ou #tag
@@ -396,9 +403,9 @@ import-contents-snippets = { $count } snippet(s)
 import-snippets-merged = Snippets : { $added } ajouté(s), { $renamed } renommé(s), { $identical } déjà présent(s)
 keys-group-snippets = Snippets
 keys-snippet-use = Entrée
-keys-snippet-use-desc = Copier le snippet choisi, avec sa mise en forme
+keys-snippet-use-desc = Coller le snippet choisi dans l'application active (ou le copier, selon snippets.primary_action et sous Wayland)
 keys-snippet-plain = Alt+Entrée
-keys-snippet-plain-desc = Copier le snippet sans mise en forme (texte brut)
+keys-snippet-plain-desc = Coller le snippet sans mise en forme (texte brut)
 keys-snippet-pin = Ctrl+F
 keys-snippet-pin-desc = Épingler un snippet en tête de > snippets, ou le désépingler
 keys-snippet-delete = Ctrl+Suppr ×2

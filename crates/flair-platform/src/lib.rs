@@ -21,6 +21,7 @@ pub mod ipc;
 pub mod memory;
 pub mod mmap;
 pub mod open;
+pub mod paste;
 pub mod paths;
 pub mod power;
 pub mod priority;

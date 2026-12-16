@@ -23,6 +23,8 @@ pub enum External {
     SystemTheme(bool),
     /// Time to give memory back, if Flair is still hidden since hide `n`.
     Release(u64),
+    /// A snippet could not be pasted (it stays in the clipboard).
+    PasteFailed(flair_platform::paste::PasteError),
 }
 
 struct Channel {

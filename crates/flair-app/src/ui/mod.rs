@@ -9,6 +9,7 @@ mod fit;
 mod key_guard;
 mod screens;
 mod snippet_args;
+mod snippet_paste;
 mod view;
 
 pub use screens::{bytes, should_offer_install};
@@ -103,6 +104,11 @@ pub struct Flair {
     editor: Option<Box<editor::Editor>>,
     /// The arguments screen of a snippet being used.
     args: Option<Box<snippet_args::Args>>,
+    /// Window that had the focus when Flair was shown (`None`: nowhere to
+    /// paste).
+    paste_target: Option<flair_platform::paste::Target>,
+    /// The snippet being used is copied, not pasted: say why at the next show.
+    explain_copy: bool,
     /// The snippets (the search's, or in memory in UI tests).
     snippets: flair_providers::snippets::SharedSnippets,
     /// Row to select once listed (back from the editor).
@@ -200,7 +206,7 @@ pub enum Message {
     DevRedraw,
     /// The arguments screen of a snippet.
     Args(snippet_args::ArgsMsg),
-    /// A snippet expanded off the interface thread, to copy.
+    /// A snippet expanded off the interface thread, to paste or copy.
     SnippetReady(Box<snippet_args::Ready>),
 }
 
@@ -312,6 +318,8 @@ impl Flair {
             undo_snippet: false,
             editor: None,
             args: None,
+            paste_target: None,
+            explain_copy: false,
             snippets: init.sources.as_ref().map_or_else(
                 || {
                     flair_providers::snippets::Snippets::new(
@@ -622,6 +630,7 @@ impl Flair {
                 }
                 Task::none()
             }
+            External::PasteFailed(error) => self.paste_failed(error),
             External::SystemTheme(dark) => {
                 tracing::info!(dark, "system theme changed");
                 crate::themes::set_system_dark(Some(dark));
@@ -695,6 +704,8 @@ impl Flair {
                 None => Task::none(),
             };
         }
+        let previous_target = self.paste_target;
+        self.note_paste_target();
         self.visible = true;
         crate::stats::set_visible(true);
         // A pending memory release is dropped; the efficiency mode ends.
@@ -714,6 +725,12 @@ impl Flair {
             self.results.clear();
             self.selected = 0;
         }
+        // The rows kept say "Paste" or "Copy" for the previous window.
+        let kept = if keep && self.paste_target != previous_target {
+            self.search(self.input.clone())
+        } else {
+            Task::none()
+        };
         // Icons loaded or apps (un)installed since the last show.
         self.refresh_favorites();
         // Development: the query is typed before the window opens, so that
@@ -728,7 +745,7 @@ impl Flair {
         };
 
         let Some(id) = self.window else {
-            return Task::batch([dev_query, self.open_window(), auto_check]);
+            return Task::batch([dev_query, kept, self.open_window(), auto_check]);
         };
         let mut tasks = Vec::new();
         if let Some(position) = position_under_mouse() {
@@ -743,6 +760,7 @@ impl Flair {
         }
         tasks.push(auto_check);
         tasks.push(dev_query);
+        tasks.push(kept);
         Task::batch(tasks)
     }
 
@@ -925,6 +943,7 @@ impl Flair {
                     && let Some(id) = flair_providers::snippets::snippet_id(&item.id)
                 {
                     let (row, id) = (item.id.clone(), id.to_owned());
+                    self.explain_copy = false;
                     return self.use_snippet(&row, &id, SnippetMode::Copy);
                 }
                 iced::clipboard::write(item.copy_text())
@@ -1345,7 +1364,10 @@ impl Flair {
                 self.hide()
             }
             Action::Internal { command } => self.run_command(&command),
-            Action::Snippet { id, mode } => self.use_snippet(&item.id, &id, mode),
+            Action::Snippet { id, mode } => {
+                self.explain_copy = self.explains_copy(which);
+                self.use_snippet(&item.id, &id, mode)
+            }
             Action::Launch { target } => {
                 launch(target, false);
                 self.hide()
@@ -2538,7 +2560,8 @@ mod tests {
             Arc::new(std::sync::Mutex::new(
                 flair_core::frecency::Frecency::in_memory(),
             )),
-            flair_providers::snippets::Settings::default(),
+            SnippetMode::Paste,
+            Arc::default(),
         );
         app.input = "> snippets".into();
         app.results = provider.list("");
@@ -2778,6 +2801,26 @@ mod tests {
         })));
         assert!(app.args.is_none());
         assert!(!app.visible);
+    }
+
+    #[test]
+    fn a_copy_instead_of_a_paste_is_explained_at_the_next_show() {
+        let mut app = app();
+        app.paste_target = Some(flair_platform::paste::Target::Elevated);
+        assert!(app.explains_copy(Which::Primary));
+        assert!(!app.explains_copy(Which::Secondary)); // a copy was asked
+        app.paste_target = None;
+        assert!(!app.explains_copy(Which::Primary));
+
+        let _ = app.update(Message::CloseRequested);
+        let _ = app.update(Message::External(External::PasteFailed(
+            flair_platform::paste::PasteError::NotFocused,
+        )));
+        let _ = app.update(Message::External(External::Show));
+        assert_eq!(app.rows().len(), 1);
+        assert_eq!(app.rows()[0].title, app.i18n.t("snippet-paste-failed"));
+        let _ = app.update(Message::CloseRequested);
+        assert!(app.info_rows.is_empty());
     }
 
     #[test]

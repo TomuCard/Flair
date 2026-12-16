@@ -7,6 +7,7 @@
 
 pub mod expand;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use flair_core::frecency::Frecency;
@@ -147,7 +148,9 @@ impl Settings {
 pub struct SnippetsProvider {
     snippets: SharedSnippets,
     frecency: Arc<Mutex<Frecency>>,
-    settings: Settings,
+    primary: SnippetMode,
+    /// Read at each query: depends on the window used before Flair.
+    can_paste: Arc<AtomicBool>,
 }
 
 /// A query split into its `#tags` and its text, prepared once.
@@ -278,12 +281,21 @@ impl SnippetsProvider {
     pub fn new(
         snippets: SharedSnippets,
         frecency: Arc<Mutex<Frecency>>,
-        settings: Settings,
+        primary: SnippetMode,
+        can_paste: Arc<AtomicBool>,
     ) -> Self {
         Self {
             snippets,
             frecency,
-            settings,
+            primary,
+            can_paste,
+        }
+    }
+
+    fn settings(&self) -> Settings {
+        Settings {
+            primary: self.primary,
+            can_paste: self.can_paste.load(Ordering::Relaxed),
         }
     }
 
@@ -368,7 +380,7 @@ impl SnippetsProvider {
             icon: IconSource::Builtin(BuiltinIcon::Snippet(snippet.icon)),
             score: 0.0,
             match_indices: vec![],
-            actions: self.settings.actions(&snippet.id),
+            actions: self.settings().actions(&snippet.id),
             provider: ProviderKind::Snippet,
         }
     }
@@ -439,7 +451,8 @@ mod tests {
         SnippetsProvider::new(
             Snippets::new(SnippetStore::in_memory(snippets)),
             Arc::new(Mutex::new(Frecency::in_memory())),
-            Settings::default(),
+            SnippetMode::Paste,
+            Arc::default(),
         )
     }
 
@@ -581,6 +594,15 @@ mod tests {
                 SnippetMode::PastePlain
             ]
         );
+    }
+
+    #[test]
+    fn rows_follow_the_window_used_before_flair() {
+        let provider = sample();
+        let label = || provider.list("")[0].actions[0].label_id();
+        assert_eq!(label(), "action-copy");
+        provider.can_paste.store(true, Ordering::Relaxed);
+        assert_eq!(label(), "action-paste");
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! history), built once at startup and kept across configuration reloads.
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -32,6 +33,9 @@ pub struct Sources {
     pub history: Arc<Mutex<History>>,
     /// The user's snippets, read at the first use.
     pub snippets: SharedSnippets,
+    /// Snippets can be pasted into the window used before Flair (updated at
+    /// each show).
+    pub can_paste: Arc<AtomicBool>,
     rates: Arc<RatesStore>,
     lexicon_dir: PathBuf,
 }
@@ -298,6 +302,7 @@ impl Sources {
             frecency,
             history,
             snippets,
+            can_paste: Arc::default(),
             rates,
             lexicon_dir,
         }
@@ -354,12 +359,8 @@ impl Sources {
         SnippetsProvider::new(
             Arc::clone(&self.snippets),
             Arc::clone(&self.frecency),
-            snippets::Settings {
-                primary,
-                // Pasting into the active application comes later: until
-                // then every action copies, and says so.
-                can_paste: false,
-            },
+            primary,
+            Arc::clone(&self.can_paste),
         )
     }
 

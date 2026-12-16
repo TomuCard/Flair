@@ -382,6 +382,13 @@ theme-invalid = Theme ignored: { $file }
 
 # Snippets
 action-paste = Paste
+snippet-paste-elevated = Cannot paste into an application run as administrator: the snippet is copied
+snippet-paste-failed = The snippet could not be pasted: it is copied, Ctrl+V pastes it
+snippet-paste-clipboard = Clipboard unavailable: the snippet is neither pasted nor copied
+keys-snippet-other = Ctrl+Enter
+keys-snippet-other-desc = Copy the snippet instead of pasting it (or the reverse)
+snippet-guide-wayland = On Wayland, snippets are copied
+snippet-guide-wayland-desc = Wayland lets no application paste into another: press Ctrl+V after Enter
 help-cat-snippets = Snippets
 cmd-snippets = Snippets
 cmd-snippets-desc = All snippets, filtered by name, keyword or #tag
@@ -396,9 +403,9 @@ import-contents-snippets = { $count } snippet(s)
 import-snippets-merged = Snippets: { $added } added, { $renamed } renamed, { $identical } already there
 keys-group-snippets = Snippets
 keys-snippet-use = Enter
-keys-snippet-use-desc = Copy the chosen snippet, with its formatting
+keys-snippet-use-desc = Paste the chosen snippet into the active application (or copy it: snippets.primary_action, Wayland)
 keys-snippet-plain = Alt+Enter
-keys-snippet-plain-desc = Copy the snippet without formatting (plain text)
+keys-snippet-plain-desc = Paste the snippet without formatting (plain text)
 keys-snippet-pin = Ctrl+F
 keys-snippet-pin-desc = Pin a snippet at the top of > snippets, or unpin it
 keys-snippet-delete = Ctrl+Delete ×2

@@ -1,5 +1,5 @@
 //! Using a snippet: its placeholders evaluated off the interface thread,
-//! then copied (pasting comes with milestone S5). A snippet with
+//! then pasted or copied (`snippet_paste`). A snippet with
 //! `{argument}` first opens the arguments screen (`PROMPT_SNIPPET.md`
 //! section 6.4): the field row shows the snippet and up to three small
 //! fields, the list below the live preview of the text, or the choices of
@@ -89,7 +89,7 @@ impl Job {
     }
 }
 
-/// A snippet expanded, ready to copy.
+/// A snippet expanded, ready to paste or copy.
 #[derive(Debug, Clone)]
 pub struct Ready {
     pub expanded: Expanded,
@@ -240,7 +240,7 @@ impl Flair {
     }
 
     /// Uses a snippet: the arguments screen when it has some, otherwise
-    /// its expansion right away. Counted as a use (frecency) once copied.
+    /// its expansion right away. Counted as a use (frecency) once expanded.
     pub(super) fn use_snippet(
         &mut self,
         row_id: &str,
@@ -303,7 +303,7 @@ impl Flair {
         ])
     }
 
-    /// Expands off the interface thread; [`Message::SnippetReady`] copies.
+    /// Expands off the interface thread; [`Message::SnippetReady`] pastes.
     fn expand_snippet(
         &mut self,
         job: Job,
@@ -328,8 +328,8 @@ impl Flair {
         })
     }
 
-    /// The expansion is done: copies it (as HTML and plain text when it has
-    /// formatting), then hides.
+    /// The expansion is done: pastes or copies it (as HTML and plain text
+    /// when it has formatting), then hides.
     pub(super) fn snippet_ready(&mut self, ready: Ready) -> Task<Message> {
         let Ready {
             expanded,
@@ -344,15 +344,11 @@ impl Flair {
             chars = expanded.plain.chars().count(),
             "snippet used"
         );
-        match expanded.html {
-            Some(html) => flair_platform::clipboard::set_html(html, expanded.plain),
-            None => flair_platform::clipboard::set_text(expanded.plain),
-        }
         if let Some(sources) = &self.sources {
             sources.record_launch(&row);
         }
         self.args = None;
-        self.hide()
+        self.deliver_snippet(expanded, mode)
     }
 
     /// Computes the preview of the values typed, off the interface thread.

@@ -1335,6 +1335,7 @@ dependencies = [
  "serde_json",
  "toml",
  "tracing",
+ "unicode-segmentation",
 ]
 
 [[package]]

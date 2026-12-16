@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 
 use jiff::{Span, ZonedDateTime};
+use unicode_segmentation::UnicodeSegmentation;
 
 use flair_core::lexicon::DateOrder;
 use flair_core::snippets::datefmt::{self, Field};
@@ -53,6 +54,22 @@ pub struct Expanded {
     pub html: Option<String>,
     /// Where the `{cursor}` is in `plain`, in chars.
     pub cursor: Option<usize>,
+}
+
+impl Expanded {
+    /// How many `←` go from the end of the pasted text to the `{cursor}`:
+    /// one per visible character, as editors move (a family emoji is one
+    /// step, and so is a line break).
+    pub fn left_presses(&self) -> usize {
+        self.cursor.map_or(0, |at| {
+            let start = self
+                .plain
+                .char_indices()
+                .nth(at)
+                .map_or(self.plain.len(), |(i, _)| i);
+            self.plain[start..].graphemes(true).count()
+        })
+    }
 }
 
 /// A question of the arguments screen.
@@ -590,4 +607,28 @@ fn render(at: &ZonedDateTime, fields: &[Field], french: bool) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn left_presses_count_visible_characters() {
+        let presses = |plain: &str, cursor| {
+            Expanded {
+                plain: plain.into(),
+                html: None,
+                cursor,
+            }
+            .left_presses()
+        };
+        assert_eq!(presses("Bonjour  !", Some(8)), 2);
+        assert_eq!(presses("Bonjour", None), 0);
+        assert_eq!(presses("Bonjour", Some(7)), 0);
+        // A line break, a family emoji and a combining accent: one each.
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        assert_eq!(presses(&format!("a\n{family}e\u{301}"), Some(1)), 3);
+        assert_eq!(presses("a\r\nb", Some(1)), 2);
+    }
 }

@@ -93,7 +93,7 @@ fn snippets(c: &mut Criterion) {
     use flair_core::frecency::Frecency;
     use flair_core::snippets::Snippet;
     use flair_core::snippets::store::SnippetStore;
-    use flair_providers::snippets::{Settings, Snippets, SnippetsProvider};
+    use flair_providers::snippets::{Snippets, SnippetsProvider};
     use std::sync::{Arc, Mutex};
 
     let snippets: Vec<Snippet> = (0..5000)
@@ -113,7 +113,8 @@ fn snippets(c: &mut Criterion) {
     let provider = SnippetsProvider::new(
         Snippets::new(SnippetStore::in_memory(snippets)),
         Arc::new(Mutex::new(Frecency::in_memory())),
-        Settings::default(),
+        flair_core::result::SnippetMode::Paste,
+        Arc::default(),
     );
     let cancel = CancellationToken::new();
     let mut group = c.benchmark_group("snippets_5000");

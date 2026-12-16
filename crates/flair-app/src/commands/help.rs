@@ -103,6 +103,15 @@ pub fn guide(cx: &Context<'_>) -> Vec<Row> {
         cx.t("placeholder-modifiers"),
         MODIFIERS.join(", "),
     ));
+    if flair_platform::window::is_wayland_session() {
+        rows.push(Row {
+            item: info(
+                cx.t("snippet-guide-wayland"),
+                Some(cx.t("snippet-guide-wayland-desc")),
+            ),
+            completion: None,
+        });
+    }
     rows
 }
 
@@ -284,7 +293,8 @@ mod tests {
     fn the_guide_lists_every_placeholder_and_details_them() {
         with(&["fr", "en"], Lang::Fr, |cx| {
             let guide = rows("snippets", cx);
-            assert_eq!(guide.len(), PLACEHOLDERS.len() + 1);
+            let wayland = usize::from(flair_platform::window::is_wayland_session());
+            assert_eq!(guide.len(), PLACEHOLDERS.len() + 1 + wayland);
             assert_eq!(guide[1].item.title, "{date}");
             assert_eq!(guide[1].item.subtitle.as_deref(), Some("La date du jour"));
             let date = detail("placeholder:date", cx);
