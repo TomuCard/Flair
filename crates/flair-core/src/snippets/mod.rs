@@ -11,6 +11,7 @@
 pub mod catalog;
 pub mod datefmt;
 pub mod editing;
+pub mod keywords;
 pub mod markup;
 pub mod placeholder;
 pub mod store;

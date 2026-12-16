@@ -177,8 +177,11 @@ impl Flair {
     }
 
     /// Where the focus goes when the window shows: the search field, or the
-    /// field of the editor that had it.
+    /// field of the arguments screen or of the editor that had it.
     pub(in crate::ui) fn focus_main(&self) -> Task<Message> {
+        if let Some(args) = self.args.as_deref() {
+            return operation::focus(args.focused_field());
+        }
         match self.editor.as_deref() {
             Some(e) => operation::focus(e.focus.clone().unwrap_or_else(|| Id::new(TEXT_ID))),
             None => operation::focus(Id::new(INPUT_ID)),
@@ -229,7 +232,11 @@ impl Flair {
             .collect();
         if let Some(e) = self.editor.as_deref() {
             let (text, name) = (e.text(), e.name.clone());
+            let keyword = !e.keyword.trim().is_empty();
             notes.extend(self.placeholder_warnings(&text, &name));
+            if keyword && notes.is_empty() {
+                notes.extend(self.expansion_hint());
+            }
         }
         let warning = (!notes.is_empty()).then(|| notes.join("\n"));
         if let Some(e) = self.editor.as_deref_mut() {
@@ -706,6 +713,7 @@ impl Flair {
                 } else {
                     self.i18n.t("snippet-saved")
                 };
+                self.sync_expansion();
                 let close = self.close_editor(Some(row.clone()));
                 self.flash_seq += 1;
                 let seq = self.flash_seq;

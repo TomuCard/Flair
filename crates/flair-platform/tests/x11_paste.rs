@@ -1,6 +1,6 @@
 //! Pasting end to end on X11: a test window has the focus, the snippet is
 //! pasted into it, and the window reads the clipboard when it receives
-//! `Ctrl+V`, as an application does. Needs an X server with a window manager
+//! `Ctrl+V`, as an application does. Needs an X server
 //! and no Wayland variable:
 //! `env -u WAYLAND_DISPLAY cargo test -p flair-platform --test x11_paste -- --ignored`.
 #![cfg(target_os = "linux")]
@@ -13,7 +13,8 @@ use flair_platform::paste::{self, Job, PasteError, Target};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, KeyButMask, PropMode, WindowClass,
+    AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, InputFocus, KeyButMask, PropMode,
+    WindowClass,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
@@ -23,10 +24,32 @@ struct TestWindow {
     conn: RustConnection,
 }
 
+/// Gives the keyboard to the window and announces it, as a window manager
+/// does. The test windows are left alone by the real one, whose focus
+/// depends on what the user is doing.
+fn activate(conn: &RustConnection, root: u32, window: u32) {
+    let atom = conn
+        .intern_atom(false, b"_NET_ACTIVE_WINDOW")
+        .expect("request")
+        .reply()
+        .expect("reply")
+        .atom;
+    conn.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME)
+        .expect("focus")
+        .check()
+        .expect("focus");
+    conn.change_property32(PropMode::REPLACE, root, atom, AtomEnum::WINDOW, &[window])
+        .expect("property")
+        .check()
+        .expect("property");
+    std::thread::sleep(Duration::from_millis(200));
+}
+
 impl TestWindow {
     fn open(class: &str) -> Self {
         let (conn, screen) = x11rb::connect(None).expect("X server");
         let screen = &conn.setup().roots[screen];
+        let root = screen.root;
         let id = conn.generate_id().expect("id");
         conn.create_window(
             x11rb::COPY_DEPTH_FROM_PARENT,
@@ -41,7 +64,8 @@ impl TestWindow {
             x11rb::COPY_FROM_PARENT,
             &CreateWindowAux::new()
                 .background_pixel(screen.white_pixel)
-                .event_mask(EventMask::KEY_PRESS | EventMask::FOCUS_CHANGE),
+                .override_redirect(1)
+                .event_mask(EventMask::KEY_PRESS),
         )
         .expect("window");
         let class = format!("{class}\0{class}\0");
@@ -54,23 +78,8 @@ impl TestWindow {
         )
         .expect("class");
         conn.map_window(id).expect("map");
-        conn.flush().expect("flush");
-        let window = Self { conn };
-        window.wait(|e| matches!(e, Event::FocusIn(_)));
-        std::thread::sleep(Duration::from_millis(200));
-        window
-    }
-
-    fn wait(&self, mut wanted: impl FnMut(&Event) -> bool) {
-        let end = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < end {
-            match self.conn.poll_for_event().expect("event") {
-                Some(e) if wanted(&e) => return,
-                Some(_) => {}
-                None => std::thread::sleep(Duration::from_millis(5)),
-            }
-        }
-        panic!("event not received");
+        activate(&conn, root, id);
+        Self { conn }
     }
 
     /// Keys received until nothing comes for a while: (keysym, modifiers),
@@ -109,12 +118,13 @@ fn job(left_presses: usize) -> Job {
         left_presses,
         restore: true,
         delay: Duration::from_millis(50),
+        typed: None,
     }
 }
 
 /// One test: they share the focus and the clipboard.
 #[test]
-#[ignore = "needs an X11 server and a window manager"]
+#[ignore = "needs an X11 server"]
 fn a_snippet_is_pasted_and_the_clipboard_restored() {
     const V: u32 = 0x76;
     const LEFT: u32 = 0xff51;

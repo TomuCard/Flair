@@ -12,6 +12,7 @@ pub mod console;
 #[cfg(target_os = "linux")]
 mod dbus;
 pub mod dialog;
+pub mod expansion;
 pub mod file_icon;
 pub mod fs;
 pub mod hotkey;

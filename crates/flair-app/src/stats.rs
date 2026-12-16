@@ -16,6 +16,9 @@ use serde::{Deserialize, Serialize};
 static WAKEUPS: AtomicU64 = AtomicU64::new(0);
 /// Time between the show request and the first frame, in microseconds (0 = never).
 static LAST_SHOW_US: AtomicU64 = AtomicU64::new(0);
+/// Keywords replaced (`snippets.expansion`), and whether they are observed.
+static EXPANSIONS: AtomicU64 = AtomicU64::new(0);
+static EXPANSION: AtomicBool = AtomicBool::new(false);
 static VISIBLE: AtomicBool = AtomicBool::new(false);
 static TRAY: AtomicBool = AtomicBool::new(false);
 static HOTKEY: Mutex<String> = Mutex::new(String::new());
@@ -44,6 +47,14 @@ pub fn record_show(duration: std::time::Duration) {
         .unwrap_or(u64::MAX)
         .max(1);
     LAST_SHOW_US.store(us, Ordering::Relaxed);
+}
+
+pub fn count_expansion() {
+    EXPANSIONS.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn set_expansion(on: bool) {
+    EXPANSION.store(on, Ordering::Relaxed);
 }
 
 pub fn set_visible(visible: bool) {
@@ -78,6 +89,10 @@ pub struct Snapshot {
     pub index_ram_bytes: Option<u64>,
     pub index_entries: Option<u64>,
     pub watched_folders: Option<u64>,
+    /// Keys seen for the keyword expansion, not counted as wake-ups; `None`
+    /// when it is off.
+    pub keystrokes: Option<u64>,
+    pub expansions: u64,
 }
 
 pub fn snapshot() -> Snapshot {
@@ -101,6 +116,10 @@ pub fn snapshot() -> Snapshot {
         index_ram_bytes: files.map(|f| f.ram_bytes),
         index_entries: files.map(|f| f.entries),
         watched_folders: files.map(|f| f.watched),
+        keystrokes: EXPANSION
+            .load(Ordering::Relaxed)
+            .then(flair_platform::expansion::keystrokes),
+        expansions: EXPANSIONS.load(Ordering::Relaxed),
     }
 }
 
@@ -146,6 +165,19 @@ pub fn lines(s: &Snapshot, i18n: &I18n) -> Vec<(String, String)> {
             opt(s.watched_folders.map(|n| n.to_string())),
         ),
         (i18n.t("stats-wakeups"), s.wakeups.to_string()),
+        (
+            i18n.t("stats-expansion"),
+            match s.keystrokes {
+                Some(keys) => i18n.t_args(
+                    "stats-expansion-value",
+                    &[
+                        ("keys", &keys.to_string()),
+                        ("expansions", &s.expansions.to_string()),
+                    ],
+                ),
+                None => i18n.t("stats-expansion-off"),
+            },
+        ),
         (
             i18n.t("stats-last-show"),
             opt(s.last_show_ms.map(|ms| format!("{ms:.1} ms"))),

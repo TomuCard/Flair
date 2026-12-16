@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use flair_core::result::SnippetMode;
 use flair_core::settings::config::SnippetAction;
+use flair_platform::expansion::Typed;
 use flair_platform::paste::{self, PasteError, Target};
 use flair_providers::snippets::expand::Expanded;
 use iced::Task;
@@ -62,22 +63,46 @@ impl Flair {
             }
             return task;
         };
+        self.paste_into(window, expanded, None)
+    }
+
+    /// Replaces a keyword typed in another application.
+    pub(super) fn replace_keyword(&mut self, expanded: Expanded, typed: Typed) -> Task<Message> {
+        self.paste_into(typed.window, expanded, Some(typed))
+    }
+
+    fn paste_into(
+        &mut self,
+        window: paste::Window,
+        expanded: Expanded,
+        typed: Option<Typed>,
+    ) -> Task<Message> {
         let config = &self.config.snippets;
+        // A keyword without arguments: the application still has the focus.
+        let delay = if self.visible { config.paste_delay } else { 0 };
         let job = paste::Job {
             left_presses: expanded.left_presses(),
             plain: expanded.plain,
             html: expanded.html,
             restore: config.restore_clipboard,
-            delay: Duration::from_millis(u64::from(config.paste_delay)),
+            delay: Duration::from_millis(u64::from(delay)),
+            typed,
         };
-        // While Flair is still in the foreground: Windows asks for it.
-        paste::focus(&window);
+        if self.visible {
+            // While Flair is still in the foreground: Windows asks for it.
+            paste::focus(&window);
+        }
         let task = self.hide();
         let spawned = std::thread::Builder::new()
             .name("paste".into())
             .spawn(move || {
-                if let Err(e) = paste::paste(&window, job) {
-                    external::send(External::PasteFailed(e));
+                let keyword = job.typed.is_some();
+                match paste::paste(&window, job) {
+                    Ok(()) if keyword => crate::stats::count_expansion(),
+                    Ok(()) => {}
+                    // The text of the user is untouched: nothing to say.
+                    Err(error) if keyword => tracing::info!(%error, "keyword not replaced"),
+                    Err(e) => external::send(External::PasteFailed(e)),
                 }
             });
         if let Err(e) = spawned {
@@ -91,7 +116,9 @@ impl Flair {
         tracing::warn!(%error, "snippet not pasted");
         self.paste_notice(match error {
             PasteError::Clipboard => "snippet-paste-clipboard",
-            PasteError::NotFocused | PasteError::Keys => "snippet-paste-failed",
+            PasteError::NotFocused | PasteError::Keys | PasteError::TypedOn => {
+                "snippet-paste-failed"
+            }
         });
         if self.visible {
             self.resize()

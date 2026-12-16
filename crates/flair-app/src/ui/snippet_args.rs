@@ -20,6 +20,7 @@ use iced::{Element, Fill, Length, Padding, Task, alignment};
 use flair_core::result::{BuiltinIcon, SnippetMode};
 use flair_core::snippets::SnippetIcon;
 use flair_core::snippets::placeholder::ArgumentKey;
+use flair_platform::expansion::Typed;
 use flair_providers::calc::{Calculator, Clock, SystemClock};
 use flair_providers::snippets::expand::{self, Argument, Env, Expanded};
 
@@ -96,6 +97,8 @@ pub struct Ready {
     pub row: String,
     pub id: String,
     pub mode: SnippetMode,
+    /// The keyword it replaces.
+    pub typed: Option<Typed>,
 }
 
 /// The arguments screen.
@@ -103,6 +106,8 @@ pub struct Args {
     id: String,
     row: String,
     mode: SnippetMode,
+    /// The keyword it replaces.
+    typed: Option<Typed>,
     name: String,
     icon: SnippetIcon,
     source: String,
@@ -132,6 +137,10 @@ impl std::fmt::Debug for Args {
 }
 
 impl Args {
+    pub(super) fn focused_field(&self) -> Id {
+        Id::new(FIELD_IDS[self.focus.min(FIELD_IDS.len() - 1)])
+    }
+
     #[cfg(test)]
     pub fn missing(&self) -> Option<usize> {
         self.missing
@@ -247,6 +256,18 @@ impl Flair {
         id: &str,
         mode: SnippetMode,
     ) -> Task<Message> {
+        self.use_snippet_for(row_id, id, mode, None)
+    }
+
+    /// The same for a keyword typed in another application: arguments that
+    /// all have a default are not asked.
+    pub(super) fn use_snippet_for(
+        &mut self,
+        row_id: &str,
+        id: &str,
+        mode: SnippetMode,
+        typed: Option<Typed>,
+    ) -> Task<Message> {
         let found = self.snippets.store().and_then(|mut store| {
             store
                 .get(id)
@@ -261,7 +282,7 @@ impl Flair {
         let clipboard = expand::reads_clipboard(&source, &lookup(&library))
             .then(flair_platform::clipboard::text)
             .flatten();
-        if questions.is_empty() {
+        if questions.is_empty() || (typed.is_some() && !questions.iter().any(Argument::required)) {
             return self.expand_snippet(
                 Job {
                     source,
@@ -275,6 +296,7 @@ impl Flair {
                 row_id,
                 id,
                 mode,
+                typed,
             );
         }
         tracing::info!(%id, arguments = questions.len(), "snippet arguments asked");
@@ -283,6 +305,7 @@ impl Flair {
             id: id.to_owned(),
             row: row_id.to_owned(),
             mode,
+            typed,
             name,
             icon,
             source,
@@ -310,6 +333,7 @@ impl Flair {
         row: &str,
         id: &str,
         mode: SnippetMode,
+        typed: Option<Typed>,
     ) -> Task<Message> {
         let (tx, rx) = iced::futures::channel::oneshot::channel();
         let (row, id) = (row.to_owned(), id.to_owned());
@@ -320,6 +344,7 @@ impl Flair {
                 row,
                 id,
                 mode,
+                typed,
             });
         });
         Task::perform(rx, |ready| match ready {
@@ -336,6 +361,7 @@ impl Flair {
             row,
             id,
             mode,
+            typed,
         } = ready;
         tracing::info!(
             %id,
@@ -348,7 +374,10 @@ impl Flair {
             sources.record_launch(&row);
         }
         self.args = None;
-        self.deliver_snippet(expanded, mode)
+        match typed {
+            Some(typed) => self.replace_keyword(expanded, typed),
+            None => self.deliver_snippet(expanded, mode),
+        }
     }
 
     /// Computes the preview of the values typed, off the interface thread.
@@ -439,9 +468,12 @@ impl Flair {
         self.args.as_deref().map_or(0, |a| a.focus)
     }
 
-    /// Back to the search, as it was.
+    /// Back to the search, as it was (or to the application of the keyword).
     pub(super) fn close_args(&mut self) -> Task<Message> {
-        self.args = None;
+        // Opened by a keyword: back to the application, its text untouched.
+        if self.args.take().is_some_and(|a| a.typed.is_some()) {
+            return self.hide();
+        }
         Task::batch([operation::focus(Id::new(INPUT_ID)), self.resize()])
     }
 
@@ -506,7 +538,8 @@ impl Flair {
             plain_only: args.mode == SnippetMode::PastePlain,
         };
         let (row, id, mode) = (args.row.clone(), args.id.clone(), args.mode);
-        self.expand_snippet(job, &row, &id, mode)
+        let typed = args.typed.clone();
+        self.expand_snippet(job, &row, &id, mode, typed)
     }
 
     /// Height of the arguments screen: the choices of the focused argument,

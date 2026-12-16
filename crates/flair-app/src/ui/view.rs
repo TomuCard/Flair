@@ -128,10 +128,11 @@ impl Flair {
             .height(design::SEPARATOR_HEIGHT)
             .style(move |_| p.separator());
         let mut content = column![field];
-        if let Some(editor) = self.editor.as_deref().filter(|e| !e.guide) {
-            content = column![self.editor_view(editor, p)];
-        } else if let Some(args) = self.args.as_deref() {
+        // The arguments first: a keyword may ask them over a draft.
+        if let Some(args) = self.args.as_deref() {
             content = column![self.args_view(args, p)];
+        } else if let Some(editor) = self.editor.as_deref().filter(|e| !e.guide) {
+            content = column![self.editor_view(editor, p)];
         } else if self.favorites_shown() {
             content = content.push(separator).push(self.favorites_bar(p));
         } else if !rows.is_empty() {

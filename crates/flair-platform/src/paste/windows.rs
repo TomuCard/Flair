@@ -12,14 +12,14 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput,
-    VIRTUAL_KEY, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU,
-    VK_RSHIFT, VK_RWIN, VK_V,
+    VIRTUAL_KEY, VK_BACK, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL,
+    VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
 };
 
-use super::{PasteError, Target, Window};
+use super::{Keys, PasteError, Target, Window};
 
 /// The desktop and the taskbar (the foreground window after a click on the
 /// tray icon): nothing to paste into.
@@ -131,7 +131,7 @@ pub fn is_focused(window: &Window) -> bool {
 
 fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
     let mut flags = KEYBD_EVENT_FLAGS(0);
-    if [VK_LEFT, VK_RCONTROL, VK_RMENU, VK_LWIN, VK_RWIN].contains(&vk) {
+    if [VK_LEFT, VK_RIGHT, VK_RCONTROL, VK_RMENU, VK_LWIN, VK_RWIN].contains(&vk) {
         flags |= KEYEVENTF_EXTENDEDKEY;
     }
     if up {
@@ -153,26 +153,54 @@ fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
     }
 }
 
-pub fn send_paste(_window: &Window, left_presses: usize) -> Result<(), PasteError> {
+pub fn send_paste(_window: &Window, keys: Keys) -> Result<(), PasteError> {
     // SAFETY: plain value argument.
     let held = |vk: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(vk.0)) } < 0;
-    // Ctrl first: an Alt or Windows key released alone would open a menu.
-    let mut inputs = vec![key(VK_LCONTROL, false)];
-    for vk in [VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN] {
+    let mut inputs = Vec::new();
+    let mut press = |vk: VIRTUAL_KEY, up: bool| inputs.push(key(vk, up));
+    // The modifiers still held are released: Shift first (with Ctrl, it
+    // could change the keyboard layout), then Alt and Windows under Ctrl
+    // (released alone, they would open a menu), then Ctrl.
+    for vk in [VK_LSHIFT, VK_RSHIFT] {
         if held(vk) {
-            inputs.push(key(vk, true));
+            press(vk, true);
         }
     }
-    inputs.push(key(VK_V, false));
-    inputs.push(key(VK_V, true));
+    let menus = [VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN];
+    if menus.iter().any(|vk| held(*vk)) {
+        press(VK_LCONTROL, false);
+        for vk in menus {
+            if held(vk) {
+                press(vk, true);
+            }
+        }
+        press(VK_LCONTROL, true);
+    } else if held(VK_LCONTROL) {
+        press(VK_LCONTROL, true);
+    }
     if held(VK_RCONTROL) {
-        inputs.push(key(VK_RCONTROL, true));
+        press(VK_RCONTROL, true);
     }
-    inputs.push(key(VK_LCONTROL, true));
-    for _ in 0..left_presses {
-        inputs.push(key(VK_LEFT, false));
-        inputs.push(key(VK_LEFT, true));
-    }
+    let mut tap = |vk: VIRTUAL_KEY, times: usize| {
+        for _ in 0..times {
+            press(vk, false);
+            press(vk, true);
+        }
+    };
+    tap(VK_LEFT, keys.left_before());
+    tap(VK_BACK, keys.erase);
+    press(VK_LCONTROL, false);
+    press(VK_V, false);
+    press(VK_V, true);
+    press(VK_LCONTROL, true);
+    let mut tap = |vk: VIRTUAL_KEY, times: usize| {
+        for _ in 0..times {
+            press(vk, false);
+            press(vk, true);
+        }
+    };
+    tap(VK_LEFT, keys.left_presses);
+    tap(VK_RIGHT, keys.right_after());
     // SAFETY: initialized keyboard inputs, with the size of one of them.
     let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
     if sent as usize == inputs.len() {

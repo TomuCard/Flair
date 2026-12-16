@@ -43,6 +43,7 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_HiDpi",
+    "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
@@ -66,5 +67,8 @@ ksni.workspace = true
 rfd.workspace = true
 # `time`: telling the shortcut's first key repeat from a press (portal).
 tokio = { workspace = true, features = ["time"] }
-# `xtest`: simulated keys, to paste snippets.
-x11rb = { workspace = true, features = ["xtest"] }
+# `xtest`: simulated keys, to paste snippets. `record`: keywords typed in
+# the other applications (`snippets.expansion`).
+x11rb = { workspace = true, features = ["record", "xtest"] }
+# Characters of the X11 key symbols (already in the build through winit).
+xkeysym = "0.2.1"

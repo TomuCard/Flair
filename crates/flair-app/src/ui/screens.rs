@@ -525,6 +525,12 @@ impl Flair {
         let Some(desc) = flair_core::settings::registry::find(key) else {
             return Task::none();
         };
+        if key == "snippets.expansion"
+            && value.as_bool() == Some(true)
+            && !flair_platform::expansion::is_supported()
+        {
+            return self.message(vec![commands::snippets::expansion_unavailable(&self.i18n)]);
+        }
         let old = commands::settings::current(&self.config, key);
         // The new shortcut is registered first: refused, the old one stays.
         if key == "hotkey"

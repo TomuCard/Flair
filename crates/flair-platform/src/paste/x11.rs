@@ -9,7 +9,7 @@ use x11rb::protocol::xproto::{
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 
-use super::{PasteError, Target, Window};
+use super::{Keys, PasteError, Target, Window};
 use crate::hotkey::x11::keycode_for;
 
 /// Terminals where `Ctrl+V` is not "paste" but `Ctrl+Shift+V` is. Parts of
@@ -38,6 +38,8 @@ const NO_PASTE: [&str; 3] = ["xterm", "uxterm", "urxvt"];
 
 const KEYSYM_V: u32 = 0x76;
 const KEYSYM_LEFT: u32 = 0xff51;
+const KEYSYM_RIGHT: u32 = 0xff53;
+const KEYSYM_BACKSPACE: u32 = 0xff08;
 const KEYSYM_CONTROL: u32 = 0xffe3;
 const KEYSYM_SHIFT: u32 = 0xffe1;
 /// Shift, Control, Meta, Alt, Super, Hyper (left and right; not Caps Lock),
@@ -107,24 +109,49 @@ impl X {
 pub fn target() -> Option<Target> {
     let x = X::connect()?;
     let window = x.active()?;
-    let pid = x
-        .values(window, "_NET_WM_PID", AtomEnum::CARDINAL)
-        .first()
-        .copied()
-        .unwrap_or(0);
-    if pid == std::process::id() || x.is_shell(window) {
-        return None;
+    x.target(window)
+}
+
+pub fn describe_active() -> (bool, Option<Target>, Vec<String>) {
+    let described = || {
+        let x = X::connect()?;
+        let window = x.active()?;
+        let names = x
+            .class(window)
+            .split('\0')
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
+            .collect();
+        Some((x.pid(window) == std::process::id(), x.target(window), names))
+    };
+    described().unwrap_or_default()
+}
+
+impl X {
+    fn pid(&self, window: XWindow) -> u32 {
+        self.values(window, "_NET_WM_PID", AtomEnum::CARDINAL)
+            .first()
+            .copied()
+            .unwrap_or(0)
     }
-    let class = x.class(window);
-    let shift = is_one_of(&class, &TERMINALS);
-    if !shift && is_one_of(&class, &NO_PASTE) {
-        return None;
+
+    fn target(&self, window: XWindow) -> Option<Target> {
+        let x = self;
+        let pid = x.pid(window);
+        if pid == std::process::id() || x.is_shell(window) {
+            return None;
+        }
+        let class = x.class(window);
+        let shift = is_one_of(&class, &TERMINALS);
+        if !shift && is_one_of(&class, &NO_PASTE) {
+            return None;
+        }
+        Some(Target::Window(Window {
+            id: window as usize,
+            pid,
+            shift,
+        }))
     }
-    Some(Target::Window(Window {
-        id: window as usize,
-        pid,
-        shift,
-    }))
 }
 
 /// `class`: the two names of `WM_CLASS`, each ended by a NUL.
@@ -173,12 +200,12 @@ pub fn is_focused(window: &Window) -> bool {
     })
 }
 
-pub fn send_paste(window: &Window, left_presses: usize) -> Result<(), PasteError> {
+pub fn send_paste(window: &Window, keys: Keys) -> Result<(), PasteError> {
     let x = X::connect().ok_or(PasteError::Keys)?;
-    type_paste(&x, window.shift, left_presses).ok_or(PasteError::Keys)
+    type_paste(&x, window.shift, keys).ok_or(PasteError::Keys)
 }
 
-fn type_paste(x: &X, shift: bool, left_presses: usize) -> Option<()> {
+fn type_paste(x: &X, shift: bool, keys: Keys) -> Option<()> {
     let conn = &x.conn;
     conn.xtest_get_version(2, 2).ok()?.reply().ok()?;
     let control = keycode_for(conn, KEYSYM_CONTROL)?;
@@ -187,6 +214,8 @@ fn type_paste(x: &X, shift: bool, left_presses: usize) -> Option<()> {
     // where the Latin layout has it.
     let v = keycode_for(conn, KEYSYM_V).unwrap_or(55);
     let left = keycode_for(conn, KEYSYM_LEFT)?;
+    let right = keycode_for(conn, KEYSYM_RIGHT)?;
+    let backspace = keycode_for(conn, KEYSYM_BACKSPACE)?;
     let press = |code: u8, down: bool| {
         let kind = if down {
             KEY_PRESS_EVENT
@@ -198,14 +227,23 @@ fn type_paste(x: &X, shift: bool, left_presses: usize) -> Option<()> {
             .map(drop)
     };
     // The modifiers still held (the `Ctrl` of `Ctrl+Enter`) are released.
-    let keys = conn.query_keymap().ok()?.reply().ok()?.keys;
+    let held = conn.query_keymap().ok()?.reply().ok()?.keys;
     for keysym in MODIFIERS {
         if let Some(code) = keycode_for(conn, keysym)
-            && keys[usize::from(code / 8)] & (1 << (code % 8)) != 0
+            && held[usize::from(code / 8)] & (1 << (code % 8)) != 0
         {
             press(code, false)?;
         }
     }
+    let tap = |code: u8, times: usize| {
+        for _ in 0..times {
+            press(code, true)?;
+            press(code, false)?;
+        }
+        Some(())
+    };
+    tap(left, keys.left_before())?;
+    tap(backspace, keys.erase)?;
     press(control, true)?;
     if shift {
         press(shift_key, true)?;
@@ -216,10 +254,8 @@ fn type_paste(x: &X, shift: bool, left_presses: usize) -> Option<()> {
         press(shift_key, false)?;
     }
     press(control, false)?;
-    for _ in 0..left_presses {
-        press(left, true)?;
-        press(left, false)?;
-    }
+    tap(left, keys.left_presses)?;
+    tap(right, keys.right_after())?;
     // A round trip: everything was handled before the connection closes.
     conn.get_input_focus().ok()?.reply().ok()?;
     Some(())

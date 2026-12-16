@@ -1,0 +1,342 @@
+//! Observation of the keyboard for the keyword expansion
+//! (`snippets.expansion`, off by default): tells when a keyword was typed in
+//! another application. It only watches: it can neither slow down nor block
+//! typing.
+//!
+//! Windows: Raw Input. X11: the RECORD extension. Never on Wayland, where no
+//! protocol lets an application see the keys of the others.
+//!
+//! Privacy: the characters go to the matcher, which keeps the last few in
+//! memory; nothing is written or logged. In the excluded applications they
+//! are not even kept.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use flair_core::snippets::keywords::{Matcher, Rules};
+
+use crate::paste::{self, Target};
+
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod imp;
+#[cfg(target_os = "linux")]
+#[path = "x11.rs"]
+mod imp;
+
+/// Keys pressed since the start (`flair --stats`).
+static KEYSTROKES: AtomicU64 = AtomicU64::new(0);
+/// Changes whenever something is typed or clicked in another application:
+/// the text before the cursor is then no longer the keyword.
+static ACTIVITY: AtomicU64 = AtomicU64::new(0);
+/// Flair is simulating keys.
+static SUSPENDED: AtomicBool = AtomicBool::new(false);
+
+pub fn keystrokes() -> u64 {
+    KEYSTROKES.load(Ordering::Relaxed)
+}
+
+/// What to observe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    pub rules: Rules,
+    /// Process names (Windows, without `.exe`) or `WM_CLASS` (X11), case
+    /// ignored.
+    pub excluded: Vec<String>,
+}
+
+/// A keyword typed in another application, to replace by its snippet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Typed {
+    /// The snippet.
+    pub id: String,
+    pub window: paste::Window,
+    /// Characters to erase.
+    pub erase: usize,
+    /// They are before a delimiter, which stays.
+    pub delimiter_kept: bool,
+    activity: u64,
+}
+
+impl Typed {
+    /// Nothing was typed nor clicked since: the keyword is still right
+    /// before the cursor.
+    pub fn is_current(&self) -> bool {
+        ACTIVITY.load(Ordering::SeqCst) == self.activity
+    }
+}
+
+pub type Callback = Arc<dyn Fn(Typed) + Send + Sync>;
+
+/// Observes until dropped.
+pub struct Observer {
+    _imp: imp::Observer,
+    settings: Settings,
+}
+
+impl Observer {
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+}
+
+/// Whether keywords can be expanded in this session.
+pub fn is_supported() -> bool {
+    !crate::window::is_wayland_session()
+}
+
+/// Starts observing; `on_typed` is called from the observing thread.
+pub fn start(settings: Settings, on_typed: Callback) -> Option<Observer> {
+    if !is_supported() {
+        return None;
+    }
+    let tracker = Tracker::new(&settings, on_typed);
+    let imp = imp::Observer::start(tracker)?;
+    Some(Observer {
+        _imp: imp,
+        settings,
+    })
+}
+
+/// No key is counted while this lives (Flair types).
+pub(crate) struct Suspension;
+
+pub(crate) fn suspend() -> Suspension {
+    SUSPENDED.store(true, Ordering::SeqCst);
+    Suspension
+}
+
+impl Drop for Suspension {
+    fn drop(&mut self) {
+        SUSPENDED.store(false, Ordering::SeqCst);
+    }
+}
+
+/// A key pressed, translated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Key {
+    Char(char),
+    /// A dead key: its combining accent.
+    Dead(char),
+    Backspace,
+    /// Shift, Ctrl, Caps Lock…: changes nothing by itself.
+    Modifier,
+    /// Arrow, Enter, Escape, shortcut…
+    Other,
+}
+
+/// Where the keys go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    /// Flair itself.
+    Flair,
+    /// An excluded application, or one where nothing can be pasted.
+    Ignored,
+    Window(paste::Window),
+}
+
+struct Tracker {
+    matcher: Matcher,
+    excluded: Vec<String>,
+    focus: Focus,
+    dead: Option<char>,
+    on_typed: Callback,
+}
+
+impl Tracker {
+    fn new(settings: &Settings, on_typed: Callback) -> Self {
+        Self {
+            matcher: Matcher::new(settings.rules.clone()),
+            excluded: settings.excluded.iter().map(|e| e.to_lowercase()).collect(),
+            focus: Focus::Ignored,
+            dead: None,
+            on_typed,
+        }
+    }
+
+    /// Another window is active: `names` are those an exclusion may give.
+    fn focus_changed(&mut self, is_flair: bool, target: Option<Target>, names: &[String]) {
+        self.clear();
+        let excluded = names
+            .iter()
+            .any(|n| self.excluded.contains(&n.to_lowercase()));
+        self.focus = match target {
+            _ if is_flair => Focus::Flair,
+            Some(Target::Window(w)) if !excluded => Focus::Window(w),
+            _ => Focus::Ignored,
+        };
+    }
+
+    fn clear(&mut self) {
+        self.matcher.clear();
+        self.dead = None;
+    }
+
+    fn clicked(&mut self) {
+        if self.focus != Focus::Flair {
+            ACTIVITY.fetch_add(1, Ordering::SeqCst);
+        }
+        self.clear();
+    }
+
+    fn key(&mut self, key: Key) {
+        if SUSPENDED.load(Ordering::SeqCst) {
+            self.clear();
+            return;
+        }
+        KEYSTROKES.fetch_add(1, Ordering::Relaxed);
+        if key == Key::Modifier {
+            return;
+        }
+        if self.focus != Focus::Flair {
+            ACTIVITY.fetch_add(1, Ordering::SeqCst);
+        }
+        let Focus::Window(window) = self.focus else {
+            return;
+        };
+        match key {
+            Key::Char(c) => match self.dead.take() {
+                None => self.push(window, c),
+                Some(accent) => match compose(accent, c) {
+                    Some(composed) => self.push(window, composed),
+                    None => {
+                        self.push(window, spacing(accent));
+                        // Accent then space gives the accent alone.
+                        if c != ' ' {
+                            self.push(window, c);
+                        }
+                    }
+                },
+            },
+            Key::Dead(accent) => self.dead = Some(accent),
+            // Cancels a dead key, or erases.
+            Key::Backspace => {
+                if self.dead.take().is_none() {
+                    self.matcher.backspace();
+                }
+            }
+            Key::Other => self.clear(),
+            Key::Modifier => {}
+        }
+    }
+
+    fn push(&mut self, window: paste::Window, c: char) {
+        if let Some(found) = self.matcher.push(c) {
+            let typed = Typed {
+                id: found.id.to_owned(),
+                window,
+                erase: found.erase,
+                delimiter_kept: found.delimiter_kept,
+                activity: ACTIVITY.load(Ordering::SeqCst),
+            };
+            (self.on_typed)(typed);
+        }
+    }
+}
+
+/// Combining accent, the character alone, letters with and without it.
+const ACCENTS: [(char, char, &str, &str); 7] = [
+    ('\u{300}', '`', "aeiouAEIOU", "àèìòùÀÈÌÒÙ"),
+    ('\u{301}', '´', "aeiouyAEIOUY", "áéíóúýÁÉÍÓÚÝ"),
+    ('\u{302}', '^', "aeiouAEIOU", "âêîôûÂÊÎÔÛ"),
+    ('\u{303}', '~', "anoANO", "ãñõÃÑÕ"),
+    ('\u{308}', '¨', "aeiouyAEIOUY", "äëïöüÿÄËÏÖÜŸ"),
+    ('\u{30C}', 'ˇ', "cesrzCESRZ", "čěšřžČĚŠŘŽ"),
+    ('\u{327}', '¸', "csCS", "çşÇŞ"),
+];
+
+/// The letter with its accent; a letter that already has it stays.
+fn compose(accent: char, c: char) -> Option<char> {
+    let (_, _, plain, accented) = ACCENTS.iter().find(|a| a.0 == accent)?;
+    if accented.contains(c) {
+        return Some(c);
+    }
+    let index = plain.chars().position(|p| p == c)?;
+    accented.chars().nth(index)
+}
+
+fn spacing(accent: char) -> char {
+    ACCENTS
+        .iter()
+        .find(|a| a.0 == accent)
+        .map_or(accent, |a| a.1)
+}
+
+/// The combining accent of a dead key given as the character alone.
+#[cfg(windows)]
+fn combining(spacing: char) -> char {
+    ACCENTS
+        .iter()
+        .find(|a| a.1 == spacing)
+        .map_or(spacing, |a| a.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flair_core::settings::config::ExpansionMode;
+    use std::sync::Mutex;
+
+    /// One test: the counters are shared by the whole process.
+    #[test]
+    fn keys_are_followed_by_window() {
+        let seen: Arc<Mutex<Vec<Typed>>> = Arc::default();
+        let settings = Settings {
+            rules: Rules {
+                keywords: vec![(";été".into(), "a".into()), ("^x".into(), "b".into())],
+                mode: ExpansionMode::Immediate,
+                within_words: false,
+            },
+            excluded: vec!["KeePassXC".into()],
+        };
+        let sink = Arc::clone(&seen);
+        let mut t = Tracker::new(
+            &settings,
+            Arc::new(move |typed| sink.lock().expect("lock").push(typed)),
+        );
+        let window = Some(Target::Window(paste::Window::for_tests(7)));
+        let take = || std::mem::take(&mut *seen.lock().expect("lock"));
+        let typed = |t: &mut Tracker| {
+            for key in [
+                Key::Char(';'),
+                Key::Dead('\u{301}'),
+                Key::Char('e'),
+                Key::Modifier,
+                Key::Char('t'),
+                Key::Dead('\u{301}'),
+                Key::Char('é'), // already composed by the system
+            ] {
+                t.key(key);
+            }
+        };
+
+        t.focus_changed(false, window, &["gedit".into()]);
+        typed(&mut t);
+        let found = take();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].id.as_str(), found[0].erase), ("a", 4));
+        assert!(found[0].is_current());
+        t.key(Key::Modifier);
+        assert!(found[0].is_current());
+        // Typing goes on in Flair (arguments of the snippet): still there.
+        t.focus_changed(true, None, &[]);
+        t.key(Key::Char('z'));
+        assert!(found[0].is_current());
+        t.focus_changed(false, window, &[]);
+        t.key(Key::Char('z'));
+        assert!(!found[0].is_current());
+
+        // A dead key that does not compose gives both characters.
+        t.key(Key::Other);
+        t.key(Key::Dead('\u{302}'));
+        t.key(Key::Char('x'));
+        assert_eq!(take().len(), 1);
+
+        // Nothing in the excluded applications, nor where pasting fails.
+        t.focus_changed(false, window, &["keepassxc".into()]);
+        typed(&mut t);
+        t.focus_changed(false, Some(Target::Elevated), &[]);
+        typed(&mut t);
+        assert!(take().is_empty());
+    }
+}

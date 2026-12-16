@@ -9,6 +9,7 @@ mod fit;
 mod key_guard;
 mod screens;
 mod snippet_args;
+mod snippet_expand;
 mod snippet_paste;
 mod view;
 
@@ -107,6 +108,8 @@ pub struct Flair {
     /// Window that had the focus when Flair was shown (`None`: nowhere to
     /// paste).
     paste_target: Option<flair_platform::paste::Target>,
+    /// Observes the keywords typed elsewhere (`snippets.expansion`).
+    observer: Option<flair_platform::expansion::Observer>,
     /// The snippet being used is copied, not pasted: say why at the next show.
     explain_copy: bool,
     /// The snippets (the search's, or in memory in UI tests).
@@ -319,6 +322,7 @@ impl Flair {
             editor: None,
             args: None,
             paste_target: None,
+            observer: None,
             explain_copy: false,
             snippets: init.sources.as_ref().map_or_else(
                 || {
@@ -363,6 +367,7 @@ impl Flair {
             started: init.started,
             dev: init.dev,
         };
+        state.sync_expansion();
         // Development: the bar is open before the window is created at its size.
         if state.dev.favorites {
             state.refresh_favorites();
@@ -630,6 +635,7 @@ impl Flair {
                 }
                 Task::none()
             }
+            External::Keyword(typed) => self.keyword_typed(typed),
             External::PasteFailed(error) => self.paste_failed(error),
             External::SystemTheme(dark) => {
                 tracing::info!(dark, "system theme changed");
@@ -813,6 +819,7 @@ impl Flair {
         // An import may have replaced the favorites.
         self.favorites.reload();
         self.refresh_favorites();
+        self.sync_expansion();
         tracing::info!("configuration reloaded");
     }
 
@@ -908,6 +915,9 @@ impl Flair {
     }
 
     fn on_key(&mut self, key: &Key, physical: Physical, modifiers: Modifiers) -> Task<Message> {
+        if self.args.is_some() {
+            return self.args_key(key, modifiers);
+        }
         if let Some(e) = self.editor.as_deref() {
             if !e.guide {
                 return self.editor_key(key, modifiers);
@@ -916,9 +926,6 @@ impl Flair {
             if matches!(key, Key::Named(Named::Escape)) {
                 return self.close_guide();
             }
-        }
-        if self.args.is_some() {
-            return self.args_key(key, modifiers);
         }
         if let Some(task) = self.on_favorites_key(key, physical, modifiers) {
             return task;
@@ -1185,6 +1192,7 @@ impl Flair {
         if removed.is_some() {
             tracing::info!(%id, "snippet deleted");
             self.undo_snippet = true;
+            self.sync_expansion();
         }
         // The list again, without it.
         self.search(self.input.clone())
@@ -1193,11 +1201,13 @@ impl Flair {
     /// `> undo` after deleting a snippet.
     fn undo_delete_snippet(&mut self) -> Option<String> {
         self.undo_snippet = false;
-        let sources = self.sources.as_ref()?;
-        let mut store = sources.snippets.store()?;
-        let id = store.undo_remove()?;
-        let name = store.get(&id)?.name.clone();
-        tracing::info!(%id, "snippet restored");
+        let name = {
+            let mut store = self.sources.as_ref()?.snippets.store()?;
+            let id = store.undo_remove()?;
+            tracing::info!(%id, "snippet restored");
+            store.get(&id)?.name.clone()
+        };
+        self.sync_expansion();
         Some(name)
     }
 
@@ -1573,11 +1583,11 @@ impl Flair {
     }
 
     fn frame_height(&self) -> f32 {
-        if self.editor.as_deref().is_some_and(|e| !e.guide) {
+        if self.args.is_some() {
+            self.args_height()
+        } else if self.editor.as_deref().is_some_and(|e| !e.guide) {
             // Fixed: the window does not jump while typing.
             design::max_window_height()
-        } else if self.args.is_some() {
-            self.args_height()
         } else if self.favorites_shown() {
             design::favorites_window_height()
         } else {
@@ -2798,6 +2808,7 @@ mod tests {
             row,
             id,
             mode: SnippetMode::Copy,
+            typed: None,
         })));
         assert!(app.args.is_none());
         assert!(!app.visible);
@@ -2821,6 +2832,23 @@ mod tests {
         assert_eq!(app.rows()[0].title, app.i18n.t("snippet-paste-failed"));
         let _ = app.update(Message::CloseRequested);
         assert!(app.info_rows.is_empty());
+    }
+
+    #[test]
+    fn the_first_keyword_advises_the_expansion() {
+        let mut app = app();
+        assert!(app.observer.is_none());
+        if !flair_platform::expansion::is_supported() {
+            assert_eq!(app.expansion_hint(), None);
+            return;
+        }
+        let hint = app.expansion_hint().expect("advice");
+        assert!(hint.contains("> snippets expansion"), "{hint}");
+        app.config.snippets.expansion = true;
+        assert_eq!(app.expansion_hint(), None);
+        // UI tests never observe the keyboard.
+        app.sync_expansion();
+        assert!(app.observer.is_none());
     }
 
     #[test]

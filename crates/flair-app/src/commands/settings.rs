@@ -282,6 +282,11 @@ pub fn setting_command(c: &Command, key: &str, rest: &str, cx: &Context<'_>) -> 
     rows
 }
 
+/// The same for a setting of another command (`> snippets expansion on`).
+pub fn setting_values(key: &str, prefix: &str, rest: &str, cx: &Context<'_>) -> Vec<Row> {
+    registry::find(key).map_or_else(Vec::new, |desc| value_rows(desc, rest, prefix, cx))
+}
+
 /// Rows for a value being typed for `desc` (`prefix` is the command typed
 /// before the value, for `Tab`).
 fn value_rows(desc: &SettingDescriptor, text: &str, prefix: &str, cx: &Context<'_>) -> Vec<Row> {
