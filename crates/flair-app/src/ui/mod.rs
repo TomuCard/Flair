@@ -65,6 +65,17 @@ struct FavoriteFlash {
     seq: u64,
 }
 
+/// A change that `> undo` can revert.
+#[derive(Debug, Clone, PartialEq)]
+enum Undo {
+    /// A setting changed by a command, with its previous value.
+    Setting(String, Option<toml::Value>),
+    /// An import, with the backup made before it.
+    Import(PathBuf),
+    /// A deleted snippet (kept by the store).
+    Snippet,
+}
+
 pub struct Flair {
     /// The launcher window. Kept alive (hidden) between uses, except where it
     /// cannot be hidden (Wayland): it is then closed and reopened.
@@ -83,11 +94,8 @@ pub struct Flair {
     dialog_open: bool,
     /// Newer version found by the automatic check.
     update_available: Option<String>,
-    /// Backup made before the last import (`> undo`).
-    last_import_backup: Option<PathBuf>,
-    /// Last setting changed by a command, with its previous value (`> undo`,
-    /// before the import backup).
-    last_setting: Option<(String, Option<toml::Value>)>,
+    /// What `> undo` reverts, the last change at the end.
+    undo: Vec<Undo>,
     /// Words of the `>` commands, from the active languages.
     words: flair_core::command_words::CommandWords,
     /// Input languages available (`> langue`).
@@ -98,8 +106,6 @@ pub struct Flair {
     pending_confirm: Option<String>,
     /// Id of the snippet row waiting for a second `Ctrl+Delete`.
     pending_delete: Option<String>,
-    /// The last undoable change is a deleted snippet (`> undo` restores it).
-    undo_snippet: bool,
     /// The snippet editor, replacing the field and the list. Kept when the
     /// window hides (the draft is not lost).
     editor: Option<Box<editor::Editor>>,
@@ -311,14 +317,12 @@ impl Flair {
             screen_rows: Vec::new(),
             dialog_open: false,
             update_available: None,
-            last_import_backup: None,
-            last_setting: None,
+            undo: Vec::new(),
             words,
             languages,
             completions: Vec::new(),
             pending_confirm: None,
             pending_delete: None,
-            undo_snippet: false,
             editor: None,
             args: None,
             paste_target: None,
@@ -1191,16 +1195,25 @@ impl Flair {
             .and_then(|mut store| store.remove(id));
         if removed.is_some() {
             tracing::info!(%id, "snippet deleted");
-            self.undo_snippet = true;
+            self.record_undo(Undo::Snippet);
             self.sync_expansion();
         }
         // The list again, without it.
         self.search(self.input.clone())
     }
 
+    /// Remembers a change for `> undo`: the last one of each kind, most
+    /// recent last.
+    fn record_undo(&mut self, change: Undo) {
+        self.undo.retain(|u| {
+            // Reading the files again forgets the deleted snippet.
+            *u != Undo::Snippet && std::mem::discriminant(u) != std::mem::discriminant(&change)
+        });
+        self.undo.push(change);
+    }
+
     /// `> undo` after deleting a snippet.
     fn undo_delete_snippet(&mut self) -> Option<String> {
-        self.undo_snippet = false;
         let name = {
             let mut store = self.sources.as_ref()?.snippets.store()?;
             let id = store.undo_remove()?;
@@ -2292,6 +2305,39 @@ mod tests {
                 .expect("read")
                 .contains("max_results = 8 # kept")
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn undo_reverts_the_last_change_first() {
+        let (mut app, dir) = app_with_config("undo-order");
+        let backup = dir.join("backup.flair");
+        let _ = app.update(Message::InputChanged("> config max_results 12".into()));
+        named(&mut app, Named::Enter, Code::Enter);
+        let imported = |path: &PathBuf| {
+            Message::Done(Done::Imported(Ok((
+                flair_core::archive::Applied::default(),
+                Some(path.clone()),
+            ))))
+        };
+        let undo = |app: &mut Flair| {
+            let _ = app.update(Message::InputChanged("> annuler".into()));
+            named(app, Named::Enter, Code::Enter);
+        };
+        // An import after a setting: the import goes first.
+        let _ = app.update(imported(&backup));
+        undo(&mut app);
+        assert_eq!(app.config.max_results, 12);
+        assert!(matches!(app.undo[..], [Undo::Setting(..)]));
+        undo(&mut app);
+        assert_eq!(app.config.max_results, 8);
+        // A setting after an import: the setting goes first.
+        let _ = app.update(imported(&backup));
+        let _ = app.update(Message::InputChanged("> config max_results 10".into()));
+        named(&mut app, Named::Enter, Code::Enter);
+        undo(&mut app);
+        assert_eq!(app.config.max_results, 8);
+        assert_eq!(app.undo, [Undo::Import(backup)]);
         let _ = std::fs::remove_dir_all(dir);
     }
 
