@@ -2,6 +2,7 @@
 //! history), built once at startup and kept across configuration reloads.
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -10,13 +11,16 @@ use flair_core::frecency::Frecency;
 use flair_core::history::History;
 use flair_core::i18n::{I18n, Lang};
 use flair_core::lexicon;
+use flair_core::result::SnippetMode;
 use flair_core::settings::Config;
+use flair_core::settings::config::SnippetAction;
 use flair_platform::paths::Paths;
 use flair_providers::Providers;
 use flair_providers::apps::{AppsProvider, Texts};
 use flair_providers::calc::currency::{Rates, SharedRates};
 use flair_providers::calc::{self, CalcProvider, Calculator};
 use flair_providers::files::{self, FilesProvider};
+use flair_providers::snippets::{self as snippets, SharedSnippets, SnippetsProvider};
 use flair_providers::system::{self, SystemProvider};
 use flair_providers::web::{self, Engine, WebProvider};
 
@@ -27,6 +31,11 @@ pub struct Sources {
     pub files: FilesProvider,
     pub frecency: Arc<Mutex<Frecency>>,
     pub history: Arc<Mutex<History>>,
+    /// The user's snippets, read at the first use.
+    pub snippets: SharedSnippets,
+    /// Snippets can be pasted into the window used before Flair (updated at
+    /// each show).
+    pub can_paste: Arc<AtomicBool>,
     rates: Arc<RatesStore>,
     lexicon_dir: PathBuf,
 }
@@ -283,12 +292,17 @@ impl Sources {
             )
             .with_history(Arc::clone(&history)),
         );
+        let snippets = snippets::Snippets::new(flair_core::snippets::store::SnippetStore::new(
+            paths.data_dir.join(flair_core::snippets::store::FILE_NAME),
+        ));
         Self {
             apps,
             calc,
             files,
             frecency,
             history,
+            snippets,
+            can_paste: Arc::default(),
             rates,
             lexicon_dir,
         }
@@ -306,6 +320,9 @@ impl Sources {
         }
         if config.files.enabled {
             sources.push(Arc::new(self.files.clone()));
+        }
+        if config.providers.snippets {
+            sources.push(Arc::new(self.snippets_provider(config)));
         }
         if config.providers.system {
             sources.push(Arc::new(SystemProvider::new(
@@ -331,6 +348,20 @@ impl Sources {
             ))
         });
         Arc::new(Providers::new(sources, config.max_results as usize, web))
+    }
+
+    /// The snippets as results, with the actions of the configuration.
+    pub fn snippets_provider(&self, config: &Config) -> SnippetsProvider {
+        let primary = match config.snippets.primary_action {
+            SnippetAction::Paste => SnippetMode::Paste,
+            SnippetAction::Copy => SnippetMode::Copy,
+        };
+        SnippetsProvider::new(
+            Arc::clone(&self.snippets),
+            Arc::clone(&self.frecency),
+            primary,
+            Arc::clone(&self.can_paste),
+        )
     }
 
     /// System commands found without `>`, with the words of the active
@@ -374,6 +405,10 @@ impl Sources {
         if let Ok(mut h) = self.history.lock() {
             h.set_max(config.calc.history_size as usize);
             h.reload();
+        }
+        // An import may have replaced them: read again at the next use.
+        if let Some(mut store) = self.snippets.store() {
+            store.reload();
         }
     }
 

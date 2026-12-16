@@ -14,7 +14,7 @@ use flair_platform::hotkey::HotkeyError;
 use iced::Task;
 use iced::futures::channel::{mpsc, oneshot};
 
-use super::{Flair, Message};
+use super::{Flair, Message, Undo};
 use crate::build_info;
 use crate::commands::{self, info, row};
 use crate::updater::{self, Endpoint, Release};
@@ -302,6 +302,12 @@ impl Flair {
                 &[("count", &count.to_string())],
             ));
         }
+        if let Some(snippets) = &archive.snippets {
+            contents.push(ta(
+                "import-contents-snippets",
+                &[("count", &snippets.len().to_string())],
+            ));
+        }
         let mut rows = vec![
             row(
                 "import:replace",
@@ -371,6 +377,7 @@ impl Flair {
                 let rows = super::stats_rows(&self.i18n, &crate::stats::snapshot());
                 self.message(rows)
             }
+            "snippet:new" => self.new_snippet(),
             "export" => self.set_screen(Some(Screen::Export)),
             "export:all" => self.pick_export(false),
             "export:settings" => self.pick_export(true),
@@ -378,13 +385,17 @@ impl Flair {
             "import:pick" => self.pick_import(),
             "import:replace" => self.apply_import(ImportMode::ReplaceAll),
             "import:merge" => self.apply_import(ImportMode::AddThemesAndLexicons),
-            "undo" => {
-                if self.last_setting.is_some() {
-                    self.undo_setting()
-                } else {
-                    self.undo_import()
-                }
-            }
+            "undo" => match self.undo.pop() {
+                Some(Undo::Snippet) => match self.undo_delete_snippet() {
+                    Some(name) => {
+                        self.say(self.i18n.t_args("snippet-restored", &[("name", &name)]))
+                    }
+                    None => self.say(self.i18n.t("undo-nothing")),
+                },
+                Some(Undo::Setting(key, old)) => self.undo_setting(key, old),
+                Some(Undo::Import(backup)) => self.undo_import(backup),
+                None => self.say(self.i18n.t("undo-nothing")),
+            },
             "reindex" => {
                 if let Some(sources) = &self.sources {
                     sources.apps.refresh();
@@ -499,6 +510,8 @@ impl Flair {
             languages: &self.languages,
             portable: false,
             update_available: None,
+            snippets: None,
+            example: Some(&|name: &str| self.placeholder_example(name)),
         };
         f(&cx)
     }
@@ -509,6 +522,12 @@ impl Flair {
         let Some(desc) = flair_core::settings::registry::find(key) else {
             return Task::none();
         };
+        if key == "snippets.expansion"
+            && value.as_bool() == Some(true)
+            && !flair_platform::expansion::is_supported()
+        {
+            return self.message(vec![commands::snippets::expansion_unavailable(&self.i18n)]);
+        }
         let old = commands::settings::current(&self.config, key);
         // The new shortcut is registered first: refused, the old one stays.
         if key == "hotkey"
@@ -550,7 +569,7 @@ impl Flair {
             return self.say(self.i18n.t_args("setting-failed", &[("error", &error)]));
         }
         tracing::info!(key, value = %value, "setting changed");
-        self.last_setting = Some((key.to_owned(), old));
+        self.record_undo(Undo::Setting(key.to_owned(), old));
         self.reload_config();
         let shown = self.with_command_context(|cx| commands::settings::display(&value, cx));
         let name = desc.name.get(self.i18n.lang());
@@ -599,7 +618,7 @@ impl Flair {
                     .t_args("setting-failed", &[("error", &e.to_string())]),
             );
         }
-        self.last_setting = Some((slot.to_owned(), old));
+        self.record_undo(Undo::Setting(slot.to_owned(), old));
         self.reload_config();
         let kind = self
             .i18n
@@ -648,10 +667,7 @@ impl Flair {
     }
 
     /// `> annuler` after a setting change.
-    fn undo_setting(&mut self) -> Task<Message> {
-        let Some((key, old)) = self.last_setting.take() else {
-            return self.say(self.i18n.t("undo-nothing"));
-        };
+    fn undo_setting(&mut self, key: String, old: Option<toml::Value>) -> Task<Message> {
         let Some(desc) = flair_core::settings::registry::find(&key) else {
             return Task::none();
         };
@@ -927,10 +943,7 @@ impl Flair {
         )
     }
 
-    fn undo_import(&mut self) -> Task<Message> {
-        let Some(backup) = self.last_import_backup.take() else {
-            return self.say(self.i18n.t("undo-nothing"));
-        };
+    fn undo_import(&mut self, backup: PathBuf) -> Task<Message> {
         let layout = self.layout();
         background(
             move || {
@@ -1097,9 +1110,26 @@ impl Flair {
                 self.say(self.i18n.t_args("import-failed", &[("error", &e)]))
             }
             Done::Imported(Ok((applied, backup))) => {
-                self.last_import_backup = backup;
+                match backup {
+                    Some(backup) => self.record_undo(Undo::Import(backup)),
+                    // This import cannot be reverted: nor what came before.
+                    None => self.undo.clear(),
+                }
                 self.reload_config();
                 let mut rows = vec![info(self.i18n.t("import-done"), None)];
+                if let Some(m) = applied.snippets {
+                    rows.push(info(
+                        self.i18n.t_args(
+                            "import-snippets-merged",
+                            &[
+                                ("added", &m.added.to_string()),
+                                ("renamed", &m.renamed.to_string()),
+                                ("identical", &m.identical.to_string()),
+                            ],
+                        ),
+                        None,
+                    ));
+                }
                 rows.extend(applied.renamed.iter().map(|(from, to)| {
                     info(
                         self.i18n

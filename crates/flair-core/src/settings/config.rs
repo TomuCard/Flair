@@ -28,6 +28,7 @@ pub struct Config {
     pub files: FilesConfig,
     pub resources: ResourcesConfig,
     pub providers: ProvidersConfig,
+    pub snippets: SnippetsConfig,
     pub update: UpdateConfig,
     pub web: Vec<WebEngine>,
 }
@@ -50,6 +51,7 @@ impl Default for Config {
             files: FilesConfig::default(),
             resources: ResourcesConfig::default(),
             providers: ProvidersConfig::default(),
+            snippets: SnippetsConfig::default(),
             update: UpdateConfig::default(),
             web: WebEngine::defaults(),
         }
@@ -241,6 +243,7 @@ pub struct ProvidersConfig {
     pub calculator: bool,
     pub web: bool,
     pub system: bool,
+    pub snippets: bool,
 }
 
 impl Default for ProvidersConfig {
@@ -250,6 +253,57 @@ impl Default for ProvidersConfig {
             calculator: true,
             web: true,
             system: true,
+            snippets: true,
+        }
+    }
+}
+
+/// What `Enter` does on a snippet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SnippetAction {
+    Paste,
+    Copy,
+}
+
+/// When a keyword typed in another application is replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExpansionMode {
+    /// As soon as its last character is typed.
+    Immediate,
+    /// After a delimiter (space, punctuation…), which is kept.
+    AfterDelimiter,
+    /// After a delimiter, which is removed.
+    AfterDelimiterDiscard,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SnippetsConfig {
+    pub primary_action: SnippetAction,
+    pub restore_clipboard: bool,
+    /// Milliseconds between giving the focus back and `Ctrl+V`.
+    pub paste_delay: u32,
+    pub expansion: bool,
+    pub expansion_mode: ExpansionMode,
+    pub expand_within_words: bool,
+    /// Process names (Windows, without `.exe`) or `WM_CLASS` (X11).
+    pub excluded_apps: Vec<String>,
+}
+
+impl Default for SnippetsConfig {
+    fn default() -> Self {
+        Self {
+            primary_action: SnippetAction::Paste,
+            restore_clipboard: true,
+            paste_delay: 50,
+            expansion: false,
+            expansion_mode: ExpansionMode::Immediate,
+            expand_within_words: false,
+            excluded_apps: ["keepassxc", "keepass", "1password", "bitwarden"]
+                .map(String::from)
+                .to_vec(),
         }
     }
 }

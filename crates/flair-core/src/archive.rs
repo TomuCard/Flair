@@ -11,6 +11,7 @@
 //! data/history.json  calculation history
 //! data/frecency.json usage data
 //! data/favorites.json favorites bar
+//! data/snippets.json snippets (not in "settings only" files)
 //! ```
 //!
 //! A `.flair` file is untrusted: only the paths above are read, any absolute
@@ -43,6 +44,7 @@ pub const KEPT_BACKUPS: usize = 10;
 const HISTORY: &str = "history.json";
 const FRECENCY: &str = "frecency.json";
 const FAVORITES: &str = "favorites.json";
+const SNIPPETS: &str = crate::snippets::store::FILE_NAME;
 
 /// Where the user files live (from `flair_platform::paths`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +93,8 @@ pub struct Contents {
     pub frecency: bool,
     /// Apps of the favorites bar.
     pub favorites: Option<usize>,
+    /// Snippets.
+    pub snippets: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +153,8 @@ pub struct Archive {
     pub history: Option<String>,
     pub frecency: Option<String>,
     pub favorites: Option<String>,
+    /// Valid snippets of the file (invalid ones are left out, with a warning).
+    pub snippets: Option<Vec<crate::snippets::Snippet>>,
     pub warnings: Vec<Warning>,
 }
 
@@ -157,7 +163,8 @@ pub struct Archive {
 pub enum ImportMode {
     /// Configuration, themes, lexicons and data become those of the file.
     ReplaceAll,
-    /// Only add the themes and lexicons; current settings are kept.
+    /// Only add the themes, lexicons and snippets (merged, see
+    /// [`crate::snippets::store::merge`]); current settings are kept.
     AddThemesAndLexicons,
 }
 
@@ -251,6 +258,12 @@ pub fn export(
             contents.favorites = Some(crate::favorites::parse(&text).len());
             files.push((format!("data/{FAVORITES}"), text.into_bytes()));
         }
+        if let Ok(text) = fs::read_to_string(layout.data_dir.join(SNIPPETS)) {
+            contents.snippets = crate::snippets::store::parse(&text)
+                .ok()
+                .map(|p| p.snippets.len());
+            files.push((format!("data/{SNIPPETS}"), text.into_bytes()));
+        }
     }
 
     let manifest = ArchiveManifest {
@@ -305,6 +318,7 @@ enum Slot {
     History,
     Frecency,
     Favorites,
+    Snippets,
     Unknown,
 }
 
@@ -326,6 +340,7 @@ fn slot(name: &str) -> Result<Slot, ArchiveError> {
         Some(("data", HISTORY)) => Slot::History,
         Some(("data", FRECENCY)) => Slot::Frecency,
         Some(("data", FAVORITES)) => Slot::Favorites,
+        Some(("data", SNIPPETS)) => Slot::Snippets,
         _ => Slot::Unknown,
     })
 }
@@ -394,6 +409,23 @@ pub fn read(path: &Path, home: &Path) -> Result<Archive, ArchiveError> {
                 Ok(_) => archive.lexicons.push((file, text)),
                 Err(e) => archive.warnings.push(invalid(e.message().to_owned())),
             },
+            Slot::Snippets => match crate::snippets::store::parse(&text) {
+                Ok(parsed) if parsed.newer => {
+                    archive
+                        .warnings
+                        .push(invalid("written by a more recent Flair".into()));
+                }
+                Ok(parsed) => {
+                    if parsed.skipped > 0 {
+                        archive.warnings.push(invalid(format!(
+                            "{} invalid snippet(s) ignored",
+                            parsed.skipped
+                        )));
+                    }
+                    archive.snippets = Some(parsed.snippets);
+                }
+                Err(e) => archive.warnings.push(invalid(e.to_string())),
+            },
             Slot::History | Slot::Frecency | Slot::Favorites => {
                 if let Err(e) = serde_json::from_str::<serde_json::Value>(&text) {
                     archive.warnings.push(invalid(e.to_string()));
@@ -454,6 +486,8 @@ pub fn read(path: &Path, home: &Path) -> Result<Archive, ArchiveError> {
 pub struct Applied {
     /// Imported themes/lexicons renamed because the name existed (`from`, `to`).
     pub renamed: Vec<(String, String)>,
+    /// Snippets merged into the current ones (adding import).
+    pub snippets: Option<crate::snippets::store::MergeSummary>,
 }
 
 /// Writes through a temporary file then renames, so readers never see half a file.
@@ -512,6 +546,10 @@ pub fn apply(
             if let Some(favorites) = &archive.favorites {
                 write_atomic(&layout.data_dir.join(FAVORITES), favorites.as_bytes())?;
             }
+            if let Some(snippets) = &archive.snippets {
+                let text = crate::snippets::store::serialize(snippets);
+                write_atomic(&layout.data_dir.join(SNIPPETS), text.as_bytes())?;
+            }
         }
         ImportMode::AddThemesAndLexicons => {
             for (files, dir) in groups {
@@ -522,6 +560,29 @@ pub fn apply(
                     }
                     write_atomic(&dir.join(&target), text.as_bytes())?;
                 }
+            }
+            if let Some(incoming) = &archive.snippets {
+                let file = layout.data_dir.join(SNIPPETS);
+                let current = match fs::read_to_string(&file) {
+                    Ok(text) => crate::snippets::store::parse(&text)
+                        .map_err(|e| ArchiveError::Invalid(format!("{SNIPPETS}: {e}")))?,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        crate::snippets::store::Parsed::default()
+                    }
+                    Err(e) => return Err(e.into()),
+                };
+                if current.newer {
+                    return Err(ArchiveError::Newer);
+                }
+                let (added, summary) =
+                    crate::snippets::store::merge(&current.snippets, incoming.clone());
+                if summary.added > 0 {
+                    let mut all = current.snippets;
+                    all.extend(added);
+                    let text = crate::snippets::store::serialize(&all);
+                    write_atomic(&file, text.as_bytes())?;
+                }
+                applied.snippets = Some(summary);
             }
         }
     }
@@ -650,6 +711,22 @@ mod tests {
                 b"[\"app:Firefox\", \"app:Code\"]",
             )
             .expect("favorites");
+            let snippets = [
+                crate::snippets::Snippet {
+                    keyword: Some(";adr".into()),
+                    tags: vec!["travail".into()],
+                    ..crate::snippets::Snippet::new(
+                        "Adresse pro",
+                        "**Jeanne Martin**\n12 rue des Lilas",
+                    )
+                },
+                crate::snippets::Snippet::new("Signature", "Cordialement"),
+            ];
+            write_atomic(
+                &self.layout.data_dir.join(SNIPPETS),
+                crate::snippets::store::serialize(&snippets).as_bytes(),
+            )
+            .expect("snippets");
         }
 
         fn origin() -> Origin {
@@ -670,7 +747,7 @@ mod tests {
                     files.push((format!("{prefix}/{name}"), fs::read(path).expect("read")));
                 }
             }
-            for file in [HISTORY, FRECENCY, FAVORITES] {
+            for file in [HISTORY, FRECENCY, FAVORITES, SNIPPETS] {
                 if let Ok(data) = fs::read(self.layout.data_dir.join(file)) {
                     files.push((file.into(), data));
                 }
@@ -718,6 +795,7 @@ mod tests {
         assert_eq!(manifest.contents.history_entries, Some(2));
         assert!(manifest.contents.frecency);
         assert_eq!(manifest.contents.favorites, Some(2));
+        assert_eq!(manifest.contents.snippets, Some(2));
 
         // Same PC (same home): byte for byte identical, except `~` in roots.
         let target = Sandbox::new("dst");
@@ -829,6 +907,105 @@ mod tests {
             .collect();
         assert!(names.iter().all(|n| !n.starts_with("data/")), "{names:?}");
         assert!(names.contains(&"config.toml".to_owned()));
+        assert_eq!(manifest.contents.snippets, None);
+    }
+
+    #[test]
+    fn unknown_data_files_are_ignored_with_a_warning() {
+        // What a version without snippets did with `data/snippets.json`, and
+        // what this one does with data files of later versions: same format,
+        // nothing refused.
+        let s = Sandbox::new("unknown-data");
+        let file = s.root.join("later.flair");
+        raw_zip(
+            &file,
+            &[
+                ("manifest.json", &manifest_json(FORMAT, CONFIG_VERSION)),
+                ("data/clipboard.json", b"[]"),
+            ],
+        );
+        let archive = read(&file, &s.layout.home).expect("read");
+        assert_eq!(
+            archive.warnings,
+            [Warning::Ignored("data/clipboard.json".into())]
+        );
+    }
+
+    #[test]
+    fn invalid_snippets_are_ignored_and_reported() {
+        let s = Sandbox::new("bad-snippets");
+        let file = s.root.join("s.flair");
+        raw_zip(
+            &file,
+            &[
+                ("manifest.json", &manifest_json(FORMAT, CONFIG_VERSION)),
+                (
+                    "data/snippets.json",
+                    br#"{"format": 1, "snippets": [{"name": "A", "text": "x"}, {"name": "", "text": "y"}]}"#,
+                ),
+            ],
+        );
+        let archive = read(&file, &s.layout.home).expect("read");
+        assert_eq!(archive.snippets.as_ref().map(Vec::len), Some(1));
+        assert!(
+            matches!(&archive.warnings[..], [Warning::Invalid { path, .. }] if path == "data/snippets.json"),
+            "{:?}",
+            archive.warnings
+        );
+    }
+
+    #[test]
+    fn adding_merges_the_snippets() {
+        let s = Sandbox::new("merge-snippets");
+        s.populate();
+        let file = s.root.join("other.flair");
+        let other = [
+            crate::snippets::Snippet::new("Signature", "Bien à vous"),
+            crate::snippets::Snippet::new("Signature", "Cordialement"),
+            crate::snippets::Snippet {
+                keyword: Some(";adr".into()),
+                ..crate::snippets::Snippet::new("Mail", "Bonjour")
+            },
+        ];
+        raw_zip(
+            &file,
+            &[
+                ("manifest.json", &manifest_json(FORMAT, CONFIG_VERSION)),
+                (
+                    "data/snippets.json",
+                    crate::snippets::store::serialize(&other[..1]).as_bytes(),
+                ),
+            ],
+        );
+        let archive = read(&file, &s.layout.home).expect("read");
+        let applied = apply(&archive, &s.layout, ImportMode::AddThemesAndLexicons).expect("apply");
+        assert_eq!(applied.snippets.map(|m| (m.added, m.renamed)), Some((1, 1)));
+        let names: Vec<String> =
+            crate::snippets::store::read_file(&s.layout.data_dir.join(SNIPPETS))
+                .expect("snippets")
+                .snippets
+                .into_iter()
+                .map(|s| s.name)
+                .collect();
+        assert_eq!(names, ["Adresse pro", "Signature", "Signature (2)"]);
+        // Identical one, and a keyword already taken.
+        raw_zip(
+            &file,
+            &[
+                ("manifest.json", &manifest_json(FORMAT, CONFIG_VERSION)),
+                (
+                    "data/snippets.json",
+                    crate::snippets::store::serialize(&other[1..]).as_bytes(),
+                ),
+            ],
+        );
+        let archive = read(&file, &s.layout.home).expect("read");
+        let applied = apply(&archive, &s.layout, ImportMode::AddThemesAndLexicons).expect("apply");
+        let summary = applied.snippets.expect("merged");
+        assert_eq!(
+            (summary.added, summary.identical, summary.keywords_dropped),
+            (1, 1, 1)
+        );
     }
 
     #[test]

@@ -465,6 +465,30 @@ impl Calculator {
         known
     }
 
+    /// The current time of its clock.
+    pub fn now(&self) -> jiff::ZonedDateTime {
+        self.clock.now()
+    }
+
+    /// Order of numeric dates (`date_format`, resolved).
+    pub fn date_order(&self) -> DateOrder {
+        self.order
+    }
+
+    /// Whether results are written in French.
+    pub fn french(&self) -> bool {
+        self.style.french
+    }
+
+    /// The main result, as shown (`{calculator}` in snippets); `None`
+    /// without one.
+    pub fn main_result(&self, input: &str) -> Option<String> {
+        match self.calculate(input, &CancellationToken::new())? {
+            Calculation::Values { main, .. } => Some(main.display),
+            _ => None,
+        }
+    }
+
     /// Normalizes and evaluates an input; `None` if it is not a calculation.
     pub fn calculate(&self, input: &str, cancel: &CancellationToken) -> Option<Calculation> {
         let input = input.trim();
@@ -956,6 +980,11 @@ impl CalcProvider {
     }
 
     /// New settings or lexicons.
+    /// The calculator in use.
+    pub fn calculator(&self) -> Option<Arc<Calculator>> {
+        self.calculator.read().ok().map(|c| Arc::clone(&c))
+    }
+
     pub fn replace(&self, calculator: Calculator, texts: Texts) {
         if let Ok(mut c) = self.calculator.write() {
             *c = Arc::new(calculator);

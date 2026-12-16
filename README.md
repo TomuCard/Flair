@@ -61,6 +61,57 @@ On tape un calcul, en français, en anglais ou en mélangeant les deux : `15% de
 - **Ce que Flair ajoute à fend-core** (vérifié avant de coder) : les unités `kbit`/`Mbit`/`Gbit` et `Kibit`/`Mibit`, `Mbps`, les octets français (`Ko`, `Mo`, `Go`, `Kio`…, `Mo` étant le mois pour fend) ; `gcd`/`pgcd`, `lcm`/`ppcm`, test de primalité (Miller-Rabin) et forme fonction de `nCr(n; k)`/`nPr` ; l'ajout et le retrait de pourcentages (`240 + 15%` = 276, fend donne 240,15) ; le regroupement des quantités (`100 km / 1.5h`, que fend lit `(100 km / 1.5) × h`) ; `5 ft 11 in` et `5 pieds 11` additionnés ; les degrés par défaut en trigonométrie (`angle_unit`) ; `kWh` pour une puissance multipliée par une durée (fend répond en joules) ; `x` et `·` pour multiplier ; les préfixes `0x`/`0b`/`0o` des conversions de base ; l'arrondi aux chiffres significatifs et la notation scientifique en sortie.
 - **Tests** : `lexicon/tests/{common,fr,en}.toml`, environ 400 cas exécutés avec chaque combinaison de langues (`fr`, `en`, `fr`+`en`, `en`+`fr`) et dans les deux langues d'interface ; chaque cas français a son jumeau anglais au même résultat ; tests de propriétés (`proptest`) : aucune saisie ne fait paniquer le moteur.
 
+## Snippets
+
+Des textes enregistrés une fois, retrouvés en quelques touches : on tape le nom, le mot-clé (`;adr`), un tag (`#travail`) ou un morceau du texte, sans préfixe, et les snippets se mêlent aux autres résultats. `> snippets` les liste tous : épinglés d'abord, puis les plus utilisés, puis par nom ; `> snippets adr` et `> snippets #travail` filtrent, `Tab` complète un tag.
+
+`Entrée` **colle** le snippet dans l'application utilisée juste avant Flair, placeholders évalués, avec sa mise en forme. Cahier des charges : [`PROMPT_SNIPPET.md`](PROMPT_SNIPPET.md).
+
+- **Fichier** : `snippets.json` dans le dossier de données, à côté de `favorites.json`, lu à la première utilisation (pas au démarrage) et écrit de façon atomique. Format versionné : `{"format": 1, "snippets": [{"name": "Adresse pro", "text": "…", "keyword": ";adr", "tags": ["travail"], "icon": "map-pin"}]}` ; `id`, `pinned`, `created` et `updated` sont ajoutés s'ils manquent. Un snippet invalide est ignoré (et signalé dans les logs, sans son texte), les autres restent. Un fichier d'un format plus récent n'est jamais écrasé : il est mis de côté en `snippets.json.newer` avant la première écriture.
+- **Règles** : nom obligatoire (100 caractères au plus), unique sans tenir compte de la casse ni des accents ; texte non vide, 65 535 caractères au plus ; mot-clé facultatif, 32 caractères au plus, sans espace, guillemet ni accent grave, unique, et jamais le début d'un autre mot-clé (`;a` et `;adr` ne peuvent pas coexister) ; 10 tags au plus, sans `#` ni virgule. Icônes : une trentaine d'icônes Lucide (`file-text` par défaut, `mail`, `map-pin`, `pen-line`, `house`…).
+- **Mise en forme** (`flair-core/src/snippets/markup.rs`, un petit analyseur, pas de moteur Markdown) : `**gras**`, `*italique*`, `++souligné++`, `~~barré~~`, `[texte](https://…)`, imbrications comprises (`**gras *et italique***`) ; `\*`, `\{`, `\\` écrivent le caractère. Un marqueur sans partenaire reste du texte (`2 * 3 * 4`, `C++`). Liens `http://`, `https://` et `mailto:` seulement (`javascript:` ou `file:` restent du texte). Les placeholders sont découpés d'abord et restent entiers : leur valeur est toujours du texte littéral, et un placeholder peut être dans l'adresse d'un lien (encodé pour l'URL, sauf avec `| raw`). Un snippet mis en forme est copié **à la fois** en HTML (`<b>`, `<i>`, `<u>`, `<s>`, `<a>`, texte échappé, `<br>`) et en texte brut (marqueurs retirés, un lien devient `texte (adresse)`) : l'application cible prend ce qu'elle sait lire (Word, LibreOffice, Gmail lisent le HTML). Sans mise en forme, ou avec `Alt+Entrée`, texte brut seulement. Presse-papier : `arboard`, une seule instance sur un thread dédié démarré à la première copie (sous X11, le texte copié n'existe que tant que son propriétaire répond ; sous Wayland, celui de XWayland).
+- **Éditeur** (`> snippet nouveau`, la ligne « Créer un snippet » en tête de `> snippets`, `Ctrl+E` pour modifier, `Ctrl+D` pour dupliquer) : il remplace la barre et la liste, à hauteur fixe. Le texte à gauche, édité sous sa forme source et surligné (marqueurs en texte discret, gras en semi-gras ; souligné et barré n'ont que leurs marqueurs, le champ de texte d'Iced ne sait dessiner que couleur et police), avec sa barre : `Ctrl+B` gras, `Ctrl+I` italique, `Ctrl+U` souligné, `Ctrl+Maj+X` barré (la sélection, ou une paire de marqueurs au curseur ; à nouveau pour retirer), `Ctrl+K` lien (une adresse sélectionnée donne `[adresse](adresse)`, un texte `[texte]()` curseur entre les parenthèses), `Ctrl+Espace` retire la mise en forme de la sélection (placeholders gardés), `Ctrl+Z` / `Ctrl+Maj+Z` annulent et rétablissent (100 états, frappe regroupée par mot ; le champ de texte d'Iced n'a pas d'annulation). Touches logiques : en AZERTY comme en QWERTY. À droite : nom et icône (une grille de 30 icônes, `Alt+↓` ou le chevron, filtrable par nom français ou anglais), mot-clé (vérifié à la frappe), tags (pastilles ; une liste floue des tags existants et « Créer le tag » en tapant, `Retour arrière` dans le champ vide retire le dernier). `Tab` passe d'un champ à l'autre. `Ctrl+Entrée` enregistre : en cas d'erreur, le pied la dit et le focus va au champ ; sinon retour à la liste d'où on venait, le snippet sélectionné. `Échap` ferme ce qui est ouvert, puis revient ; avec des modifications, il en faut un second. Le brouillon survit au masquage de Flair (et à la libération de la mémoire). Renommer un snippet met à jour les `{snippet name="…"}` des autres dans la même écriture. Toutes les dimensions sont dans `design.rs`.
+- **Placeholders dynamiques** (analyse : `flair-core/src/snippets/placeholder.rs` ; évaluation : `flair-providers/src/snippets/expand.rs`) : `{date}`, `{clipboard | trim}`, `{argument name="client"}`… évalués à l'utilisation, hors du thread de l'interface, dans cet ordre : snippets cités (mise en forme comprise), puis chaque placeholder dans l'ordre du texte, puis le rendu. La valeur d'un placeholder est toujours du texte littéral (un `{clipboard}` qui contient `**` ne met rien en gras) ; dans l'adresse d'un lien, elle est encodée pour une URL, sauf avec `raw`. Un placeholder invalide reste tel qu'il est écrit. Le presse-papier n'est lu que si le snippet en a besoin, et tronqué au-delà de 1 Mo. Aucun placeholder n'exécute de commande, ne lit de fichier ni n'accède au réseau. Avec des `{argument}`, la ligne du champ montre le snippet et jusqu'à 3 petits champs, la liste dessous l'aperçu du texte (ou les choix d'un argument à `options`) ; `Tab` change de champ, `Entrée` colle (un argument obligatoire vide garde l'écran, en `accent`), `Échap` revient. Dans l'éditeur : placeholders valides en `accent`, sélecteur `{}` (`Ctrl+Maj+P`, ou en tapant `{` : `Entrée` insère la forme simple, `Tab` celle avec ses options, la valeur sélectionnée), avertissements sous les champs (placeholders non reconnus, `{cursor}` en trop, snippet cité introuvable). Le guide (`> aide snippets`, ou « Guide des snippets » dans l'éditeur) a une ligne par placeholder ; `Entrée` donne sa syntaxe et un exemple calculé. Tableau généré depuis le catalogue (`flair-core/src/snippets/catalog.rs`) ; 173 cas de test dans `crates/flair-providers/tests/placeholders.toml`, horloge fixe :
+
+<!-- placeholders:start -->
+| Placeholder | Description | Exemple |
+|---|---|---|
+| `{clipboard}` | Le dernier texte copié. Le texte du presse-papier au moment de l'utilisation ; vide s'il ne contient pas de texte. | `{clipboard \| trim}` |
+| `{date}` | La date du jour. Suit le réglage date_format. Options : offset (+1d, -2M, +1y…), format (yyyy-MM-dd, EEEE d MMMM…), locale (fr, en-US, fr-CA…). | `{date offset=+1d}` |
+| `{time}` | L'heure. Au format des résultats de Flair. Options : offset (+3h +30m), format (HH:mm, h:mm a…), locale. | `{time offset="+3h +30m"}` |
+| `{datetime}` | La date et l'heure. La date puis l'heure. Options : offset, format, locale. | `{datetime}` |
+| `{day}` | Le jour de la semaine. Options : offset (+1d pour demain), format, locale. | `{day offset=+1d}` |
+| `{argument}` | Une valeur demandée avant la copie. name partage la valeur entre plusieurs placeholders, default la rend facultative, options="a, b" propose une liste. 3 arguments au plus. | `{argument name="prénom" default="Camille"}` |
+| `{cursor}` | La place du curseur après le collage. Un seul par snippet : les suivants sont ignorés. Retiré sans effet pour une copie. | `Bonjour {cursor},` |
+| `{snippet}` | Le texte d'un autre snippet. Par son nom (casse ignorée), mise en forme comprise. Un seul niveau : un snippet cité dans le snippet cité est ignoré. | `{snippet name="Signature"}` |
+| `{calculator}` | Le résultat d'un calcul. Le résultat principal de la calculatrice de Flair. L'expression peut contenir d'autres placeholders. | `{calculator expression="15% de 240"}` |
+| `{uuid}` | Un identifiant unique. Un UUID v4 aléatoire en minuscules, nouveau à chaque fois. | `{uuid}` |
+
+Après |, sur tous les placeholders, appliqués de gauche à droite.
+
+| Modificateur | Effet |
+|---|---|
+| `uppercase` | En majuscules |
+| `lowercase` | En minuscules |
+| `trim` | Sans espaces ni sauts de ligne au début et à la fin |
+| `percent-encode` | Encodé pour une adresse web |
+| `json-stringify` | Sûr dans une chaîne JSON |
+| `raw` | Pas encodé dans l'adresse d'un lien |
+<!-- placeholders:end -->
+
+- **Collage** (`flair-platform/src/paste/`) : Flair note la fenêtre active au moment où il s'affiche. À l'utilisation, il lui rend le focus, se cache, écrit le snippet dans le presse-papier et, après `snippets.paste_delay`, simule `Ctrl+V` (Windows : `SendInput` ; X11 : extension XTEST, `Ctrl+Maj+V` dans les terminaux connus), les touches encore enfoncées étant d'abord relâchées. Puis `←` jusqu'au `{cursor}`, un par caractère visible (un emoji composé ou un saut de ligne compte pour un ; au-delà de 2 000, le curseur reste à la fin). L'ancien **texte** du presse-papier revient 500 ms plus tard (`snippets.restore_clipboard`), sauf si autre chose a été copié entre-temps ; une image ou une mise en forme copiée avant n'est pas restaurée. Deux réveils par collage, aucun au repos.
+- **Quand coller est impossible**, la ligne affiche `↵ Copier` : session Wayland (aucune application ne peut y simuler de touches), xterm et urxvt (pas de raccourci de collage), bureau ou barre des tâches (Flair ouvert d'un clic sur son icône), application lancée en administrateur (Windows ignore les touches simulées sans le signaler ; Flair compare donc les niveaux d'intégrité avant, et l'explique au prochain affichage). Si une autre fenêtre a pris le focus au moment de coller, rien n'est tapé : le snippet reste copié et Flair le dit au prochain affichage.
+- **Expansion des mots-clés** (`> snippets expansion on`, **désactivée par défaut**) : taper `;adr` dans une autre application le remplace par son snippet. Pour cela, Flair doit voir chaque touche tapée, même caché ; l'observation ne démarre donc que si le réglage est activé **et** qu'un snippet a un mot-clé. Windows : Raw Input ; X11 : extension RECORD. Flair regarde les touches sans être sur leur chemin : il ne peut ni les ralentir ni les bloquer, et les touches mortes (`^` puis `e`) marchent comme d'habitude.
+  - *Quand* (`snippets.expansion_mode`) : dès le mot-clé tapé, ou après un délimiteur (espace ou `. , ; : ! ? ) ] }`), gardé ou retiré. `Entrée` et `Tab` n'en sont pas : ils ont déjà envoyé le message ou changé de champ. Le mot-clé doit être en début de mot (sauf `snippets.expand_within_words`) et avoir la même casse.
+  - *Comment* : le mot-clé est effacé avec `Retour arrière`, puis le snippet collé comme ci-dessus, sans délai. Si une touche a été tapée entre-temps, Flair ne touche à rien. Un snippet avec des arguments obligatoires ouvre leur écran ; le mot-clé n'est effacé qu'au moment de coller, `Échap` laisse le texte intact.
+  - *Vie privée* : seuls les derniers caractères (la longueur du plus long mot-clé, plus deux) sont gardés, en mémoire, jamais écrits ni journalisés, et oubliés à chaque changement de fenêtre, clic, flèche, `Entrée` ou raccourci. Rien n'est gardé dans les applications de `snippets.excluded_apps` (gestionnaires de mots de passe par défaut). Un mot de passe tapé ailleurs, dans un navigateur par exemple, passe par cette mémoire.
+  - *Coût* : 20 ns par frappe avec 10 mots-clés, 1,5 µs avec 1 000 (`cargo bench -p flair-core --bench keywords`), sans la lecture de la touche par le système. Désactivée : aucun réveil. Activée : un réveil par touche, compté à part dans `flair --stats` (« Expansion des mots-clés »), pas dans les réveils.
+  - *Limites* : pas sous Wayland, ni dans xterm, ni dans une application lancée en administrateur, ni avec un clavier tactile ou une saisie chinoise ou japonaise. Sous Windows, un clic n'est remarqué qu'à la touche suivante (observer la souris réveillerait Flair à chaque mouvement). Un antivirus peut se méfier d'un programme qui observe le clavier.
+- **Classement** : le nom compte le plus (lettres trouvées surlignées), puis le mot-clé et les tags ; un mot du texte classe le snippet sous tout nom qui correspond, donc jamais devant une application au nom exact. Un mot-clé tapé exactement met son snippet en premier. Chaque utilisation compte dans la frecency (`snippet:<id>`). Moins de 2 ms pour 5 000 snippets (`cargo bench -p flair-providers -- snippets_5000`).
+- **Touches** : `Entrée` colle, `Ctrl+Entrée` copie (l'inverse avec `snippets.primary_action = "copy"`), `Alt+Entrée` colle sans mise en forme, `Ctrl+C` copie, `Ctrl+E` modifie, `Ctrl+D` duplique, `Ctrl+F` épingle ou désépingle, `Ctrl+Suppr` deux fois supprime (`> annuler` juste après le restaure). Le groupe « Snippets » de `> raccourcis` les rappelle.
+- **`.flair`** : `data/snippets.json` fait partie de l'export **Tout**, pas de « Réglages seulement », qui sert à partager (les snippets contiennent souvent des adresses ou des numéros). « Tout remplacer » remplace les snippets ; « Ajouter les thèmes, lexiques et snippets » les fusionne : un snippet identique (même nom, même texte) est ignoré, un même nom avec un autre texte devient `Nom (2)`, un mot-clé déjà pris est retiré.
+- **Vie privée** : jamais de texte de snippet dans les logs, seulement des identifiants, des nombres et des tailles.
+
 ## Installer
 
 Télécharger `flair-windows-x86_64.exe` (ou `flair-linux-x86_64`) depuis la [page des versions](https://github.com/TomuCard/Flair/releases) et le lancer. Au premier lancement, Flair propose :
@@ -211,7 +262,7 @@ Chaque push sur `main` dont les tests passent publie une pré-version `X.Y.Z-bet
 
 ## Exporter et importer : fichiers `.flair`
 
-Un `.flair` est une archive ZIP de fichiers texte : `manifest.json`, `config.toml`, `themes/*.toml`, `lexicon/*.toml`, `data/history.json`, `data/frecency.json`, `data/favorites.json`. Jamais l'index, le cache d'icônes, les logs ni du code. Les chemins du dossier personnel sont écrits `~` pour rester valables sur un autre PC (Windows ↔ Linux).
+Un `.flair` est une archive ZIP de fichiers texte : `manifest.json`, `config.toml`, `themes/*.toml`, `lexicon/*.toml`, `data/history.json`, `data/frecency.json`, `data/favorites.json`, `data/snippets.json` (sauf dans « Réglages seulement »). Jamais l'index, le cache d'icônes, les logs ni du code. Les chemins du dossier personnel sont écrits `~` pour rester valables sur un autre PC (Windows ↔ Linux).
 
 Un `.flair` n'est pas fiable par défaut : seuls les chemins attendus sont lus, un chemin absolu ou avec `..` fait refuser toute l'archive, la taille est limitée (10 Mo par fichier, 50 Mo au total une fois décompressé), chaque fichier est validé comme s'il était écrit à la main, et **rien n'est écrit avant que toute l'archive soit lue et vérifiée**. Un fichier d'une version plus récente est refusé ; un fichier plus ancien passe par les migrations.
 
@@ -298,8 +349,9 @@ La CI (GitHub Actions, `.github/workflows/ci.yml`) lance `fmt`, `clippy`, `test`
 
 ```
 crates/
-├── flair-core/       types, trait Provider, registre des réglages, config, thèmes, i18n (sans UI)
-├── flair-providers/  sources de résultats : applications, calculatrice, fichiers (web, système à venir)
+├── flair-core/       types, trait Provider, registre des réglages, config, thèmes, i18n,
+│                     snippets et snippets.json (sans UI)
+├── flair-providers/  sources de résultats : applications, calculatrice, fichiers, web, système, snippets
 ├── flair-platform/   code propre à l'OS : chemins, raccourci global, icône de notification, IPC,
 │                     démarrage auto, mémoire, écran sous la souris (seul crate avec `unsafe`)
 └── flair-app/        binaire `flair` : interface Iced, logs, lancement
@@ -368,6 +420,14 @@ Réglages (table générée depuis le registre, `UPDATE_README=1 cargo test -p f
 | `providers.calculator` | `true` | Calculs et conversions |
 | `providers.web` | `true` | Mots-clés de recherche web |
 | `providers.system` | `true` | Verrouiller, éteindre, redémarrer… |
+| `providers.snippets` | `true` | Rechercher dans les snippets |
+| `snippets.primary_action` | `"paste"` | Ce que fait Entrée sur un snippet : coller ou copier (copier sous Wayland) (paste \| copy) |
+| `snippets.restore_clipboard` | `true` | Remettre l'ancien texte du presse-papier après un collage |
+| `snippets.paste_delay` | `50` | Millisecondes entre le retour du focus et Ctrl+V (0 à 1000) |
+| `snippets.expansion` | `false` | Remplacer les mots-clés tapés dans les autres applications |
+| `snippets.expansion_mode` | `"immediate"` | Dès le mot-clé tapé, ou après un délimiteur (gardé ou retiré) (immediate \| after_delimiter \| after_delimiter_discard) |
+| `snippets.expand_within_words` | `false` | Déclencher aussi un mot-clé au milieu d'un mot |
+| `snippets.excluded_apps` | `["keepassxc", "keepass", "1password", "bitwarden"]` | Pas d'expansion dans ces applications (processus ou WM_CLASS) |
 | `update.channel` | `"stable"` | beta : pré-versions, à chaque nouveauté ; stable : versions taguées (beta \| stable) |
 | `update.auto_check` | `true` | Vérifier au plus une fois par jour, à l'ouverture de Flair |
 | `web` | `g, ddg, wiki, yt` | Mots-clés et adresses des moteurs de recherche ({query} = la recherche) |
@@ -400,6 +460,9 @@ Tests d'intégration qui demandent un vrai serveur X (raccourci global simulé p
 
 ```bash
 cargo test -p flair-platform --test x11_hotkey -- --ignored
+# Collage et expansion des snippets de bout en bout (X11, hors Wayland)
+env -u WAYLAND_DISPLAY cargo test -p flair-platform --test x11_paste -- --ignored
+env -u WAYLAND_DISPLAY cargo test -p flair-platform --test x11_expansion -- --ignored
 cargo run -p flair-platform --example x11_press -- alt space   # simule Alt+Espace
 ```
 
@@ -407,9 +470,10 @@ Options cachées utiles pour vérifier l'interface sans clavier :
 
 ```bash
 flair --show --dev-query "vsc" --dev-screenshot capture.png
+flair --show --dev-editor "Adresse pro+icons" --dev-screenshot editeur.png
 ```
 
-Elles tapent la requête, enregistrent une capture PNG de la fenêtre, puis quittent (les captures du haut de cette page sont faites ainsi).
+Elles tapent la requête (ou ouvrent l'éditeur de snippets : `new`, ou le nom d'un snippet à modifier, puis `+icons` pour la grille d'icônes, `+select` pour sélectionner le texte, `+tags:per` pour taper dans le champ des tags, `+type:{da` pour taper à la fin du texte, `+picker` pour le sélecteur de placeholders ou `+guide` pour le guide ; ou `use:Relance client` pour l'écran des arguments d'un snippet, puis `+arg:Durand` et `+tab`), enregistrent une capture PNG de la fenêtre, puis quittent (les captures du haut de cette page sont faites ainsi).
 
 Conflits entre fichiers de langue (même forme, sens différents) : la commande les liste avec un exemple de saisie, et échoue s'il en reste un non résolu. La CI la lance.
 

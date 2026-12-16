@@ -146,6 +146,12 @@ fn fold(c: char) -> char {
     chars::to_lower_case(chars::normalize(c))
 }
 
+/// Lowercase and accent-free version of a text (`Écran` → `ecran`), to
+/// compare names without case nor accents.
+pub fn fold_text(text: &str) -> String {
+    text.chars().map(fold).collect()
+}
+
 /// Words of a text: split on spaces and punctuation, and on lowercase →
 /// uppercase changes (`OneNote` → `One`, `Note`).
 fn words(text: &str) -> Vec<Vec<char>> {

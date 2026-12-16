@@ -7,10 +7,12 @@
 
 pub mod apps;
 pub mod autostart;
+pub mod clipboard;
 pub mod console;
 #[cfg(target_os = "linux")]
 mod dbus;
 pub mod dialog;
+pub mod expansion;
 pub mod file_icon;
 pub mod fs;
 pub mod hotkey;
@@ -20,6 +22,7 @@ pub mod ipc;
 pub mod memory;
 pub mod mmap;
 pub mod open;
+pub mod paste;
 pub mod paths;
 pub mod power;
 pub mod priority;

@@ -4,9 +4,13 @@
 //! thread. Each query has a sequence number; late answers to an older query
 //! are dropped, and starting a new query cancels the previous one.
 
+mod editor;
 mod fit;
 mod key_guard;
 mod screens;
+mod snippet_args;
+mod snippet_expand;
+mod snippet_paste;
 mod view;
 
 pub use screens::{bytes, should_offer_install};
@@ -19,6 +23,7 @@ use std::time::Instant;
 
 use flair_core::favorites::{Favorites, MAX_FAVORITES, Toggled};
 use flair_core::i18n::I18n;
+use flair_core::result::SnippetMode;
 use flair_core::settings::{Config, ConfigIssue};
 use flair_core::theme::Tokens;
 use flair_core::{Action, CancellationToken, Provider, ProviderKind, Query, ResultItem};
@@ -52,8 +57,23 @@ struct FavoriteFlash {
     /// Result id of the row.
     id: String,
     added: bool,
+    /// A snippet pinned or unpinned (not a favorite app).
+    snippet: bool,
+    /// Another confirmation (a snippet saved), in accent.
+    message: Option<String>,
     /// Tells a late end of an older confirmation from the current one.
     seq: u64,
+}
+
+/// A change that `> undo` can revert.
+#[derive(Debug, Clone, PartialEq)]
+enum Undo {
+    /// A setting changed by a command, with its previous value.
+    Setting(String, Option<toml::Value>),
+    /// An import, with the backup made before it.
+    Import(PathBuf),
+    /// A deleted snippet (kept by the store).
+    Snippet,
 }
 
 pub struct Flair {
@@ -74,11 +94,8 @@ pub struct Flair {
     dialog_open: bool,
     /// Newer version found by the automatic check.
     update_available: Option<String>,
-    /// Backup made before the last import (`> undo`).
-    last_import_backup: Option<PathBuf>,
-    /// Last setting changed by a command, with its previous value (`> undo`,
-    /// before the import backup).
-    last_setting: Option<(String, Option<toml::Value>)>,
+    /// What `> undo` reverts, the last change at the end.
+    undo: Vec<Undo>,
     /// Words of the `>` commands, from the active languages.
     words: flair_core::command_words::CommandWords,
     /// Input languages available (`> langue`).
@@ -87,6 +104,24 @@ pub struct Flair {
     completions: Vec<Option<String>>,
     /// Id of the row waiting for a second `Enter` (shut down, restart…).
     pending_confirm: Option<String>,
+    /// Id of the snippet row waiting for a second `Ctrl+Delete`.
+    pending_delete: Option<String>,
+    /// The snippet editor, replacing the field and the list. Kept when the
+    /// window hides (the draft is not lost).
+    editor: Option<Box<editor::Editor>>,
+    /// The arguments screen of a snippet being used.
+    args: Option<Box<snippet_args::Args>>,
+    /// Window that had the focus when Flair was shown (`None`: nowhere to
+    /// paste).
+    paste_target: Option<flair_platform::paste::Target>,
+    /// Observes the keywords typed elsewhere (`snippets.expansion`).
+    observer: Option<flair_platform::expansion::Observer>,
+    /// The snippet being used is copied, not pasted: say why at the next show.
+    explain_copy: bool,
+    /// The snippets (the search's, or in memory in UI tests).
+    snippets: flair_providers::snippets::SharedSnippets,
+    /// Row to select once listed (back from the editor).
+    select_after: Option<String>,
     /// A setting is previewed (the look differs from the configuration).
     previewing: bool,
     /// Counts hides: a memory release only applies to the latest one.
@@ -171,6 +206,17 @@ pub enum Message {
     CloseRequested,
     /// Background work finished (update, export, import…).
     Done(Done),
+    Editor(editor::Msg),
+    /// A mouse button was pressed (the editor follows the focus).
+    MousePressed,
+    /// Development: open the editor (`--dev-editor`).
+    DevEditor(String),
+    /// Development: nothing, but the window is drawn again.
+    DevRedraw,
+    /// The arguments screen of a snippet.
+    Args(snippet_args::ArgsMsg),
+    /// A snippet expanded off the interface thread, to paste or copy.
+    SnippetReady(Box<snippet_args::Ready>),
 }
 
 /// Which action of a result to run.
@@ -189,6 +235,8 @@ pub struct Dev {
     pub screenshot: Option<std::path::PathBuf>,
     /// Open the favorites bar (as with `↓`) once shown.
     pub favorites: bool,
+    /// Open the snippet editor once shown (`--dev-editor`).
+    pub editor: Option<String>,
     /// A screenshot will be taken at the next frame.
     pub shot_pending: bool,
     /// The query searches the sources: the screenshot waits for its results.
@@ -269,12 +317,26 @@ impl Flair {
             screen_rows: Vec::new(),
             dialog_open: false,
             update_available: None,
-            last_import_backup: None,
-            last_setting: None,
+            undo: Vec::new(),
             words,
             languages,
             completions: Vec::new(),
             pending_confirm: None,
+            pending_delete: None,
+            editor: None,
+            args: None,
+            paste_target: None,
+            observer: None,
+            explain_copy: false,
+            snippets: init.sources.as_ref().map_or_else(
+                || {
+                    flair_providers::snippets::Snippets::new(
+                        flair_core::snippets::store::SnippetStore::in_memory(Vec::new()),
+                    )
+                },
+                |s| Arc::clone(&s.snippets),
+            ),
+            select_after: None,
             previewing: false,
             hides: 0,
             i18n: init.i18n,
@@ -309,6 +371,7 @@ impl Flair {
             started: init.started,
             dev: init.dev,
         };
+        state.sync_expansion();
         // Development: the bar is open before the window is created at its size.
         if state.dev.favorites {
             state.refresh_favorites();
@@ -389,13 +452,24 @@ impl Flair {
                     "window opened"
                 );
                 self.dev.ready = true;
-                if self.dev.screenshot.is_some() && !self.dev.awaiting_results {
-                    self.dev.shot_pending = true;
-                }
+                // Development: the editor opens a moment later, as it would
+                // (Iced loads its fonts first); the screenshot waits for it.
+                let dev_editor = match self.dev.editor.take() {
+                    Some(spec) => {
+                        after(std::time::Duration::from_secs(1), Message::DevEditor(spec))
+                    }
+                    None => {
+                        if self.dev.screenshot.is_some() && !self.dev.awaiting_results {
+                            self.dev.shot_pending = true;
+                        }
+                        Task::none()
+                    }
+                };
                 Task::batch([
                     window::set_mode(id, window::Mode::Windowed),
                     window::gain_focus(id),
-                    operation::focus(Id::new(INPUT_ID)),
+                    self.focus_main(),
+                    dev_editor,
                 ])
             }
             Message::InputChanged(value) => self.search(value),
@@ -411,7 +485,8 @@ impl Flair {
                 self.hovered = None;
                 self.dev.awaiting_results = false;
                 self.dev.shot_pending = self.dev.screenshot.is_some() && self.dev.ready;
-                Task::batch([self.resize(), self.scroll_to(0.0)])
+                let selected = self.apply_select_after();
+                Task::batch([self.resize(), self.scroll_to(0.0), selected])
             }
             Message::Key(key, physical, modifiers) => {
                 if let Some(held) = &self.held_key {
@@ -496,6 +571,14 @@ impl Flair {
             Message::Frame if self.dev.shot_pending => {
                 self.dev.shot_pending = false;
                 match self.window {
+                    // A screenshot asked by a message is taken before the
+                    // next drawing, and the text editor only shows its text
+                    // in the drawing that follows its layout: the editor is
+                    // drawn again first.
+                    Some(id) if self.editor.is_some() => {
+                        after(std::time::Duration::from_millis(300), Message::DevRedraw)
+                            .chain(window::screenshot(id).map(Message::Screenshot))
+                    }
                     Some(id) => window::screenshot(id).map(Message::Screenshot),
                     None => Task::none(),
                 }
@@ -511,6 +594,16 @@ impl Flair {
             Message::External(event) => self.on_external(event),
             Message::CloseRequested => self.hide(),
             Message::Done(done) => self.on_done(done),
+            Message::Editor(message) => self.on_editor(message),
+            Message::Args(message) => self.on_args(message),
+            Message::SnippetReady(ready) => self.snippet_ready(*ready),
+            Message::DevRedraw => Task::none(),
+            Message::DevEditor(spec) => {
+                let task = self.dev_editor(&spec);
+                self.dev.shot_pending = self.dev.screenshot.is_some();
+                task
+            }
+            Message::MousePressed => self.editor_clicked(),
         }
     }
 
@@ -546,6 +639,8 @@ impl Flair {
                 }
                 Task::none()
             }
+            External::Keyword(typed) => self.keyword_typed(typed),
+            External::PasteFailed(error) => self.paste_failed(error),
             External::SystemTheme(dark) => {
                 tracing::info!(dark, "system theme changed");
                 crate::themes::set_system_dark(Some(dark));
@@ -615,12 +710,12 @@ impl Flair {
     fn show(&mut self) -> Task<Message> {
         if self.visible {
             return match self.window {
-                Some(id) => {
-                    Task::batch([window::gain_focus(id), operation::focus(Id::new(INPUT_ID))])
-                }
+                Some(id) => Task::batch([window::gain_focus(id), self.focus_main()]),
                 None => Task::none(),
             };
         }
+        let previous_target = self.paste_target;
+        self.note_paste_target();
         self.visible = true;
         crate::stats::set_visible(true);
         // A pending memory release is dropped; the efficiency mode ends.
@@ -640,6 +735,12 @@ impl Flair {
             self.results.clear();
             self.selected = 0;
         }
+        // The rows kept say "Paste" or "Copy" for the previous window.
+        let kept = if keep && self.paste_target != previous_target {
+            self.search(self.input.clone())
+        } else {
+            Task::none()
+        };
         // Icons loaded or apps (un)installed since the last show.
         self.refresh_favorites();
         // Development: the query is typed before the window opens, so that
@@ -654,7 +755,7 @@ impl Flair {
         };
 
         let Some(id) = self.window else {
-            return Task::batch([dev_query, self.open_window(), auto_check]);
+            return Task::batch([dev_query, kept, self.open_window(), auto_check]);
         };
         let mut tasks = Vec::new();
         if let Some(position) = position_under_mouse() {
@@ -663,19 +764,20 @@ impl Flair {
         tasks.push(self.resize());
         tasks.push(window::set_mode(id, window::Mode::Windowed));
         tasks.push(window::gain_focus(id));
-        tasks.push(operation::focus(Id::new(INPUT_ID)));
-        if keep {
+        tasks.push(self.focus_main());
+        if keep && self.editor.is_none() {
             tasks.push(operation::select_all(Id::new(INPUT_ID)));
         }
         tasks.push(auto_check);
         tasks.push(dev_query);
+        tasks.push(kept);
         Task::batch(tasks)
     }
 
     /// Gives the focus back to the window (after a native dialog).
     fn refocus(&self) -> Task<Message> {
         match self.window {
-            Some(id) => Task::batch([window::gain_focus(id), operation::focus(Id::new(INPUT_ID))]),
+            Some(id) => Task::batch([window::gain_focus(id), self.focus_main()]),
             None => Task::none(),
         }
     }
@@ -721,6 +823,7 @@ impl Flair {
         // An import may have replaced the favorites.
         self.favorites.reload();
         self.refresh_favorites();
+        self.sync_expansion();
         tracing::info!("configuration reloaded");
     }
 
@@ -761,6 +864,7 @@ impl Flair {
         }
         self.input = value;
         self.pending_confirm = None;
+        self.pending_delete = None;
         self.favorite_selected = None;
         self.favorite_flash = None;
         self.completions.clear();
@@ -775,6 +879,10 @@ impl Flair {
                 flair_platform::install::location(&exe)
                     == flair_platform::install::Location::Portable
             });
+            let snippets = self
+                .sources
+                .as_ref()
+                .map(|s| s.snippets_provider(&self.config));
             let cx = crate::commands::Context {
                 i18n: &self.i18n,
                 words: &self.words,
@@ -782,6 +890,8 @@ impl Flair {
                 languages: &self.languages,
                 portable,
                 update_available: self.update_available.as_deref(),
+                snippets: snippets.as_ref(),
+                example: None,
             };
             let rows = crate::commands::rows(&query.text, &cx);
             self.completions = rows.iter().map(|r| r.completion.clone()).collect();
@@ -809,6 +919,18 @@ impl Flair {
     }
 
     fn on_key(&mut self, key: &Key, physical: Physical, modifiers: Modifiers) -> Task<Message> {
+        if self.args.is_some() {
+            return self.args_key(key, modifiers);
+        }
+        if let Some(e) = self.editor.as_deref() {
+            if !e.guide {
+                return self.editor_key(key, modifiers);
+            }
+            // The guide, opened from the editor: `Escape` goes back to it.
+            if matches!(key, Key::Named(Named::Escape)) {
+                return self.close_guide();
+            }
+        }
         if let Some(task) = self.on_favorites_key(key, physical, modifiers) {
             return task;
         }
@@ -822,9 +944,20 @@ impl Flair {
             Key::Named(Named::Enter) if len > 0 => self.activate(self.selected, which(modifiers)),
             Key::Character("f" | "F") if ctrl && len > 0 => self.toggle_favorite(self.selected),
             Key::Named(Named::Tab) => self.complete(),
+            Key::Named(Named::Delete) if ctrl && len > 0 => self.delete_snippet(self.selected),
+            Key::Character("e" | "E") if ctrl && len > 0 => self.edit_snippet(self.selected, false),
+            Key::Character("d" | "D") if ctrl && len > 0 => self.edit_snippet(self.selected, true),
             Key::Character("c") if ctrl && len > 0 => {
-                let text = self.rows()[self.selected].copy_text();
-                iced::clipboard::write(text)
+                let item = &self.rows()[self.selected];
+                // A snippet is evaluated when used: same path as its copy.
+                if item.provider == ProviderKind::Snippet
+                    && let Some(id) = flair_providers::snippets::snippet_id(&item.id)
+                {
+                    let (row, id) = (item.id.clone(), id.to_owned());
+                    self.explain_copy = false;
+                    return self.use_snippet(&row, &id, SnippetMode::Copy);
+                }
+                iced::clipboard::write(item.copy_text())
             }
             Key::Named(Named::Escape) => {
                 if self.input.is_empty() && self.screen.is_some() {
@@ -856,6 +989,7 @@ impl Flair {
         }
         self.selected = index.min(len - 1);
         self.pending_confirm = None;
+        self.pending_delete = None;
         self.favorite_flash = None;
         self.update_preview();
         self.ensure_visible()
@@ -966,6 +1100,13 @@ impl Flair {
     /// `Ctrl+F` on an app row: adds it to the bar or removes it.
     fn toggle_favorite(&mut self, index: usize) -> Task<Message> {
         let showing_results = std::ptr::eq(self.rows().as_ptr(), self.results.as_ptr());
+        if showing_results
+            && let Some(item) = self.rows().get(index)
+            && item.provider == ProviderKind::Snippet
+        {
+            let id = item.id.clone();
+            return self.toggle_pin(id);
+        }
         let Some(item) = self
             .rows()
             .get(index)
@@ -992,9 +1133,95 @@ impl Flair {
         self.favorite_flash = Some(FavoriteFlash {
             id,
             added: toggled == Toggled::Added,
+            snippet: false,
+            message: None,
             seq,
         });
         after(FAVORITE_FLASH, Message::FavoriteFlashEnd(seq))
+    }
+
+    /// `Ctrl+F` on a snippet: pins it (first in `> snippets`) or unpins it.
+    fn toggle_pin(&mut self, row_id: String) -> Task<Message> {
+        let Some(id) = flair_providers::snippets::snippet_id(&row_id) else {
+            return Task::none();
+        };
+        let pinned = self
+            .sources
+            .as_ref()
+            .and_then(|s| s.snippets.store())
+            .and_then(|mut store| store.toggle_pin(id));
+        let Some(pinned) = pinned else {
+            return Task::none();
+        };
+        tracing::info!(%id, pinned, "snippet pin");
+        self.flash_seq += 1;
+        let seq = self.flash_seq;
+        self.favorite_flash = Some(FavoriteFlash {
+            id: row_id,
+            added: pinned,
+            snippet: true,
+            message: None,
+            seq,
+        });
+        after(FAVORITE_FLASH, Message::FavoriteFlashEnd(seq))
+    }
+
+    /// `Ctrl+Delete` on a snippet, twice: deletes it (`> undo` restores it).
+    fn delete_snippet(&mut self, index: usize) -> Task<Message> {
+        let Some(item) = self
+            .rows()
+            .get(index)
+            .filter(|item| item.provider == ProviderKind::Snippet)
+        else {
+            return Task::none();
+        };
+        let row_id = item.id.clone();
+        if self.pending_delete.as_deref() != Some(row_id.as_str()) {
+            let hint = self.i18n.t("snippet-delete-again");
+            if let Some(row) = self.results.iter_mut().find(|r| r.id == row_id) {
+                row.subtitle = Some(hint);
+            }
+            self.pending_delete = Some(row_id);
+            return Task::none();
+        }
+        self.pending_delete = None;
+        let Some(id) = flair_providers::snippets::snippet_id(&row_id) else {
+            return Task::none();
+        };
+        let removed = self
+            .sources
+            .as_ref()
+            .and_then(|s| s.snippets.store())
+            .and_then(|mut store| store.remove(id));
+        if removed.is_some() {
+            tracing::info!(%id, "snippet deleted");
+            self.record_undo(Undo::Snippet);
+            self.sync_expansion();
+        }
+        // The list again, without it.
+        self.search(self.input.clone())
+    }
+
+    /// Remembers a change for `> undo`: the last one of each kind, most
+    /// recent last.
+    fn record_undo(&mut self, change: Undo) {
+        self.undo.retain(|u| {
+            // Reading the files again forgets the deleted snippet.
+            *u != Undo::Snippet && std::mem::discriminant(u) != std::mem::discriminant(&change)
+        });
+        self.undo.push(change);
+    }
+
+    /// `> undo` after deleting a snippet.
+    fn undo_delete_snippet(&mut self) -> Option<String> {
+        let name = {
+            let mut store = self.sources.as_ref()?.snippets.store()?;
+            let id = store.undo_remove()?;
+            tracing::info!(%id, "snippet restored");
+            store.get(&id)?.name.clone()
+        };
+        self.sync_expansion();
+        Some(name)
     }
 
     /// Swaps the favorite at `index` with its neighbor; the selection follows.
@@ -1067,7 +1294,10 @@ impl Flair {
         let text = match (item.provider, item.primary_action()) {
             (ProviderKind::File, _) => file_completion(&item.copy_text(), &self.input),
             // Commands keep their `>` prefix: `> ver` + Tab gives `> version`.
-            (ProviderKind::Command | ProviderKind::System, _) if command_completion.is_some() => {
+            // `> snippets #tr` + Tab completes the tag.
+            (ProviderKind::Command | ProviderKind::System | ProviderKind::Snippet, _)
+                if command_completion.is_some() =>
+            {
                 command_completion.unwrap_or_default()
             }
             // Information rows (notices, statistics) cannot be completed.
@@ -1111,6 +1341,7 @@ impl Flair {
             return Task::none();
         }
         self.pending_confirm = None;
+        self.pending_delete = None;
         tracing::info!(id = %item.id, ?action, "activate");
         // Copied calculations go to the history (`=` alone lists them).
         if item.provider == ProviderKind::Calculator
@@ -1156,6 +1387,10 @@ impl Flair {
                 self.hide()
             }
             Action::Internal { command } => self.run_command(&command),
+            Action::Snippet { id, mode } => {
+                self.explain_copy = self.explains_copy(which);
+                self.use_snippet(&item.id, &id, mode)
+            }
             Action::Launch { target } => {
                 launch(target, false);
                 self.hide()
@@ -1222,10 +1457,16 @@ impl Flair {
         self.ctrl_held = false;
         self.held_key = None;
         self.pending_confirm = None;
+        self.pending_delete = None;
         self.pointer_inside = false;
         self.favorite_selected = None;
         self.favorite_hovered = None;
         self.favorite_flash = None;
+        self.args = None;
+        if let Some(e) = self.editor.as_deref_mut() {
+            e.guide = false;
+            e.picker = None;
+        }
         self.end_preview();
         self.schedule_release();
         if !self.config.keep_last_query {
@@ -1355,7 +1596,12 @@ impl Flair {
     }
 
     fn frame_height(&self) -> f32 {
-        if self.favorites_shown() {
+        if self.args.is_some() {
+            self.args_height()
+        } else if self.editor.as_deref().is_some_and(|e| !e.guide) {
+            // Fixed: the window does not jump while typing.
+            design::max_window_height()
+        } else if self.favorites_shown() {
             design::favorites_window_height()
         } else {
             design::window_height(self.rows().iter().map(view::row_height))
@@ -1392,6 +1638,9 @@ fn on_event(event: Event, _status: event::Status, _window: window::Id) -> Option
         Event::Window(window::Event::CloseRequested) => Some(Message::CloseRequested),
         Event::Mouse(mouse::Event::CursorEntered) => Some(Message::Pointer(true)),
         Event::Mouse(mouse::Event::CursorLeft) => Some(Message::Pointer(false)),
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+            Some(Message::MousePressed)
+        }
         _ => None,
     }
 }
@@ -2060,6 +2309,39 @@ mod tests {
     }
 
     #[test]
+    fn undo_reverts_the_last_change_first() {
+        let (mut app, dir) = app_with_config("undo-order");
+        let backup = dir.join("backup.flair");
+        let _ = app.update(Message::InputChanged("> config max_results 12".into()));
+        named(&mut app, Named::Enter, Code::Enter);
+        let imported = |path: &PathBuf| {
+            Message::Done(Done::Imported(Ok((
+                flair_core::archive::Applied::default(),
+                Some(path.clone()),
+            ))))
+        };
+        let undo = |app: &mut Flair| {
+            let _ = app.update(Message::InputChanged("> annuler".into()));
+            named(app, Named::Enter, Code::Enter);
+        };
+        // An import after a setting: the import goes first.
+        let _ = app.update(imported(&backup));
+        undo(&mut app);
+        assert_eq!(app.config.max_results, 12);
+        assert!(matches!(app.undo[..], [Undo::Setting(..)]));
+        undo(&mut app);
+        assert_eq!(app.config.max_results, 8);
+        // A setting after an import: the setting goes first.
+        let _ = app.update(imported(&backup));
+        let _ = app.update(Message::InputChanged("> config max_results 10".into()));
+        named(&mut app, Named::Enter, Code::Enter);
+        undo(&mut app);
+        assert_eq!(app.config.max_results, 8);
+        assert_eq!(app.undo, [Undo::Import(backup)]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn looks_are_previewed_then_restored() {
         let (mut app, dir) = app_with_config("preview");
         let before = app.opacity;
@@ -2324,5 +2606,396 @@ mod tests {
             &app.notices[0].actions[0],
             Action::Internal { command } if command == "hotkey:free:Alt+Space"
         ));
+    }
+
+    /// Lists the snippets of the app as `> snippets` would (no real sources
+    /// in UI tests), as search results.
+    fn list_snippets(app: &mut Flair) {
+        let provider = flair_providers::snippets::SnippetsProvider::new(
+            Arc::clone(&app.snippets),
+            Arc::new(std::sync::Mutex::new(
+                flair_core::frecency::Frecency::in_memory(),
+            )),
+            SnippetMode::Paste,
+            Arc::default(),
+        );
+        app.input = "> snippets".into();
+        app.results = provider.list("");
+    }
+
+    fn editor(app: &Flair) -> &editor::Editor {
+        app.editor.as_deref().expect("editor open")
+    }
+
+    fn edit(app: &mut Flair, message: editor::Msg) {
+        let _ = app.update(Message::Editor(message));
+    }
+
+    fn type_in_text(app: &mut Flair, text: &str) {
+        use iced::widget::text_editor::{Action, Edit};
+        for c in text.chars() {
+            edit(app, editor::Msg::Text(Action::Edit(Edit::Insert(c))));
+        }
+    }
+
+    fn save(app: &mut Flair) {
+        press(app, Key::Named(Named::Enter), Code::Enter, Modifiers::CTRL);
+    }
+
+    #[test]
+    fn a_new_snippet_is_written_and_selected_in_its_list() {
+        let mut app = app();
+        list_snippets(&mut app);
+        let _ = app.new_snippet();
+        assert_eq!(app.frame_height(), design::max_window_height());
+        type_in_text(&mut app, "12 rue des Lilas");
+        edit(&mut app, editor::Msg::Name("Adresse".into()));
+        edit(&mut app, editor::Msg::Keyword(";adr".into()));
+        save(&mut app);
+        assert!(app.editor.is_none());
+        let saved = app.snippets.store().expect("store").snippets().to_vec();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(
+            (
+                saved[0].name.as_str(),
+                saved[0].text.as_str(),
+                saved[0].keyword.as_deref()
+            ),
+            ("Adresse", "12 rue des Lilas", Some(";adr"))
+        );
+        // Back to `> snippets`, the new snippet selected and confirmed.
+        assert_eq!(app.input, "> snippets");
+        let row = format!("snippet:{}", saved[0].id);
+        assert!(app.favorite_flash.as_ref().is_some_and(|f| f.id == row));
+    }
+
+    #[test]
+    fn saving_an_invalid_snippet_says_why_and_keeps_the_editor() {
+        let mut app = app();
+        let _ = app.new_snippet();
+        type_in_text(&mut app, "texte");
+        save(&mut app);
+        assert!(app.snippets.store().expect("store").snippets().is_empty());
+        assert_eq!(
+            editor(&app).footer.as_deref(),
+            Some(app.i18n.t("snippet-invalid-no-name").as_str())
+        );
+        assert!(editor(&app).has_focus(editor::NAME_ID));
+        // A keyword with a space is reported while typing.
+        edit(&mut app, editor::Msg::Keyword("a b".into()));
+        assert_eq!(
+            editor(&app).warning.as_deref(),
+            Some(app.i18n.t("snippet-invalid-keyword-space").as_str())
+        );
+    }
+
+    #[test]
+    fn escape_twice_abandons_changes_and_the_draft_survives_hiding() {
+        let mut app = app();
+        let _ = app.new_snippet();
+        type_in_text(&mut app, "brouillon");
+        let _ = app.hide();
+        let _ = app.show();
+        assert_eq!(editor(&app).text(), "brouillon");
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(app.editor.is_some(), "a first Escape only warns");
+        assert!(editor(&app).footer.is_some());
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(app.editor.is_none());
+        // Without changes, one Escape leaves.
+        let _ = app.new_snippet();
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(app.editor.is_none());
+    }
+
+    #[test]
+    fn escape_closes_the_icon_grid_first() {
+        let mut app = app();
+        let _ = app.new_snippet();
+        edit(&mut app, editor::Msg::ToggleIcons);
+        press(
+            &mut app,
+            Key::Named(Named::ArrowRight),
+            Code::ArrowRight,
+            Modifiers::empty(),
+        );
+        named(&mut app, Named::Enter, Code::Enter);
+        assert_eq!(editor(&app).icon, flair_core::snippets::SnippetIcon::ALL[1]);
+        assert!(editor(&app).icons.is_none());
+        edit(&mut app, editor::Msg::ToggleIcons);
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(editor(&app).icons.is_none());
+        assert!(app.editor.is_some());
+    }
+
+    #[test]
+    fn tags_are_added_from_their_list_and_removed_with_backspace() {
+        let mut app = app();
+        let _ = app.new_snippet();
+        edit(&mut app, editor::Msg::Focused(Id::new(editor::TAGS_ID)));
+        edit(&mut app, editor::Msg::TagInput("travail".into()));
+        named(&mut app, Named::Enter, Code::Enter);
+        assert_eq!(editor(&app).tags, ["travail"]);
+        // The Backspace that empties the field removes no tag…
+        edit(&mut app, editor::Msg::TagInput("x".into()));
+        edit(&mut app, editor::Msg::TagInput(String::new()));
+        named(&mut app, Named::Backspace, Code::Backspace);
+        assert_eq!(editor(&app).tags, ["travail"]);
+        // …the next one does.
+        named(&mut app, Named::Backspace, Code::Backspace);
+        assert!(editor(&app).tags.is_empty());
+    }
+
+    #[test]
+    fn ctrl_e_edits_and_renaming_updates_the_citing_snippets() {
+        let mut app = app();
+        {
+            let mut store = app.snippets.store().expect("store");
+            let mut signature = flair_core::snippets::Snippet::new("Signature", "Jeanne");
+            signature.pinned = true;
+            store.add(signature).expect("valid");
+            store
+                .add(flair_core::snippets::Snippet::new(
+                    "Mail",
+                    "Merci {snippet name=\"Signature\"}",
+                ))
+                .expect("valid");
+        }
+        list_snippets(&mut app);
+        app.selected = 0; // pinned first: Signature
+        ctrl(&mut app, "e", Code::KeyE);
+        assert_eq!(editor(&app).name, "Signature");
+        edit(&mut app, editor::Msg::Name("Signature pro".into()));
+        save(&mut app);
+        let mut store = app.snippets.store().expect("store");
+        let texts: Vec<_> = store.snippets().iter().map(|s| s.text.clone()).collect();
+        assert_eq!(texts[1], "Merci {snippet name=\"Signature pro\"}");
+        drop(store);
+        let flash = app.favorite_flash.as_ref().and_then(|f| f.message.clone());
+        assert_eq!(
+            flash,
+            Some(app.i18n.t_args("snippet-saved-cited", &[("count", "1")]))
+        );
+    }
+
+    #[test]
+    fn ctrl_d_duplicates_without_keyword() {
+        let mut app = app();
+        {
+            let mut store = app.snippets.store().expect("store");
+            let mut s = flair_core::snippets::Snippet::new("Adresse", "x");
+            s.keyword = Some(";adr".into());
+            store.add(s).expect("valid");
+        }
+        list_snippets(&mut app);
+        ctrl(&mut app, "d", Code::KeyD);
+        assert!(editor(&app).original.is_none());
+        assert_eq!(editor(&app).name, "Adresse (copie)");
+        assert!(editor(&app).keyword.is_empty());
+        save(&mut app);
+        assert_eq!(app.snippets.store().expect("store").snippets().len(), 2);
+    }
+
+    fn add(app: &Flair, name: &str, text: &str) -> String {
+        let snippet = flair_core::snippets::Snippet::new(name, text);
+        let id = snippet.id.clone();
+        app.snippets
+            .store()
+            .expect("store")
+            .add(snippet)
+            .expect("valid");
+        id
+    }
+
+    fn args(app: &Flair) -> &snippet_args::Args {
+        app.args.as_deref().expect("arguments screen open")
+    }
+
+    #[test]
+    fn a_snippet_with_arguments_asks_them_before_copying() {
+        let mut app = app();
+        let id = add(
+            &app,
+            "Mail",
+            "Bonjour {argument name=client}, {argument options=\"poli, neutre\"}",
+        );
+        let row = format!("snippet:{id}");
+        let _ = app.use_snippet(&row, &id, SnippetMode::Copy);
+        assert!(app.args.is_some());
+        // The preview under the field, as tall as its lines.
+        let _ = app.update(Message::Args(snippet_args::ArgsMsg::Preview(
+            1,
+            "Bonjour ,\n\nligne".into(),
+        )));
+        assert_eq!(app.frame_height(), design::args_preview_window_height(3));
+        // A required argument left empty: the screen stays, on it.
+        named(&mut app, Named::Enter, Code::Enter);
+        assert!(app.args.is_some());
+        assert_eq!(args(&app).missing(), Some(0));
+        let _ = app.update(Message::Args(snippet_args::ArgsMsg::Input(
+            0,
+            "Durand".into(),
+        )));
+        assert_eq!(args(&app).missing(), None);
+        // The second one has choices: listed under the field.
+        named(&mut app, Named::Tab, Code::Tab);
+        assert_eq!(args(&app).focus(), 1);
+        assert_eq!(
+            app.frame_height(),
+            design::window_height(std::iter::repeat_n(design::ROW_HEIGHT_SINGLE, 2))
+        );
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        named(&mut app, Named::Enter, Code::Enter);
+        assert_eq!(args(&app).values(), ["Durand", "neutre"]);
+        assert_eq!(args(&app).missing(), None);
+        // Expanded off the interface thread, then copied and hidden.
+        let _ = app.update(Message::SnippetReady(Box::new(snippet_args::Ready {
+            expanded: flair_providers::snippets::expand::Expanded::default(),
+            row,
+            id,
+            mode: SnippetMode::Copy,
+            typed: None,
+        })));
+        assert!(app.args.is_none());
+        assert!(!app.visible);
+    }
+
+    #[test]
+    fn a_copy_instead_of_a_paste_is_explained_at_the_next_show() {
+        let mut app = app();
+        app.paste_target = Some(flair_platform::paste::Target::Elevated);
+        assert!(app.explains_copy(Which::Primary));
+        assert!(!app.explains_copy(Which::Secondary)); // a copy was asked
+        app.paste_target = None;
+        assert!(!app.explains_copy(Which::Primary));
+
+        let _ = app.update(Message::CloseRequested);
+        let _ = app.update(Message::External(External::PasteFailed(
+            flair_platform::paste::PasteError::NotFocused,
+        )));
+        let _ = app.update(Message::External(External::Show));
+        assert_eq!(app.rows().len(), 1);
+        assert_eq!(app.rows()[0].title, app.i18n.t("snippet-paste-failed"));
+        let _ = app.update(Message::CloseRequested);
+        assert!(app.info_rows.is_empty());
+    }
+
+    #[test]
+    fn the_first_keyword_advises_the_expansion() {
+        let mut app = app();
+        assert!(app.observer.is_none());
+        if !flair_platform::expansion::is_supported() {
+            assert_eq!(app.expansion_hint(), None);
+            return;
+        }
+        let hint = app.expansion_hint().expect("advice");
+        assert!(hint.contains("> snippets expansion"), "{hint}");
+        app.config.snippets.expansion = true;
+        assert_eq!(app.expansion_hint(), None);
+        // UI tests never observe the keyboard.
+        app.sync_expansion();
+        assert!(app.observer.is_none());
+    }
+
+    #[test]
+    fn escape_leaves_the_arguments_screen_for_the_search() {
+        let mut app = app();
+        let id = add(&app, "Mail", "Bonjour {argument}");
+        app.input = "mail".into();
+        let _ = app.use_snippet(&format!("snippet:{id}"), &id, SnippetMode::Copy);
+        assert!(app.args.is_some());
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(app.args.is_none());
+        assert!(app.visible);
+        assert_eq!(app.input, "mail");
+    }
+
+    #[test]
+    fn typing_a_brace_proposes_the_placeholders() {
+        let mut app = app();
+        let _ = app.new_snippet();
+        type_in_text(&mut app, "Le {da");
+        assert!(editor(&app).picker.is_some());
+        let items = editor(&app).picker_items(&[]);
+        assert!(matches!(&items[0], editor::PickerItem::Placeholder(e) if e.name == "date"));
+        // `Tab`: the form with its options, the value selected.
+        named(&mut app, Named::Tab, Code::Tab);
+        assert!(editor(&app).picker.is_none());
+        let s = editor(&app).snapshot();
+        assert_eq!(s.text, "Le {date format=\"yyyy-MM-dd\"}");
+        assert_eq!(&s.text[s.range()], "yyyy-MM-dd");
+        // `Enter`: the simple form.
+        let _ = app.update(Message::Editor(editor::Msg::Text(
+            iced::widget::text_editor::Action::Move(iced::widget::text_editor::Motion::DocumentEnd),
+        )));
+        type_in_text(&mut app, " {cur");
+        named(&mut app, Named::Enter, Code::Enter);
+        assert!(editor(&app).text().ends_with(" {cursor}"));
+        // `Escape` closes it, nothing inserted.
+        type_in_text(&mut app, " {");
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(editor(&app).picker.is_none());
+        assert!(editor(&app).text().ends_with(" {"));
+        assert!(app.editor.is_some());
+        // A space after the brace: no longer a placeholder.
+        type_in_text(&mut app, " {");
+        assert!(editor(&app).picker.is_some());
+        type_in_text(&mut app, " ");
+        assert!(editor(&app).picker.is_none());
+    }
+
+    #[test]
+    fn the_picker_proposes_the_other_snippets() {
+        let mut app = app();
+        add(&app, "Signature", "Jeanne");
+        let _ = app.new_snippet();
+        edit(&mut app, editor::Msg::Placeholders);
+        let names = vec!["Signature".to_owned()];
+        let items = editor(&app).picker_items(&names);
+        let index = items
+            .iter()
+            .position(|i| *i == editor::PickerItem::Snippet("Signature".into()))
+            .expect("listed");
+        edit(&mut app, editor::Msg::PickPlaceholder(index));
+        assert_eq!(editor(&app).text(), "{snippet name=\"Signature\"}");
+    }
+
+    #[test]
+    fn placeholder_warnings_are_shown_under_the_fields() {
+        let mut app = app();
+        let _ = app.new_snippet();
+        edit(&mut app, editor::Msg::Name("Test".into()));
+        type_in_text(
+            &mut app,
+            "{foo} {cursor}{cursor} {snippet name=Inconnu} {date}",
+        );
+        let warning = editor(&app).warning.clone().unwrap_or_default();
+        assert!(
+            warning.contains("1 placeholder non reconnu : {foo}"),
+            "{warning}"
+        );
+        assert!(
+            warning.contains("2 {cursor} : seul le premier compte"),
+            "{warning}"
+        );
+        assert!(
+            warning.contains("{snippet name=Inconnu} : ce snippet n'existe pas"),
+            "{warning}"
+        );
+        assert!(!warning.contains("{date}"), "{warning}");
+    }
+
+    #[test]
+    fn the_guide_opens_from_the_editor_and_escape_comes_back() {
+        let mut app = app();
+        let _ = app.new_snippet();
+        type_in_text(&mut app, "brouillon");
+        edit(&mut app, editor::Msg::Guide);
+        assert!(editor(&app).guide);
+        assert_eq!(app.input, "> aide snippets");
+        assert!(app.results.iter().any(|r| r.title == "{date}"));
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(!editor(&app).guide);
+        assert_eq!(editor(&app).text(), "brouillon");
     }
 }

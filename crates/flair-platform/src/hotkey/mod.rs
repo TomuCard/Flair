@@ -19,7 +19,7 @@ mod portal;
 #[cfg(windows)]
 mod windows;
 #[cfg(target_os = "linux")]
-mod x11;
+pub(crate) mod x11;
 
 /// Called on the shortcut press (from a background thread).
 pub type Callback = Arc<dyn Fn() + Send + Sync>;

@@ -7,6 +7,8 @@ use flair_core::rank::{Prepared, Ranker};
 use flair_core::result::BuiltinIcon;
 use flair_core::{Action, ResultItem};
 
+use flair_core::snippets::catalog::{MODIFIERS, PLACEHOLDERS};
+
 use super::{CATALOG, Category, Command, Context, Row, info, item};
 
 /// `> transparence 0.9`: the command with its example.
@@ -52,12 +54,128 @@ fn available<'a>(cx: &'a Context<'_>) -> impl Iterator<Item = &'static Command> 
     })
 }
 
-/// `> help` and `> help <word>`.
+/// `> help` and `> help <word>`; `> help snippets` is the guide of the
+/// placeholders.
 pub fn rows(rest: &str, cx: &Context<'_>) -> Vec<Row> {
     if rest.trim().is_empty() {
         return available(cx).map(|c| help_row(c, cx)).collect();
     }
+    if is_guide(rest) {
+        return guide(cx);
+    }
     search(rest, cx)
+}
+
+fn is_guide(rest: &str) -> bool {
+    matches!(
+        flair_core::rank::fold_text(rest.trim()).as_str(),
+        "snippet" | "snippets" | "placeholder" | "placeholders"
+    )
+}
+
+/// The guide of the placeholders: one row per placeholder, then the
+/// modifiers; `Enter` gives the details.
+pub fn guide(cx: &Context<'_>) -> Vec<Row> {
+    let row = |id: String, title: String, subtitle: String| Row {
+        item: item(
+            format!("help:{id}"),
+            title,
+            Some(subtitle),
+            BuiltinIcon::Snippet(flair_core::snippets::SnippetIcon::default()),
+            Some(Action::Internal {
+                command: format!("help:{id}"),
+            }),
+        ),
+        completion: None,
+    };
+    let mut rows: Vec<Row> = PLACEHOLDERS
+        .iter()
+        .map(|e| {
+            row(
+                format!("placeholder:{}", e.name),
+                e.base(),
+                cx.t(&format!("placeholder-{}", e.name)),
+            )
+        })
+        .collect();
+    rows.push(row(
+        "placeholder:modifiers".into(),
+        cx.t("placeholder-modifiers"),
+        MODIFIERS.join(", "),
+    ));
+    if flair_platform::window::is_wayland_session() {
+        rows.push(Row {
+            item: info(
+                cx.t("snippet-guide-wayland"),
+                Some(cx.t("snippet-guide-wayland-desc")),
+            ),
+            completion: None,
+        });
+    }
+    rows
+}
+
+/// Details of a placeholder: what it gives, its syntax, options and an
+/// example evaluated now.
+fn placeholder_detail(name: &str, cx: &Context<'_>) -> Vec<ResultItem> {
+    if name == "modifiers" {
+        let mut rows = vec![info(
+            cx.t("placeholder-modifiers"),
+            Some(cx.t("placeholder-modifiers-help")),
+        )];
+        rows.extend(MODIFIERS.iter().map(|m| {
+            info(
+                format!("| {m}"),
+                Some(cx.t(&format!("placeholder-modifier-{m}"))),
+            )
+        }));
+        return rows;
+    }
+    let Some(entry) = flair_core::snippets::catalog::get(name) else {
+        return Vec::new();
+    };
+    let mut rows = vec![info(
+        entry.base(),
+        Some(cx.t(&format!("placeholder-{name}"))),
+    )];
+    rows.push(info(cx.t(&format!("placeholder-{name}-help")), None));
+    let mut syntax = info(cx.ta("help-syntax", &[("forms", entry.form)]), None);
+    syntax.actions = vec![Action::CopyToClipboard {
+        text: entry.form.to_owned(),
+    }];
+    rows.push(syntax);
+    if !entry.options.is_empty() {
+        let options: Vec<&str> = entry.options.iter().map(|o| o.name).collect();
+        rows.push(info(
+            cx.ta(
+                "help-placeholder-options",
+                &[("options", &options.join(", "))],
+            ),
+            None,
+        ));
+    }
+    let example = cx.t(&format!("placeholder-{name}-example"));
+    let value = cx
+        .example
+        .map(|f| f(name))
+        .unwrap_or_else(|| example.clone());
+    let mut example_row = info(
+        cx.ta(
+            "help-placeholder-example",
+            &[("example", &example), ("value", &value)],
+        ),
+        None,
+    );
+    example_row.actions = vec![Action::CopyToClipboard { text: example }];
+    rows.push(example_row);
+    rows.push(info(
+        cx.ta(
+            "help-placeholder-modifiers",
+            &[("list", &MODIFIERS.join(", "))],
+        ),
+        None,
+    ));
+    rows
 }
 
 /// Commands and settings matching a word (fuzzy, both languages).
@@ -98,6 +216,9 @@ pub fn search(text: &str, cx: &Context<'_>) -> Vec<Row> {
 
 /// Details of a command: syntax, example, description.
 pub fn detail(id: &str, cx: &Context<'_>) -> Vec<ResultItem> {
+    if let Some(name) = id.strip_prefix("placeholder:") {
+        return placeholder_detail(name, cx);
+    }
     let Some(c) = super::find(id) else {
         return Vec::new();
     };
@@ -165,6 +286,24 @@ mod tests {
             assert!(d[1].title.contains("> verrouiller") && d[1].title.contains("> lock"));
             // Unknown words fall back to the help search.
             assert!(!command_rows("transparenc", cx).is_empty());
+        });
+    }
+
+    #[test]
+    fn the_guide_lists_every_placeholder_and_details_them() {
+        with(&["fr", "en"], Lang::Fr, |cx| {
+            let guide = rows("snippets", cx);
+            let wayland = usize::from(flair_platform::window::is_wayland_session());
+            assert_eq!(guide.len(), PLACEHOLDERS.len() + 1 + wayland);
+            assert_eq!(guide[1].item.title, "{date}");
+            assert_eq!(guide[1].item.subtitle.as_deref(), Some("La date du jour"));
+            let date = detail("placeholder:date", cx);
+            assert!(date.iter().any(|r| r.title.contains("yyyy-MM-dd")));
+            assert!(
+                date.iter()
+                    .any(|r| r.title.starts_with("Exemple : {date offset=+1d}"))
+            );
+            assert!(detail("placeholder:modifiers", cx).len() > MODIFIERS.len());
         });
     }
 }

@@ -1,0 +1,676 @@
+//! The snippet editor (snippets spec, section 4): the text on the left
+//! with its formatting bar, name and icon, keyword and tags on the right.
+//! It replaces the search field and the list, in the same window.
+//!
+//! The text is edited as its source (no WYSIWYG), highlighted. The text
+//! widget of Iced has no undo: [`Undo`] keeps the states. The draft lives
+//! as long as Flair: hiding the window keeps it, saving or abandoning it
+//! ends it.
+
+mod flow;
+pub mod highlight;
+pub mod view;
+
+use std::sync::Arc;
+
+use flair_core::i18n::I18n;
+use flair_core::rank::{Prepared, Ranker, fold_text};
+use flair_core::snippets::catalog;
+use flair_core::snippets::editing::{self, Change, Snapshot, Undo};
+use flair_core::snippets::markup::Style;
+use flair_core::snippets::{MAX_TEXT_CHARS, Snippet, SnippetIcon};
+use iced::widget::Id;
+use iced::widget::text_editor::{Action, Content, Cursor, Edit, Position};
+
+use crate::design;
+
+/// Widget ids of the fields.
+pub const TEXT_ID: &str = "snippet-text";
+pub const NAME_ID: &str = "snippet-name";
+pub const KEYWORD_ID: &str = "snippet-keyword";
+pub const TAGS_ID: &str = "snippet-tags";
+pub const ICON_FILTER_ID: &str = "snippet-icon-filter";
+
+#[derive(Debug, Clone)]
+pub enum Msg {
+    Text(Action),
+    Tool(Tool),
+    Undo,
+    Redo,
+    Name(String),
+    Keyword(String),
+    TagInput(String),
+    RemoveTag(usize),
+    PickTag(usize),
+    ToggleIcons,
+    IconFilter(String),
+    PickIcon(SnippetIcon),
+    Save,
+    Back,
+    /// The field that has the focus, after a click or `Tab`.
+    Focused(Id),
+    /// Opens the placeholder picker (`{}`, `Ctrl+Shift+P`).
+    Placeholders,
+    /// A line of the picker, clicked.
+    PickPlaceholder(usize),
+    /// Opens the guide of the placeholders.
+    Guide,
+}
+
+/// A button of the formatting bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    Style(Style),
+    Link,
+    Clear,
+}
+
+/// A line of the tag list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TagChoice {
+    Existing(String),
+    Create(String),
+}
+
+/// The icon grid, open under the name field.
+#[derive(Debug, Clone, Default)]
+pub struct IconGrid {
+    pub filter: String,
+    pub selected: usize,
+}
+
+/// The placeholder picker, open over the text.
+#[derive(Debug, Clone, Default)]
+pub struct Picker {
+    pub selected: usize,
+    /// Byte offset of the `{` whose typing opened it: what follows it
+    /// filters the list, and the insertion replaces both.
+    pub brace: Option<usize>,
+    /// Example value of each catalog entry, computed when opened.
+    pub examples: Vec<String>,
+}
+
+/// A line of the picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickerItem {
+    Placeholder(&'static catalog::Entry),
+    /// `{snippet name="…"}` of another snippet.
+    Snippet(String),
+}
+
+/// What can change, to know whether leaving loses something.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Draft {
+    name: String,
+    text: String,
+    icon: SnippetIcon,
+    keyword: String,
+    tags: Vec<String>,
+}
+
+pub struct Editor {
+    /// The snippet modified; `None` for a new one (a duplicate too).
+    pub original: Option<Snippet>,
+    pub content: Content,
+    pub name: String,
+    pub icon: SnippetIcon,
+    pub keyword: String,
+    pub tags: Vec<String>,
+    /// Tag being typed, and the line selected in its list.
+    pub tag_input: String,
+    pub tag_selected: usize,
+    /// Its list, computed when it changes.
+    pub tag_list: Vec<TagChoice>,
+    /// The last change of the tags field emptied it: the `Backspace` that
+    /// did it must not also remove a tag.
+    pub tag_emptied: bool,
+    pub icons: Option<IconGrid>,
+    pub picker: Option<Picker>,
+    /// The guide is shown (in the search screen); `Escape` comes back.
+    pub guide: bool,
+    pub undo: Undo,
+    /// `Escape` once with changes: a second one abandons them.
+    pub escape_armed: bool,
+    /// Error or confirmation, in the footer.
+    pub footer: Option<String>,
+    /// What prevents saving, shown under the fields while typing.
+    pub warning: Option<String>,
+    /// The field that has the focus (`None`: none, or not known yet).
+    pub focus: Option<Id>,
+    /// Highlighting of the text, recomputed at each change.
+    pub generation: u64,
+    pub lines: Arc<highlight::Lines>,
+    /// Where to go back: the query and the selected row.
+    pub back_input: String,
+    pub back_row: Option<String>,
+    initial: Draft,
+}
+
+impl std::fmt::Debug for Editor {
+    // Never prints the text (privacy).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Editor")
+            .field("editing", &self.original.as_ref().map(|s| &s.id))
+            .finish_non_exhaustive()
+    }
+}
+
+/// Line breaks as `\n` (a paste may bring `\r\n`).
+fn normalize(text: String) -> String {
+    if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text
+    }
+}
+
+impl Editor {
+    /// An editor on `start`; `original` is the snippet it modifies.
+    pub fn new(
+        original: Option<Snippet>,
+        start: &Snippet,
+        back_input: String,
+        back_row: Option<String>,
+    ) -> Self {
+        let text = normalize(start.text.clone());
+        let mut editor = Self {
+            original,
+            content: Content::with_text(&text),
+            name: start.name.clone(),
+            icon: start.icon,
+            keyword: start.keyword.clone().unwrap_or_default(),
+            tags: start.tags.clone(),
+            tag_input: String::new(),
+            tag_selected: 0,
+            tag_list: Vec::new(),
+            tag_emptied: false,
+            icons: None,
+            picker: None,
+            guide: false,
+            undo: Undo::default(),
+            escape_armed: false,
+            footer: None,
+            warning: None,
+            focus: Some(Id::new(TEXT_ID)),
+            generation: 0,
+            lines: Arc::default(),
+            back_input,
+            back_row,
+            initial: Draft {
+                name: String::new(),
+                text: String::new(),
+                icon: SnippetIcon::default(),
+                keyword: String::new(),
+                tags: Vec::new(),
+            },
+        };
+        editor.initial = editor.draft();
+        editor.highlight(&text);
+        editor
+    }
+
+    /// The text, line breaks as `\n`.
+    pub fn text(&self) -> String {
+        normalize(self.content.text())
+    }
+
+    fn draft(&self) -> Draft {
+        Draft {
+            name: self.name.clone(),
+            text: self.text(),
+            icon: self.icon,
+            keyword: self.keyword.clone(),
+            tags: self.tags.clone(),
+        }
+    }
+
+    /// Whether the field `id` has the focus.
+    pub fn has_focus(&self, id: &'static str) -> bool {
+        self.focus.as_ref() == Some(&Id::new(id))
+    }
+
+    /// Whether leaving now would lose changes.
+    pub fn is_dirty(&self) -> bool {
+        self.draft() != self.initial
+    }
+
+    fn highlight(&mut self, text: &str) {
+        self.generation += 1;
+        self.lines = Arc::new(highlight::spans(text));
+    }
+
+    /// Something changed: the footer and a pending `Escape` no longer apply.
+    pub fn touched(&mut self) {
+        self.escape_armed = false;
+        self.footer = None;
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        let text = self.text();
+        let c = self.content.cursor();
+        let cursor = editing::offset(&text, c.position.line, c.position.column);
+        let anchor = c
+            .selection
+            .map_or(cursor, |p| editing::offset(&text, p.line, p.column));
+        Snapshot::new(text, anchor, cursor)
+    }
+
+    pub fn restore(&mut self, s: &Snapshot) {
+        let position = |offset: usize| {
+            let (line, column) = editing::position(&s.text, offset);
+            Position { line, column }
+        };
+        self.content = Content::with_text(&s.text);
+        self.content.move_to(Cursor {
+            position: position(s.cursor),
+            selection: (s.anchor != s.cursor).then(|| position(s.anchor)),
+        });
+        self.highlight(&s.text);
+        self.touched();
+    }
+
+    /// An action of the text widget, recorded for undo when it edits.
+    pub fn perform(&mut self, action: Action) {
+        let Action::Edit(edit) = &action else {
+            if matches!(action, Action::Click(_)) {
+                self.focus = Some(Id::new(TEXT_ID));
+            }
+            if !matches!(action, Action::Scroll { .. }) {
+                self.undo.cut();
+            }
+            self.content.perform(action);
+            return;
+        };
+        let change = match edit {
+            Edit::Insert(c) => Change::Insert(*c),
+            Edit::Enter => Change::Insert('\n'),
+            Edit::Backspace | Edit::Delete => Change::Delete,
+            Edit::Paste(_) | Edit::Indent | Edit::Unindent => Change::Other,
+        };
+        let before = self.snapshot();
+        // Replacing a selection is a step of its own.
+        let change = if before.range().is_empty() {
+            change
+        } else {
+            Change::Other
+        };
+        self.content.perform(action);
+        let text = self.text();
+        if text != before.text {
+            self.undo.record(&before, change);
+            self.highlight(&text);
+            self.touched();
+        }
+    }
+
+    /// A button or shortcut of the formatting bar.
+    pub fn tool(&mut self, tool: Tool) {
+        let before = self.snapshot();
+        let after = match tool {
+            Tool::Style(style) => editing::toggle(&before, style),
+            Tool::Link => editing::link(&before),
+            Tool::Clear => editing::clear_formatting(&before),
+        };
+        if after != before {
+            self.undo.record(&before, Change::Other);
+            self.restore(&after);
+        }
+    }
+
+    /// What follows the `{` that opened the picker, up to the cursor;
+    /// `None` when the picker no longer applies (cursor moved before it,
+    /// something else than a name typed).
+    pub fn picker_filter(&self) -> Option<String> {
+        let picker = self.picker.as_ref()?;
+        let Some(brace) = picker.brace else {
+            return Some(String::new());
+        };
+        let s = self.snapshot();
+        let typed = s.text.get(brace..s.cursor)?.strip_prefix('{')?;
+        (s.anchor == s.cursor
+            && typed
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+        .then(|| typed.to_owned())
+    }
+
+    /// Lines of the picker: the catalog entries matching the filter, then
+    /// the other snippets to cite.
+    pub fn picker_items(&self, snippets: &[String]) -> Vec<PickerItem> {
+        let filter = self.picker_filter().unwrap_or_default();
+        let mut items: Vec<PickerItem> = catalog::PLACEHOLDERS
+            .iter()
+            .filter(|e| e.name.contains(&filter))
+            .map(PickerItem::Placeholder)
+            .collect();
+        let own = fold_text(&self.name);
+        let folded = fold_text(&filter);
+        items.extend(
+            snippets
+                .iter()
+                .filter(|n| fold_text(n) != own)
+                .filter(|n| {
+                    filter.is_empty()
+                        || "snippet".starts_with(&filter)
+                        || filter.starts_with("snippet")
+                        || fold_text(n).contains(&folded)
+                })
+                .map(|n| PickerItem::Snippet(n.clone())),
+        );
+        items
+    }
+
+    /// Inserts a line of the picker at the cursor (in place of the `{` that
+    /// opened it and what follows): its simple form, or with its options
+    /// (`Tab`), the value to replace selected.
+    pub fn insert_placeholder(&mut self, item: &PickerItem, with_options: bool) {
+        let before = self.snapshot();
+        let range = match self.picker.as_ref().and_then(|p| p.brace) {
+            Some(brace) if self.picker_filter().is_some() => brace..before.cursor,
+            _ => before.range(),
+        };
+        let (inserted, selected) = match item {
+            PickerItem::Placeholder(e) if with_options => (e.form.to_owned(), e.form_value()),
+            PickerItem::Placeholder(e) => (e.base(), None),
+            PickerItem::Snippet(name) => {
+                let escaped = name.replace('\\', "\\\\").replace('"', "\\\"");
+                (format!("{{snippet name=\"{escaped}\"}}"), None)
+            }
+        };
+        let mut text = before.text.clone();
+        text.replace_range(range.clone(), &inserted);
+        let (anchor, cursor) = match selected {
+            Some(v) => (range.start + v.start, range.start + v.end),
+            None => {
+                let end = range.start + inserted.len();
+                (end, end)
+            }
+        };
+        let after = Snapshot::new(text, anchor, cursor);
+        self.picker = None;
+        self.undo.record(&before, Change::Other);
+        self.restore(&after);
+    }
+
+    pub fn undo(&mut self) {
+        let current = self.snapshot();
+        if let Some(previous) = self.undo.undo(current) {
+            self.restore(&previous);
+        }
+    }
+
+    pub fn redo(&mut self) {
+        let current = self.snapshot();
+        if let Some(next) = self.undo.redo(current) {
+            self.restore(&next);
+        }
+    }
+
+    /// The snippet to save.
+    pub fn candidate(&self) -> Snippet {
+        let mut s = match &self.original {
+            Some(original) => original.clone(),
+            // No id: the store gives one.
+            None => Snippet {
+                id: String::new(),
+                ..Snippet::new("", "")
+            },
+        };
+        s.name.clone_from(&self.name);
+        s.text = self.text();
+        s.icon = self.icon;
+        s.keyword = Some(self.keyword.trim().to_owned()).filter(|k| !k.is_empty());
+        s.tags.clone_from(&self.tags);
+        s
+    }
+
+    /// Number of chars of the text, when close to the limit (shown then).
+    pub fn counter(&self) -> Option<usize> {
+        let chars = self.text().chars().count();
+        (chars * 10 >= MAX_TEXT_CHARS * 9).then_some(chars)
+    }
+
+    /// The tag list for what is typed: existing tags not chosen yet, ranked,
+    /// then « create » when no tag has this name.
+    pub fn tag_choices(&self, existing: &[String]) -> Vec<TagChoice> {
+        let typed = self.tag_input.trim();
+        if typed.is_empty() {
+            return Vec::new();
+        }
+        let chosen = |tag: &str| {
+            self.tags
+                .iter()
+                .any(|t| t.to_lowercase() == tag.to_lowercase())
+        };
+        let prepared = Prepared::new(typed);
+        let mut ranker = Ranker::new();
+        let mut found: Vec<(f32, &String)> = existing
+            .iter()
+            .filter(|t| !chosen(t))
+            .filter_map(|t| ranker.match_text(&prepared, t).map(|m| (m.score, t)))
+            .collect();
+        found.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+        let exists = existing
+            .iter()
+            .any(|t| t.to_lowercase() == typed.to_lowercase());
+        let create = !exists && !chosen(typed);
+        let room = design::EDITOR_POPUP_ROWS - usize::from(create);
+        let mut choices: Vec<TagChoice> = found
+            .into_iter()
+            .take(room)
+            .map(|(_, t)| TagChoice::Existing(t.clone()))
+            .collect();
+        if create {
+            choices.push(TagChoice::Create(typed.to_owned()));
+        }
+        choices
+    }
+
+    /// Adds a tag from the list; the field empties.
+    pub fn add_tag(&mut self, choice: &TagChoice) {
+        let tag = match choice {
+            TagChoice::Existing(t) | TagChoice::Create(t) => t.trim().to_owned(),
+        };
+        if !tag.is_empty()
+            && !self
+                .tags
+                .iter()
+                .any(|t| t.to_lowercase() == tag.to_lowercase())
+        {
+            self.tags.push(tag);
+        }
+        self.tag_input.clear();
+        self.tag_selected = 0;
+        self.tag_list.clear();
+        self.touched();
+    }
+
+    /// Icons of the grid, filtered by their name (Lucide or translated).
+    pub fn icon_choices(&self, i18n: &I18n) -> Vec<SnippetIcon> {
+        let filter = fold_text(self.icons.as_ref().map_or("", |g| g.filter.trim()));
+        SnippetIcon::ALL
+            .into_iter()
+            .filter(|icon| {
+                filter.is_empty()
+                    || fold_text(icon.name()).contains(&filter)
+                    || fold_text(&i18n.t(&format!("snippet-icon-{}", icon.name())))
+                        .contains(&filter)
+            })
+            .collect()
+    }
+
+    /// Moves the selection of the icon grid (arrows).
+    pub fn move_icon(&mut self, dx: isize, dy: isize, count: usize) {
+        let Some(grid) = &mut self.icons else { return };
+        if count == 0 {
+            return;
+        }
+        #[allow(clippy::cast_possible_wrap)]
+        let columns = design::EDITOR_ICON_COLUMNS as isize;
+        #[allow(clippy::cast_possible_wrap)]
+        let next = grid.selected.min(count - 1) as isize + dx + dy * columns;
+        #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
+        if (0..count as isize).contains(&next) {
+            grid.selected = next as usize;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::widget::text_editor::Motion;
+
+    fn editor(text: &str) -> Editor {
+        let mut s = Snippet::new("Adresse", text);
+        s.tags = vec!["travail".into()];
+        Editor::new(Some(s.clone()), &s, "> snippets".into(), None)
+    }
+
+    fn type_text(e: &mut Editor, text: &str) {
+        for c in text.chars() {
+            e.perform(Action::Edit(Edit::Insert(c)));
+        }
+    }
+
+    #[test]
+    fn typing_is_undone_by_word_and_redone() {
+        let mut e = editor("");
+        assert!(!e.is_dirty());
+        type_text(&mut e, "Bonjour Jeanne");
+        assert!(e.is_dirty());
+        e.undo();
+        assert_eq!(e.text(), "Bonjour");
+        e.undo();
+        assert_eq!(e.text(), "");
+        assert!(!e.is_dirty());
+        e.redo();
+        e.redo();
+        assert_eq!(e.text(), "Bonjour Jeanne");
+    }
+
+    #[test]
+    fn formatting_applies_to_the_selection_and_is_undone() {
+        let mut e = editor("un mot");
+        e.content.move_to(Cursor {
+            position: Position { line: 0, column: 6 },
+            selection: Some(Position { line: 0, column: 3 }),
+        });
+        e.tool(Tool::Style(Style::Bold));
+        assert_eq!(e.text(), "un **mot**");
+        let s = e.snapshot();
+        assert_eq!(&s.text[s.range()], "mot");
+        // Highlighted: markers and bold text.
+        assert_eq!(
+            e.lines[0],
+            vec![
+                (3..5, highlight::Kind::BoldMarker),
+                (5..8, highlight::Kind::Bold),
+                (8..10, highlight::Kind::BoldMarker)
+            ]
+        );
+        e.tool(Tool::Style(Style::Bold));
+        assert_eq!(e.text(), "un mot");
+        e.undo();
+        assert_eq!(e.text(), "un **mot**");
+        e.undo();
+        assert_eq!(e.text(), "un mot");
+    }
+
+    #[test]
+    fn multi_line_text_keeps_its_positions() {
+        let mut e = editor("é\nligne deux");
+        e.content.move_to(Cursor {
+            position: Position { line: 1, column: 5 },
+            selection: Some(Position { line: 1, column: 0 }),
+        });
+        e.tool(Tool::Style(Style::Italic));
+        assert_eq!(e.text(), "é\n*ligne* deux");
+        // As the arrows do: the selection ends, then the line start.
+        e.perform(Action::Move(Motion::Left));
+        e.perform(Action::Move(Motion::Home));
+        type_text(&mut e, "x");
+        assert_eq!(e.text(), "é\nx*ligne* deux");
+    }
+
+    #[test]
+    fn the_candidate_has_the_fields() {
+        let mut e = editor("texte");
+        e.name = "Adresse pro".into();
+        e.keyword = " ;adr ".into();
+        e.icon = SnippetIcon::MapPin;
+        let s = e.candidate();
+        assert_eq!(
+            s.id,
+            e.original
+                .as_ref()
+                .map(|o| o.id.clone())
+                .unwrap_or_default()
+        );
+        assert_eq!(
+            (
+                s.name.as_str(),
+                s.text.as_str(),
+                s.keyword.as_deref(),
+                s.icon
+            ),
+            ("Adresse pro", "texte", Some(";adr"), SnippetIcon::MapPin)
+        );
+        let new = Editor::new(None, &Snippet::default(), String::new(), None);
+        assert!(new.candidate().id.is_empty());
+        assert!(new.candidate().created > 0);
+    }
+
+    #[test]
+    fn tags_are_chosen_from_a_ranked_list_or_created() {
+        let mut e = editor("");
+        let existing = [
+            "travail".to_owned(),
+            "perso".to_owned(),
+            "Personnel".to_owned(),
+        ];
+        e.tag_input = "per".into();
+        let choices = e.tag_choices(&existing);
+        assert_eq!(choices.len(), 3);
+        assert!(choices.contains(&TagChoice::Existing("perso".into())));
+        assert!(choices.contains(&TagChoice::Existing("Personnel".into())));
+        assert_eq!(choices[2], TagChoice::Create("per".into()));
+        // Already chosen, or existing with another case: not offered again.
+        e.tag_input = "TRAVAIL".into();
+        assert_eq!(e.tag_choices(&existing), []);
+        // An existing tag with this name: nothing to create.
+        e.tag_input = "Perso".into();
+        let choices = e.tag_choices(&existing);
+        assert!(choices.contains(&TagChoice::Existing("perso".into())));
+        assert!(!choices.iter().any(|c| matches!(c, TagChoice::Create(_))));
+        e.add_tag(&TagChoice::Existing("perso".into()));
+        assert_eq!(e.tags, ["travail", "perso"]);
+        assert!(e.tag_input.is_empty());
+    }
+
+    #[test]
+    fn the_icon_grid_moves_within_bounds() {
+        let mut e = editor("");
+        e.icons = Some(IconGrid::default());
+        let count = SnippetIcon::ALL.len();
+        e.move_icon(0, -1, count);
+        assert_eq!(e.icons.as_ref().map(|g| g.selected), Some(0));
+        e.move_icon(1, 1, count);
+        assert_eq!(
+            e.icons.as_ref().map(|g| g.selected),
+            Some(design::EDITOR_ICON_COLUMNS + 1)
+        );
+        e.move_icon(0, 100, count);
+        assert_eq!(
+            e.icons.as_ref().map(|g| g.selected),
+            Some(design::EDITOR_ICON_COLUMNS + 1)
+        );
+    }
+
+    #[test]
+    fn the_counter_shows_near_the_limit() {
+        assert_eq!(editor("abc").counter(), None);
+        let long = "a".repeat(MAX_TEXT_CHARS * 9 / 10 + 1);
+        assert_eq!(editor(&long).counter(), Some(long.len()));
+    }
+}

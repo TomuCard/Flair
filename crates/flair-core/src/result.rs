@@ -11,6 +11,7 @@ pub enum ProviderKind {
     Web,
     System,
     Command,
+    Snippet,
 }
 
 impl ProviderKind {
@@ -20,6 +21,7 @@ impl ProviderKind {
         match self {
             Self::Calculator => 3.0,
             Self::App => 2.0,
+            Self::Snippet => 1.5,
             Self::Command | Self::System => 1.0,
             Self::File => 0.5,
             Self::Web => 0.0,
@@ -61,6 +63,8 @@ pub enum BuiltinIcon {
     LogOut,
     Trash,
     Keyboard,
+    /// The icon chosen for a snippet.
+    Snippet(crate::snippets::SnippetIcon),
 }
 
 /// What to start for [`Action::Launch`].
@@ -95,6 +99,17 @@ impl SystemCommand {
     }
 }
 
+/// How a snippet is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SnippetMode {
+    /// Into the application that had the focus before Flair.
+    Paste,
+    /// Into the clipboard.
+    Copy,
+    /// Pasted without its formatting.
+    PastePlain,
+}
+
 /// Something a result can do. `actions[0]` is the main (`Enter`) action.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -123,6 +138,12 @@ pub enum Action {
     Internal {
         command: String,
     },
+    /// Uses a snippet. Carries its id, not its text: placeholders are
+    /// evaluated when it is used.
+    Snippet {
+        id: String,
+        mode: SnippetMode,
+    },
 }
 
 impl Action {
@@ -133,7 +154,12 @@ impl Action {
             Self::Launch { .. } | Self::Open { .. } | Self::OpenUrl { .. } => "action-open",
             Self::LaunchAsAdmin { .. } => "action-run-admin",
             Self::RevealInFolder { .. } => "action-reveal",
-            Self::CopyToClipboard { .. } => "action-copy",
+            Self::CopyToClipboard { .. }
+            | Self::Snippet {
+                mode: SnippetMode::Copy,
+                ..
+            } => "action-copy",
+            Self::Snippet { .. } => "action-paste",
             Self::SystemCommand(_) | Self::Internal { .. } => "action-run",
         }
     }

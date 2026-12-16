@@ -453,6 +453,8 @@ Pour reconnaître un mot-clé, Flair doit **voir chaque frappe** du système, m�
 
 ### 9.2 JSON compatible Raycast
 
+> **Non fait** (décision du 16/12/2026) : `> export` « Tout » contient déjà tous les snippets, avec leurs tags et icônes. À reprendre si l'échange avec Raycast est demandé. Les règles de fusion ci-dessous servent à l'import `.flair` « Ajouter ».
+
 - `> snippets importer` : boîte native « Ouvrir » (`rfd`, filtre `*.json`), même gestion de la boîte de dialogue que `> import` (Flair ne se cache pas, `dialog_open`). Format Raycast : un tableau d'objets `name` (obligatoire), `text` (obligatoire), `keyword` (facultatif). Les champs `tags` (tableau de textes) et `icon` sont aussi lus s'ils existent ; tout autre champ est ignoré.
 - Avant d'écrire, un résumé (« 32 snippets à importer : 3 déjà présents ignorés, 2 mots-clés déjà pris retirés ») et `Entrée` pour confirmer. Règles (celles de Raycast) : un snippet identique (même nom et même texte) est ignoré ; même nom avec un autre texte → renommé `Nom (2)` ; mot-clé déjà pris, invalide ou début d'un autre mot-clé (section 2.1) → importé **sans** mot-clé. Sauvegarde `.flair` automatique avant, `> annuler` juste après revient en arrière.
 - Mêmes protections que `.flair` : 10 Mo au plus, JSON validé, textes limités à 65 535 caractères, rien n'est écrit avant que tout le fichier soit lu et vérifié.
@@ -518,7 +520,7 @@ Chaque jalon se termine comme dans `PROMPT.md` : compilation sur les deux cibles
 4. **S4 — Placeholders dynamiques** : analyseur, catalogue, évaluation (dates, offsets, formats, locales, UUID, clipboard, snippet, calculator, modificateurs), écran des arguments avec aperçu, surligneur et sélecteur de l'éditeur, guide (`> aide snippets`). Tableau de tests **d'au moins 120 cas** (`entrée → sortie attendue`, horloge fixe, interface FR et EN), dans un fichier TOML comme `lexicon/tests/`.
 5. **S5 — Coller dans l'application active** : fenêtre cible, retour du focus, `Ctrl+V` simulé (Windows, X11, terminaux), `{cursor}`, restauration du presse-papier, garde-fous, repli en copie sous Wayland. Tests d'intégration sous X11 marqués `#[ignore]` (comme `x11_hotkey`) : coller dans une fenêtre de test et relire son contenu.
 6. **S6 — Expansion par mot-clé** : observation Windows (Raw Input) et X11 (RECORD), automate, modes, applications exclues, compteurs de `--stats`, refus expliqué sous Wayland. Mesures dans le README : coût par frappe, réveils avec l'expansion activée et désactivée.
-7. **S7 — Import / export JSON** : `> snippets importer` / `exporter` au format Raycast, résumé avant import, fusion, sauvegarde automatique et `> annuler`.
+7. **S7 — Import / export JSON** (non fait, voir 9.2) : `> snippets importer` / `exporter` au format Raycast, résumé avant import, fusion, sauvegarde automatique et `> annuler`.
 
 Après S7 : version `1.2.0` dans `Cargo.toml` et notes `docs/releases/1.2.0.md`, en suivant « Publier une version stable » du README. **Ne pose pas le tag toi-même** : c'est à Tomu de le faire.
 

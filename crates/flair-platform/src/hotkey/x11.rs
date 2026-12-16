@@ -83,7 +83,7 @@ fn keysym(key: &str) -> Option<u32> {
     })
 }
 
-fn keycode_for(conn: &RustConnection, keysym: u32) -> Option<Keycode> {
+pub(crate) fn keycode_for(conn: &RustConnection, keysym: u32) -> Option<Keycode> {
     let setup = conn.setup();
     let (min, max) = (setup.min_keycode, setup.max_keycode);
     let mapping = conn

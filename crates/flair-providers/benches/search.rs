@@ -1,5 +1,6 @@
 //! Benchmarks of the hot paths: one keystroke must answer within 16 ms for
-//! apps and calculations, 50 ms for files (spec, section 3).
+//! apps and calculations, 50 ms for files (spec, section 3); 2 ms for 5 000
+//! snippets (`PROMPT_SNIPPET.md`, section 3.1).
 //!
 //! `cargo bench -p flair-providers`
 
@@ -86,5 +87,45 @@ fn apps(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, calculator, files, apps);
+fn snippets(c: &mut Criterion) {
+    use flair_core::Provider;
+    use flair_core::Query;
+    use flair_core::frecency::Frecency;
+    use flair_core::snippets::Snippet;
+    use flair_core::snippets::store::SnippetStore;
+    use flair_providers::snippets::{Snippets, SnippetsProvider};
+    use std::sync::{Arc, Mutex};
+
+    let snippets: Vec<Snippet> = (0..5000)
+        .map(|i| Snippet {
+            keyword: Some(format!(";s{i}x")),
+            tags: vec![["travail", "perso", "mail"][i % 3].to_owned()],
+            ..Snippet::new(
+                &format!("Modèle de réponse {i}"),
+                &format!(
+                    "Bonjour {{argument name=\"prénom\"}},\n\nMerci pour votre message du {{date}}. \
+                     Voici le **compte rendu** numéro {i}, avec les points abordés en réunion.\n\
+                     Cordialement,\nJeanne Martin"
+                ),
+            )
+        })
+        .collect();
+    let provider = SnippetsProvider::new(
+        Snippets::new(SnippetStore::in_memory(snippets)),
+        Arc::new(Mutex::new(Frecency::in_memory())),
+        flair_core::result::SnippetMode::Paste,
+        Arc::default(),
+    );
+    let cancel = CancellationToken::new();
+    let mut group = c.benchmark_group("snippets_5000");
+    for input in ["adr", "réponse 42", ";s42x", "#mail compte", "zzz"] {
+        let query = Query::parse(input);
+        group.bench_function(input, |b| {
+            b.iter(|| provider.query(black_box(&query), &cancel))
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, calculator, files, apps, snippets);
 criterion_main!(benches);

@@ -62,7 +62,7 @@ impl IconHandles {
 
 /// Interface font (embedded Inter) and monospaced font for calculations.
 pub const INTER: Font = Font::with_name("Inter");
-const INTER_MEDIUM: Font = Font {
+pub const INTER_MEDIUM: Font = Font {
     weight: Weight::Medium,
     ..INTER
 };
@@ -128,7 +128,12 @@ impl Flair {
             .height(design::SEPARATOR_HEIGHT)
             .style(move |_| p.separator());
         let mut content = column![field];
-        if self.favorites_shown() {
+        // The arguments first: a keyword may ask them over a draft.
+        if let Some(args) = self.args.as_deref() {
+            content = column![self.args_view(args, p)];
+        } else if let Some(editor) = self.editor.as_deref().filter(|e| !e.guide) {
+            content = column![self.editor_view(editor, p)];
+        } else if self.favorites_shown() {
             content = content.push(separator).push(self.favorites_bar(p));
         } else if !rows.is_empty() {
             let list = column(
@@ -295,13 +300,15 @@ impl Flair {
         // Just after `Ctrl+F`, a short confirmation instead of `↵ Ouvrir`.
         let flash = self.favorite_flash.as_ref().filter(|f| f.id == item.id);
         if let Some(flash) = flash {
-            let (key, color) = if flash.added {
-                ("favorite-added", p.accent)
-            } else {
-                ("favorite-removed", p.text_secondary)
+            let (key, color) = match (flash.snippet, flash.added) {
+                (false, true) => ("favorite-added", p.accent),
+                (false, false) => ("favorite-removed", p.text_secondary),
+                (true, true) => ("snippet-pinned", p.accent),
+                (true, false) => ("snippet-unpinned", p.text_secondary),
             };
+            let message = flash.message.clone().unwrap_or_else(|| self.i18n.t(key));
             line = line.push(
-                text(self.i18n.t(key))
+                text(message)
                     .size(design::HINT_SIZE)
                     .font(INTER_MEDIUM)
                     .color(color),

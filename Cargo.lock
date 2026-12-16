@@ -162,6 +162,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "arboard"
+version = "3.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aeb9553e62312c8756a5979254fc6d7da8bbeb5986a1e17037fab932f7037917"
+dependencies = [
+ "clipboard-win",
+ "log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "parking_lot",
+ "percent-encoding",
+ "windows-sys 0.61.2",
+ "x11rb",
+]
+
+[[package]]
 name = "arc-swap"
 version = "1.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1226,7 +1243,7 @@ checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
 name = "flair-app"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1252,8 +1269,9 @@ dependencies = [
 
 [[package]]
 name = "flair-core"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
+ "criterion",
  "fluent-bundle",
  "fluent-syntax",
  "minisign",
@@ -1271,13 +1289,15 @@ dependencies = [
  "toml_edit",
  "tracing",
  "unic-langid",
+ "uuid",
  "zip",
 ]
 
 [[package]]
 name = "flair-platform"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
+ "arboard",
  "directories",
  "flair-core",
  "freedesktop-icons",
@@ -1296,12 +1316,13 @@ dependencies = [
  "tray-icon",
  "windows 0.62.2",
  "x11rb",
+ "xkeysym",
  "zbus",
 ]
 
 [[package]]
 name = "flair-providers"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "criterion",
  "fend-core",
@@ -1316,6 +1337,7 @@ dependencies = [
  "serde_json",
  "toml",
  "tracing",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2900,6 +2922,7 @@ dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-uniform-type-identifiers 0.3.2",
 ]
@@ -5074,10 +5097,11 @@ checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
 name = "uuid"
-version = "1.26.1"
+version = "1.29.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ef6dac1e96601b4fb3acccccff2139741fcb757cb9a36089bf5be91cfb285ce"
+checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
+ "getrandom 0.4.3",
  "js-sys",
  "serde_core",
  "wasm-bindgen",

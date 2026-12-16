@@ -24,15 +24,21 @@ toml.workspace = true
 toml_edit.workspace = true
 tracing.workspace = true
 unic-langid.workspace = true
+uuid.workspace = true
 
 [features]
 # Signing helpers for tests of other crates (never in release binaries).
 test-support = ["dep:minisign"]
 
 [dev-dependencies]
+criterion = { version = "0.8.2", default-features = false }
 minisign = "0.10.0"
 fluent-syntax = "0.12"
 proptest.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "keywords"
+harness = false
