@@ -65,9 +65,7 @@ On tape un calcul, en français, en anglais ou en mélangeant les deux : `15% de
 
 Des textes enregistrés une fois, retrouvés en quelques touches : on tape le nom, le mot-clé (`;adr`), un tag (`#travail`) ou un morceau du texte, sans préfixe, et les snippets se mêlent aux autres résultats. `> snippets` les liste tous : épinglés d'abord, puis les plus utilisés, puis par nom ; `> snippets adr` et `> snippets #travail` filtrent, `Tab` complète un tag.
 
-`Entrée` **colle** le snippet dans l'application utilisée juste avant Flair, placeholders évalués, avec sa mise en forme.
-
-> **En cours** (jalons S1 à S6 de [`PROMPT_SNIPPET.md`](PROMPT_SNIPPET.md)) : l'import et l'export JSON arrivent dans le jalon suivant.
+`Entrée` **colle** le snippet dans l'application utilisée juste avant Flair, placeholders évalués, avec sa mise en forme. Cahier des charges : [`PROMPT_SNIPPET.md`](PROMPT_SNIPPET.md).
 
 - **Fichier** : `snippets.json` dans le dossier de données, à côté de `favorites.json`, lu à la première utilisation (pas au démarrage) et écrit de façon atomique. Format versionné : `{"format": 1, "snippets": [{"name": "Adresse pro", "text": "…", "keyword": ";adr", "tags": ["travail"], "icon": "map-pin"}]}` ; `id`, `pinned`, `created` et `updated` sont ajoutés s'ils manquent. Un snippet invalide est ignoré (et signalé dans les logs, sans son texte), les autres restent. Un fichier d'un format plus récent n'est jamais écrasé : il est mis de côté en `snippets.json.newer` avant la première écriture.
 - **Règles** : nom obligatoire (100 caractères au plus), unique sans tenir compte de la casse ni des accents ; texte non vide, 65 535 caractères au plus ; mot-clé facultatif, 32 caractères au plus, sans espace, guillemet ni accent grave, unique, et jamais le début d'un autre mot-clé (`;a` et `;adr` ne peuvent pas coexister) ; 10 tags au plus, sans `#` ni virgule. Icônes : une trentaine d'icônes Lucide (`file-text` par défaut, `mail`, `map-pin`, `pen-line`, `house`…).
