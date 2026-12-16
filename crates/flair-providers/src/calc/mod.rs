@@ -34,7 +34,7 @@ use token::DecimalMode;
 
 /// Unoptimized builds (tests, CI) run the evaluator many times slower: the
 /// budgets are stretched so that a slow runner does not drop results.
-const SLOWDOWN: u32 = if cfg!(debug_assertions) { 10 } else { 1 };
+const SLOWDOWN: u32 = if cfg!(debug_assertions) { 40 } else { 1 };
 /// Time allowed for all the readings of one input.
 pub const BUDGET: Duration = Duration::from_millis(50 * SLOWDOWN as u64);
 /// Time allowed to check whether an unknown word is a unit.
