@@ -31,6 +31,7 @@ config-error-hint = Faulty values are replaced by their defaults.
 config-error-invalid = { $key }: invalid value ({ $error })
 config-error-unknown = unknown setting: { $key }
 config-error-syntax = syntax error: { $error }
+config-error-syntax-line = line { $line }, syntax error: { $error }
 config-error-io = cannot read: { $error }
 
 copied = Copied: { $text }
@@ -112,7 +113,6 @@ update-disabled-dev = Updates are disabled for a development build
 update-disabled-package = Flair was installed by a package manager: update it with it
 update-disabled-readonly = Flair's folder is not writable
 update-done = Flair updated to { $version }
-update-rolled-back = The update failed, back to version { $version }
 update-rollback-done = Previous version restored, restarting…
 update-rollback-none = No previous version is kept
 update-channel-set = Update channel: { $channel }
@@ -306,6 +306,23 @@ cmd-notifications-desc = Notify problems while Flair is hidden, or send a trial
 cmd-notifications-example = test
 cmd-notifications-test = Send a trial notification
 cmd-notifications-test-desc = Flair will hide and send a trial notification
+notice-rolled-back = Update undone
+notice-rolled-back-desc = Version { $from } did not start: Flair is back to { $to }.
+notice-not-pasted = Snippet copied, not pasted
+notice-not-pasted-desc = Paste it with Ctrl+V.
+notice-elevated-desc = Windows blocks pasting into an application run as administrator. Paste it with Ctrl+V.
+notice-clipboard = Snippet neither pasted nor copied
+notice-clipboard-desc = The clipboard is unavailable.
+notice-hotkey = Shortcut { $hotkey } unavailable
+notice-hotkey-taken = Another application uses it. Click to choose another one.
+notice-hotkey-desktop = GNOME already uses it. Click to choose another one.
+notice-hotkey-failed = Flair could not register it. Click to choose another one.
+notice-config = config.toml: { $detail }
+notice-config-line = config.toml, line { $line }: { $error }
+notice-config-more = { $count ->
+    [one] { $first } (+ 1 other)
+   *[other] { $first } (+ { $count } others)
+}
 notice-test = Flair's notifications work
 notice-test-desc = This is how Flair tells you about a problem while it is hidden.
 notice-test-unavailable = Notifications unavailable
@@ -397,15 +414,13 @@ theme-save = Enter: save and apply
 theme-applied = Theme “{ $name }” applied ({ $kind })
 theme-saved = Theme “{ $name }” saved in { $file }
 theme-invalid = Theme ignored: { $file }
+lexicon-invalid = Language file ignored: { $file }
 
 # Snippets
 action-paste = Paste
-snippet-paste-elevated = Cannot paste into an application run as administrator: the snippet is copied
-snippet-paste-failed = The snippet could not be pasted: it is copied, Ctrl+V pastes it
 snippet-expansion-hint = Keyword expansion is off: { $command }
 snippet-expansion-wayland = No keyword expansion on Wayland
 snippet-expansion-wayland-desc = Wayland lets no application see what is typed in the others
-snippet-paste-clipboard = Clipboard unavailable: the snippet is neither pasted nor copied
 keys-snippet-other = Ctrl+Enter
 keys-snippet-other-desc = Copy the snippet instead of pasting it (or the reverse)
 snippet-guide-wayland = On Wayland, snippets are copied

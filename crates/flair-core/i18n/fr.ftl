@@ -31,6 +31,7 @@ config-error-hint = Les valeurs fautives sont remplacées par leurs valeurs par 
 config-error-invalid = { $key } : valeur invalide ({ $error })
 config-error-unknown = réglage inconnu : { $key }
 config-error-syntax = erreur de syntaxe : { $error }
+config-error-syntax-line = ligne { $line }, erreur de syntaxe : { $error }
 config-error-io = lecture impossible : { $error }
 
 copied = Copié : { $text }
@@ -112,7 +113,6 @@ update-disabled-dev = Mises à jour désactivées pour une version de développe
 update-disabled-package = Flair a été installé par un gestionnaire de paquets : mettez-le à jour avec lui
 update-disabled-readonly = Le dossier de Flair n'est pas accessible en écriture
 update-done = Flair mis à jour vers { $version }
-update-rolled-back = La mise à jour a échoué, retour à la version { $version }
 update-rollback-done = Version précédente restaurée, redémarrage…
 update-rollback-none = Aucune version précédente n'est conservée
 update-channel-set = Canal de mise à jour : { $channel }
@@ -306,6 +306,23 @@ cmd-notifications-desc = Notifier les problèmes quand Flair est caché, ou envo
 cmd-notifications-example = test
 cmd-notifications-test = Envoyer une notification d'essai
 cmd-notifications-test-desc = Flair va se cacher et envoyer une notification d'essai
+notice-rolled-back = Mise à jour annulée
+notice-rolled-back-desc = La version { $from } ne démarrait pas : Flair est revenu à la { $to }.
+notice-not-pasted = Snippet copié, pas collé
+notice-not-pasted-desc = Collez-le avec Ctrl+V.
+notice-elevated-desc = Windows bloque le collage dans une application lancée en administrateur. Collez-le avec Ctrl+V.
+notice-clipboard = Snippet ni collé ni copié
+notice-clipboard-desc = Le presse-papier est indisponible.
+notice-hotkey = Raccourci { $hotkey } indisponible
+notice-hotkey-taken = Une autre application l'utilise. Cliquez pour en choisir un autre.
+notice-hotkey-desktop = GNOME l'utilise déjà. Cliquez pour en choisir un autre.
+notice-hotkey-failed = Flair n'a pas pu l'enregistrer. Cliquez pour en choisir un autre.
+notice-config = config.toml : { $detail }
+notice-config-line = config.toml, ligne { $line } : { $error }
+notice-config-more = { $count ->
+    [one] { $first } (+ 1 autre)
+   *[other] { $first } (+ { $count } autres)
+}
 notice-test = Les notifications de Flair marchent
 notice-test-desc = Flair vous préviendra ainsi d'un problème quand il est caché.
 notice-test-unavailable = Notifications indisponibles
@@ -397,15 +414,13 @@ theme-save = Entrée : enregistrer et appliquer
 theme-applied = Thème « { $name } » appliqué ({ $kind })
 theme-saved = Thème « { $name } » enregistré dans { $file }
 theme-invalid = Thème ignoré : { $file }
+lexicon-invalid = Fichier de langue ignoré : { $file }
 
 # Snippets
 action-paste = Coller
-snippet-paste-elevated = Collage impossible dans une application lancée en administrateur : le snippet est copié
-snippet-paste-failed = Le snippet n'a pas pu être collé : il est copié, Ctrl+V le colle
 snippet-expansion-hint = Expansion des mots-clés désactivée : { $command }
 snippet-expansion-wayland = Pas d'expansion des mots-clés sous Wayland
 snippet-expansion-wayland-desc = Wayland ne laisse aucune application voir ce qui est tapé dans les autres
-snippet-paste-clipboard = Presse-papier indisponible : le snippet n'est ni collé ni copié
 keys-snippet-other = Ctrl+Entrée
 keys-snippet-other-desc = Copier le snippet au lieu de le coller (ou l'inverse)
 snippet-guide-wayland = Sous Wayland, les snippets sont copiés

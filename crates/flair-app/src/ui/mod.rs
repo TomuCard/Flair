@@ -14,6 +14,7 @@ mod snippet_expand;
 mod snippet_paste;
 mod view;
 
+pub use notices::{BrokenFile, broken_files};
 pub use screens::{bytes, should_offer_install};
 
 pub use view::INTER;
@@ -117,7 +118,7 @@ pub struct Flair {
     paste_target: Option<flair_platform::paste::Target>,
     /// Observes the keywords typed elsewhere (`snippets.expansion`).
     observer: Option<flair_platform::expansion::Observer>,
-    /// The snippet being used is copied, not pasted: say why at the next show.
+    /// The snippet being used is copied, not pasted: say why.
     explain_copy: bool,
     /// The snippets (the search's, or in memory in UI tests).
     snippets: flair_providers::snippets::SharedSnippets,
@@ -162,6 +163,8 @@ pub struct Flair {
     held_key: Option<Key>,
     /// Configuration and shortcut problems, shown when the field is empty.
     notices: Vec<ResultItem>,
+    /// The configuration problems among them, summed up (see `notices`).
+    problems: Vec<String>,
     /// Information rows (statistics), shown instead of the notices until hidden.
     info_rows: Vec<ResultItem>,
     /// The notice not read yet (see `notices`).
@@ -273,9 +276,13 @@ pub struct Init {
     pub paths: flair_platform::paths::Paths,
     /// What to show first.
     pub initial: Initial,
-    /// One-off messages (updated, rolled back…), shown at startup.
+    /// One-off messages (updated, installed…), shown at startup.
     pub messages: Vec<String>,
+    /// The last update did not start and was undone.
+    pub rolled_back: Option<updater::RolledBack>,
     pub issues: Vec<ConfigIssue>,
+    /// Themes and language files ignored.
+    pub broken_files: Vec<BrokenFile>,
     pub i18n: Arc<I18n>,
     pub tokens: Tokens,
     pub provider: Arc<dyn Provider>,
@@ -292,11 +299,21 @@ impl Flair {
             .map(|m| crate::commands::info(m.clone(), None))
             .collect();
         // Lasting problems: shown whenever the field is empty, until fixed.
-        let mut notices = notices_for(&init.i18n, &init.issues);
-        notices.extend(hotkey_notice(&init, services.hotkey_error.as_ref()));
-        // Problems and messages must be seen: show the window if there are any.
-        let start_visible = init.start_visible
-            || !notices.is_empty()
+        let problems = notices::problems(&init.i18n, &init.issues, &init.broken_files);
+        let mut notices: Vec<ResultItem> = problems.iter().map(|p| p.row.clone()).collect();
+        let hotkey_row = hotkey_notice(
+            &init.i18n,
+            &init.config,
+            &init.config_path,
+            init.wayland_hint,
+            services.hotkey_error.as_ref(),
+        );
+        // The first start on Wayland: explained in the window.
+        let wayland_help =
+            hotkey_row.is_some() && matches!(services.hotkey_error, Some(HotkeyError::Unsupported));
+        notices.extend(hotkey_row);
+        let asked = init.start_visible
+            || wayland_help
             || !messages.is_empty()
             || init.initial != Initial::Search;
         let update_files = updater::Files::new(&init.paths.data_dir);
@@ -365,6 +382,7 @@ impl Flair {
             flash_seq: 0,
             held_key: None,
             notices,
+            problems: problems.into_iter().map(|p| p.summary).collect(),
             info_rows: messages,
             waiting: notices::Waiting::new(),
             show_requested: None,
@@ -376,6 +394,7 @@ impl Flair {
             dev: init.dev,
         };
         state.sync_expansion();
+        let start_visible = asked | state.startup_notice(asked, init.rolled_back.as_ref());
         // Development: the bar is open before the window is created at its size.
         if state.dev.favorites {
             state.refresh_favorites();
@@ -794,7 +813,7 @@ impl Flair {
     fn reload_config(&mut self) {
         let text = std::fs::read_to_string(&self.config_path).unwrap_or_default();
         let loaded = flair_core::settings::parse_config(&text);
-        let invalid_themes = crate::themes::reload(&self.paths.themes_dir());
+        let broken = broken_files(&self.paths);
         // A file that cannot be read keeps the last valid configuration.
         let config = if loaded.is_syntax_error() {
             self.config.clone()
@@ -812,21 +831,21 @@ impl Flair {
             sources.reload(&config, &self.i18n);
             self.provider = sources.providers(&self.i18n, &config);
         }
-        self.notices = notices_for(&self.i18n, &loaded.issues);
-        for (file, error) in invalid_themes {
-            let name = file
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            self.notices.push(crate::commands::info(
-                self.i18n.t_args("theme-invalid", &[("file", &name)]),
-                Some(error),
-            ));
-        }
+        let problems = notices::problems(&self.i18n, &loaded.issues, &broken);
+        self.notices = problems.iter().map(|p| p.row.clone()).collect();
         let lexicon_dir = self.paths.lexicon_dir();
         self.words = crate::commands::words(&config, &lexicon_dir, self.i18n.lang());
         self.languages = crate::commands::languages(&lexicon_dir);
         self.config = config;
+        // Still without a shortcut.
+        self.notices.extend(hotkey_notice(
+            &self.i18n,
+            &self.config,
+            &self.config_path,
+            false,
+            self.services.hotkey_error.as_ref(),
+        ));
+        self.config_problems(problems.into_iter().map(|p| p.summary).collect());
         self.apply_look();
         // An import may have replaced the favorites.
         self.favorites.reload();
@@ -1711,7 +1730,16 @@ fn notices_for(i18n: &I18n, issues: &[ConfigIssue]) -> Vec<ResultItem> {
         .map(|(i, issue)| {
             let detail = match issue {
                 ConfigIssue::Io(e) => i18n.t_args("config-error-io", &[("error", e)]),
-                ConfigIssue::Syntax(e) => i18n.t_args("config-error-syntax", &[("error", e)]),
+                ConfigIssue::Syntax {
+                    line: Some(line),
+                    message,
+                } => i18n.t_args(
+                    "config-error-syntax-line",
+                    &[("line", &line.to_string()), ("error", message)],
+                ),
+                ConfigIssue::Syntax { message, .. } => {
+                    i18n.t_args("config-error-syntax", &[("error", message)])
+                }
                 ConfigIssue::InvalidValue { key, error } => i18n.t_args(
                     "config-error-invalid",
                     &[("key", key), ("error", &i18n.value_error(error))],
@@ -1795,11 +1823,16 @@ fn position_under_mouse() -> Option<Point> {
 }
 
 /// Row explaining why the global shortcut is not available, if needed.
-fn hotkey_notice(init: &Init, error: Option<&HotkeyError>) -> Option<ResultItem> {
-    let i18n = &init.i18n;
-    let hotkey = init.config.hotkey.as_str();
+fn hotkey_notice(
+    i18n: &I18n,
+    config: &Config,
+    config_path: &std::path::Path,
+    wayland_hint: bool,
+    error: Option<&HotkeyError>,
+) -> Option<ResultItem> {
+    let hotkey = config.hotkey.as_str();
     let open_config = Action::Open {
-        path: init.config_path.clone(),
+        path: config_path.to_owned(),
     };
     let (title, subtitle, action) = match error? {
         HotkeyError::Taken(_) => (
@@ -1815,7 +1848,7 @@ fn hotkey_notice(init: &Init, error: Option<&HotkeyError>) -> Option<ResultItem>
         HotkeyError::DesktopConflict { hotkey, owner } => {
             return Some(desktop_conflict_row(i18n, hotkey, owner));
         }
-        HotkeyError::Unsupported if init.wayland_hint => (
+        HotkeyError::Unsupported if wayland_hint => (
             i18n.t("hotkey-wayland-title"),
             i18n.t("hotkey-wayland-detail"),
             Action::CopyToClipboard {
@@ -1913,9 +1946,9 @@ pub(super) mod tests {
     use flair_core::i18n::Lang;
     use flair_core::theme::builtin;
 
-    pub fn app() -> Flair {
+    pub fn init() -> Init {
         let i18n = Arc::new(I18n::new(Lang::Fr));
-        let init = Init {
+        Init {
             dev: Dev::default(),
             config: Config::default(),
             config_path: PathBuf::from("config.toml"),
@@ -1926,14 +1959,19 @@ pub(super) mod tests {
             ),
             initial: Initial::Search,
             messages: vec![],
+            rolled_back: None,
             issues: vec![],
+            broken_files: vec![],
             i18n: Arc::clone(&i18n),
             tokens: builtin::dark().tokens(),
             provider: Arc::new(MockProvider::new(i18n, 8)),
             sources: None,
             started: Instant::now(),
-        };
-        let app = Flair::new(init, Services::none()).0;
+        }
+    }
+
+    pub fn app() -> Flair {
+        let app = Flair::new(init(), Services::none()).0;
         assert!(app.visible);
         app
     }
@@ -2447,7 +2485,9 @@ pub(super) mod tests {
             ),
             initial: Initial::Search,
             messages: vec!["Flair is installed".into()],
+            rolled_back: None,
             issues: vec![],
+            broken_files: vec![],
             i18n: Arc::clone(&i18n),
             tokens: builtin::dark().tokens(),
             provider: Arc::new(MockProvider::new(i18n, 8)),
@@ -2567,7 +2607,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn hotkey_problems_become_notices_and_show_the_window() {
+    fn hotkey_problems_become_notices() {
         let i18n = Arc::new(I18n::new(Lang::Fr));
         let init = Init {
             dev: Dev::default(),
@@ -2580,7 +2620,9 @@ pub(super) mod tests {
             ),
             initial: Initial::Search,
             messages: vec![],
+            rolled_back: None,
             issues: vec![],
+            broken_files: vec![],
             i18n: Arc::clone(&i18n),
             tokens: builtin::dark().tokens(),
             provider: Arc::new(MockProvider::new(i18n, 8)),
@@ -2590,7 +2632,7 @@ pub(super) mod tests {
         let mut services = Services::none();
         services.hotkey_error = Some(HotkeyError::Taken("Alt+Space".into()));
         let app = Flair::new(init.clone(), services).0;
-        assert!(app.visible, "a problem to read opens the window");
+        assert!(!app.visible, "told by a notification");
         assert_eq!(app.notices.len(), 1);
         assert_eq!(app.notices[0].title, "Raccourci Alt+Space indisponible");
         assert!(matches!(app.notices[0].actions[0], Action::Open { .. }));
@@ -2609,7 +2651,6 @@ pub(super) mod tests {
             owner: "Activate the window menu".into(),
         });
         let app = Flair::new(init, services).0;
-        assert!(app.visible);
         assert_eq!(app.notices[0].title, "Alt+Space est utilisé par GNOME");
         assert!(matches!(
             &app.notices[0].actions[0],
@@ -2884,7 +2925,7 @@ pub(super) mod tests {
         )));
         let _ = app.update(Message::External(External::Show));
         assert_eq!(app.rows().len(), 1);
-        assert_eq!(app.rows()[0].title, app.i18n.t("snippet-paste-failed"));
+        assert_eq!(app.rows()[0].title, app.i18n.t("notice-not-pasted"));
         let _ = app.update(Message::CloseRequested);
         assert!(app.info_rows.is_empty());
     }

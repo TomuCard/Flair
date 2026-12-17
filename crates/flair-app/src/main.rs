@@ -302,7 +302,7 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
 
     let lang = Lang::resolve(config.ui_language);
     let i18n = Arc::new(I18n::new(lang));
-    themes::reload(&paths.themes_dir());
+    let broken_files = ui::broken_files(paths);
     themes::set_system_dark(flair_platform::theme::system_dark());
     if !dev {
         // Hot reload of the configuration, themes and language files.
@@ -319,9 +319,8 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
     // One-off messages for this start.
     let mut messages = Vec::new();
     let files = updater::Files::new(&paths.data_dir);
-    if let Some(rolled) = updater::take_rollback_notice(&files) {
-        messages.push(i18n.t_args("update-rolled-back", &[("version", &rolled.to)]));
-    } else if cli.after_update {
+    let rolled_back = updater::take_rollback_notice(&files);
+    if rolled_back.is_none() && cli.after_update {
         messages.push(i18n.t_args("update-done", &[("version", build_info::VERSION)]));
     }
     if cli.after_install {
@@ -361,8 +360,10 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
         paths: paths.clone(),
         initial,
         messages,
+        rolled_back,
         config,
         issues: loaded.issues,
+        broken_files,
         i18n,
         tokens,
         provider,

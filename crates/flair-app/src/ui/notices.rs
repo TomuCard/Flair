@@ -8,14 +8,87 @@
 //! A notice is read once: by a click on the notification, or as a row the
 //! next time Flair shows, which removes the notification.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use flair_core::ResultItem;
+use flair_core::i18n::I18n;
 use flair_core::notice::{Notice, NoticeKind, NoticeTarget};
+use flair_core::settings::ConfigIssue;
+use flair_platform::hotkey::HotkeyError;
 use iced::Task;
 
 use super::{Flair, Message};
 use crate::external::{self, External};
+use crate::updater::RolledBack;
+
+/// A theme or a language file ignored because of an error.
+#[derive(Debug, Clone)]
+pub struct BrokenFile {
+    /// Message naming the file.
+    message: &'static str,
+    file: PathBuf,
+    error: String,
+}
+
+/// Reads the themes again (the valid ones are kept by `themes`) and checks
+/// the language files.
+pub fn broken_files(paths: &flair_platform::paths::Paths) -> Vec<BrokenFile> {
+    let named = |message: &'static str| {
+        move |(file, error): (PathBuf, String)| BrokenFile {
+            message,
+            file,
+            error,
+        }
+    };
+    let themes = crate::themes::reload(&paths.themes_dir());
+    let (_, lexicons) = flair_core::lexicon::load_dir(&paths.lexicon_dir());
+    let mut broken: Vec<BrokenFile> = themes.into_iter().map(named("theme-invalid")).collect();
+    broken.extend(lexicons.into_iter().map(named("lexicon-invalid")));
+    broken
+}
+
+/// A configuration problem: its row, and one line for the notification.
+pub(super) struct Problem {
+    pub row: ResultItem,
+    pub summary: String,
+}
+
+pub(super) fn problems(i18n: &I18n, issues: &[ConfigIssue], broken: &[BrokenFile]) -> Vec<Problem> {
+    let mut out: Vec<Problem> = super::notices_for(i18n, issues)
+        .into_iter()
+        .zip(issues)
+        .map(|(row, issue)| Problem {
+            summary: match issue {
+                ConfigIssue::Syntax {
+                    line: Some(line),
+                    message,
+                } => i18n.t_args(
+                    "notice-config-line",
+                    &[("line", &line.to_string()), ("error", message)],
+                ),
+                _ => i18n.t_args(
+                    "notice-config",
+                    &[("detail", row.subtitle.as_deref().unwrap_or_default())],
+                ),
+            },
+            row,
+        })
+        .collect();
+    out.extend(broken.iter().map(|b| {
+        let name = b
+            .file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let title = i18n.t_args(b.message, &[("file", &name)]);
+        Problem {
+            row: crate::commands::info(title.clone(), Some(b.error.clone())),
+            summary: title,
+        }
+    }));
+    out
+}
 
 /// Id of the row of a notice.
 const ROW_ID: &str = "notice:line";
@@ -26,6 +99,8 @@ const TEST_DELAY: Duration = Duration::from_secs(1);
 pub(super) struct Waiting {
     next: u64,
     notice: Option<(u64, Notice)>,
+    /// The notice of a hidden startup: the window shows if it is not sent.
+    startup: Option<u64>,
 }
 
 impl Waiting {
@@ -38,6 +113,7 @@ impl Waiting {
         Self {
             next: u64::try_from(now.as_millis()).unwrap_or_default(),
             notice: None,
+            startup: None,
         }
     }
 
@@ -88,7 +164,10 @@ impl Flair {
             && self.editor.is_none()
             && self.args.is_none();
         if seen && let Some((_, notice)) = self.waiting.notice.take() {
-            self.notice_line(&notice);
+            // A lasting problem already has its row.
+            if !notice.kind.is_lasting() {
+                self.notice_line(&notice);
+            }
             self.services.notifier.withdraw();
         }
     }
@@ -126,8 +205,12 @@ impl Flair {
     }
 
     /// The system did not show the notification number `n`: the notice keeps
-    /// waiting. A trial is answered at once.
+    /// waiting. A trial is answered at once, and a problem at startup opens
+    /// the window.
     pub(super) fn notice_unsent(&mut self, n: u64) -> Task<Message> {
+        if self.waiting.startup == Some(n) && self.waiting.is(n) {
+            return self.show();
+        }
         match &mut self.waiting.notice {
             Some((found, notice)) if *found == n && notice.kind == NoticeKind::Test => {
                 notice.title = self.i18n.t("notice-test-unavailable");
@@ -135,6 +218,103 @@ impl Flair {
                 self.show()
             }
             _ => Task::none(),
+        }
+    }
+
+    /// A problem found while starting: told by a notification when Flair
+    /// starts hidden (`asked`: the window was asked for). Returns true when
+    /// the window must show instead. A single notice: first what is told only
+    /// once, then what prevents opening Flair.
+    pub(super) fn startup_notice(&mut self, asked: bool, rolled_back: Option<&RolledBack>) -> bool {
+        let notice = rolled_back
+            .map(|rolled| self.rolled_back_notice(rolled))
+            .or_else(|| self.hotkey_alert())
+            .or_else(|| self.config_notice(&self.problems));
+        let Some(notice) = notice else {
+            return false;
+        };
+        if asked || !self.config.notifications.enabled {
+            if !notice.kind.is_lasting() {
+                self.notice_line(&notice);
+            }
+            return true;
+        }
+        let _ = self.notify(notice);
+        self.waiting.startup = self.waiting.notice.as_ref().map(|(n, _)| *n);
+        false
+    }
+
+    fn rolled_back_notice(&self, rolled: &RolledBack) -> Notice {
+        Notice {
+            kind: NoticeKind::UpdateRolledBack,
+            title: self.i18n.t("notice-rolled-back"),
+            body: Some(self.i18n.t_args(
+                "notice-rolled-back-desc",
+                &[("from", &rolled.from), ("to", &rolled.to)],
+            )),
+            target: None,
+        }
+    }
+
+    /// The global shortcut could not be registered.
+    fn hotkey_alert(&self) -> Option<Notice> {
+        let body = match self.services.hotkey_error.as_ref()? {
+            HotkeyError::Taken(_) => "notice-hotkey-taken",
+            HotkeyError::DesktopConflict { .. } => "notice-hotkey-desktop",
+            HotkeyError::Failed(..) => "notice-hotkey-failed",
+            HotkeyError::Unsupported => return None,
+        };
+        let command = self.words.shown("hotkey").unwrap_or("config hotkey");
+        Some(Notice {
+            kind: NoticeKind::HotkeyUnavailable,
+            title: self
+                .i18n
+                .t_args("notice-hotkey", &[("hotkey", &self.config.hotkey)]),
+            body: Some(self.i18n.t(body)),
+            target: Some(NoticeTarget::Query(format!("> {command} "))),
+        })
+    }
+
+    /// The first problem, and how many more.
+    fn config_notice(&self, problems: &[String]) -> Option<Notice> {
+        let (first, others) = problems.split_first()?;
+        let body = if others.is_empty() {
+            first.clone()
+        } else {
+            self.i18n.t_args(
+                "notice-config-more",
+                &[("first", first), ("count", &others.len().to_string())],
+            )
+        };
+        Some(Notice {
+            kind: NoticeKind::ConfigInvalid,
+            title: self.i18n.t("config-error-title"),
+            body: Some(body),
+            target: Some(NoticeTarget::ConfigIssues),
+        })
+    }
+
+    /// The configuration was read again. Its problems are told once, when
+    /// they appear; fixed, their alert has no reason to stay.
+    pub(super) fn config_problems(&mut self, problems: Vec<String>) {
+        let old = std::mem::replace(&mut self.problems, problems);
+        if self.problems.is_empty() {
+            let alert = matches!(
+                &self.waiting.notice,
+                Some((_, notice)) if notice.kind == NoticeKind::ConfigInvalid
+            );
+            if alert {
+                self.waiting.notice = None;
+                self.services.notifier.withdraw();
+            }
+            return;
+        }
+        let new = self.problems.iter().any(|p| !old.contains(p));
+        if new
+            && !self.visible
+            && let Some(notice) = self.config_notice(&self.problems)
+        {
+            let _ = self.notify(notice);
         }
     }
 
@@ -171,8 +351,9 @@ mod tests {
 
     use flair_platform::notify::Notifier;
 
-    use super::super::tests::app;
+    use super::super::tests::{app, init};
     use super::*;
+    use crate::services::Services;
 
     #[derive(Debug, PartialEq)]
     enum Call {
@@ -351,5 +532,189 @@ mod tests {
         assert!(!app.visible);
         external(&mut app, External::NoticeTest);
         assert_eq!(fake.calls().len(), 1);
+    }
+
+    /// Flair started hidden, with a fake notifier.
+    fn start(change: impl FnOnce(&mut super::super::Init, &mut Services)) -> (Flair, Fake) {
+        let mut init = init();
+        init.start_visible = false;
+        let fake = Fake::default();
+        let mut services = Services::none();
+        services.notifier = Box::new(fake.clone());
+        change(&mut init, &mut services);
+        (Flair::new(init, services).0, fake)
+    }
+
+    fn taken(_: &mut super::super::Init, services: &mut Services) {
+        services.hotkey_error = Some(HotkeyError::Taken("Alt+Space".into()));
+    }
+
+    #[test]
+    fn a_taken_shortcut_is_notified_when_starting_hidden() {
+        let (mut app, fake) = start(taken);
+        assert!(!app.visible);
+        let n = fake.sent();
+        external(&mut app, External::NoticeClicked(n));
+        assert!(app.visible);
+        assert_eq!(app.input, "> raccourci ");
+
+        // Opened otherwise: its lasting row, not a second one.
+        let (mut app, fake) = start(taken);
+        let _ = fake.sent();
+        external(&mut app, External::Show);
+        assert_eq!(titles(&app), ["Raccourci Alt+Space indisponible"]);
+        assert_eq!(fake.calls(), [Call::Withdraw]);
+
+        // Not shown by the system, or turned off: the window, as before.
+        let (mut app, fake) = start(taken);
+        external(&mut app, External::NoticeUnsent(fake.sent()));
+        assert!(app.visible);
+        let (app, fake) = start(|init, services| {
+            taken(init, services);
+            init.config.notifications.enabled = false;
+        });
+        assert!(app.visible);
+        assert_eq!(fake.calls(), []);
+
+        // The window was asked for (`> redémarrer flair`).
+        let (app, fake) = start(|init, services| {
+            taken(init, services);
+            init.start_visible = true;
+        });
+        assert!(app.visible);
+        assert_eq!(fake.calls(), []);
+
+        // Nothing to say: hidden, nothing sent.
+        let (app, fake) = start(|_, _| {});
+        assert!(!app.visible);
+        assert_eq!(fake.calls(), []);
+    }
+
+    #[test]
+    fn an_update_undone_is_told_once() {
+        let rolled = |init: &mut super::super::Init, _: &mut Services| {
+            init.rolled_back = Some(RolledBack {
+                from: "1.3.0".into(),
+                to: "1.2.0".into(),
+            });
+        };
+        let (mut app, fake) = start(rolled);
+        assert!(!app.visible);
+        external(&mut app, External::NoticeClicked(fake.sent()));
+        assert_eq!(titles(&app), ["Mise à jour annulée"]);
+        assert_eq!(
+            app.rows()[0].subtitle.as_deref(),
+            Some("La version 1.3.0 ne démarrait pas : Flair est revenu à la 1.2.0.")
+        );
+        let (app, fake) = start(|init, services| {
+            rolled(init, services);
+            init.start_visible = true;
+        });
+        assert_eq!(titles(&app), ["Mise à jour annulée"]);
+        assert_eq!(fake.calls(), []);
+    }
+
+    #[test]
+    fn configuration_problems_are_notified_when_they_appear() {
+        let issues = [
+            ConfigIssue::Syntax {
+                line: Some(12),
+                message: "expected `=`".into(),
+            },
+            ConfigIssue::UnknownKey("foo".into()),
+        ];
+        let (mut app, fake) = start(|init, _| init.issues = issues.to_vec());
+        assert!(!app.visible);
+        let body = |app: &Flair| {
+            let (_, notice) = app.waiting.notice.as_ref().expect("waiting");
+            notice.body.clone().expect("body")
+        };
+        assert_eq!(
+            body(&app),
+            "config.toml, ligne 12 : expected `=` (+ 1 autre)"
+        );
+        let _ = fake.calls();
+
+        // Read again: the same problems, then a new one, then none.
+        let same = app.problems.clone();
+        app.config_problems(same.clone());
+        assert_eq!(fake.calls(), []);
+        app.config_problems(vec![same[1].clone(), "Thème ignoré : a.toml".into()]);
+        assert_eq!(fake.calls().len(), 1);
+        assert!(body(&app).starts_with("config.toml : réglage inconnu : foo"));
+        app.config_problems(vec![]);
+        assert_eq!(fake.calls(), [Call::Withdraw]);
+        assert!(app.waiting.notice.is_none());
+
+        // While Flair is shown: only the rows.
+        external(&mut app, External::Show);
+        app.config_problems(same);
+        assert_eq!(fake.calls(), []);
+    }
+
+    #[test]
+    fn a_snippet_copied_instead_is_notified_without_its_text() {
+        const SECRET: &str = "s3cret-snippet";
+        let (mut app, fake) = hidden();
+        external(&mut app, External::Show);
+        app.explain_copy = true;
+        let expanded = flair_providers::snippets::expand::Expanded {
+            plain: SECRET.into(),
+            ..Default::default()
+        };
+        let _ = app.deliver_snippet(expanded, flair_core::result::SnippetMode::Copy);
+        assert!(!app.visible);
+        let _ = fake.sent();
+        let (_, notice) = app.waiting.notice.as_ref().expect("waiting");
+        assert_eq!(notice.kind, NoticeKind::SnippetElevated);
+        assert!(!format!("{notice:?}").contains(SECRET));
+    }
+
+    #[test]
+    fn every_event_has_its_texts_in_both_languages() {
+        use flair_core::i18n::Lang;
+        use flair_platform::paste::PasteError;
+        for lang in [Lang::Fr, Lang::En] {
+            let (mut app, _) = hidden();
+            app.i18n = Arc::new(I18n::new(lang));
+            let mut notices = Vec::new();
+            for (error, kind) in [
+                (PasteError::NotFocused, NoticeKind::SnippetNotPasted),
+                (PasteError::Keys, NoticeKind::SnippetNotPasted),
+                (PasteError::TypedOn, NoticeKind::SnippetNotPasted),
+                (PasteError::Clipboard, NoticeKind::ClipboardUnavailable),
+            ] {
+                let _ = app.paste_failed(error);
+                let (_, notice) = app.waiting.notice.take().expect("waiting");
+                assert_eq!(notice.kind, kind);
+                notices.push(notice);
+            }
+            notices.push(app.snippet_notice(NoticeKind::SnippetElevated));
+            for error in [
+                HotkeyError::Taken("Alt+Space".into()),
+                HotkeyError::Failed("Alt+Space".into(), "reason".into()),
+                HotkeyError::DesktopConflict {
+                    hotkey: "Alt+Space".into(),
+                    owner: "menu".into(),
+                },
+            ] {
+                app.services.hotkey_error = Some(error);
+                notices.push(app.hotkey_alert().expect("notice"));
+            }
+            app.services.hotkey_error = Some(HotkeyError::Unsupported);
+            assert_eq!(app.hotkey_alert(), None);
+            notices.push(app.config_notice(&["one".into()]).expect("notice"));
+            notices.push(app.rolled_back_notice(&RolledBack {
+                from: "2".into(),
+                to: "1".into(),
+            }));
+            notices.push(app.trial_notice());
+            for notice in notices {
+                for text in [Some(&notice.title), notice.body.as_ref()] {
+                    let text = text.expect("text");
+                    assert!(!text.is_empty() && !text.contains("notice-"), "{text}");
+                }
+            }
+        }
     }
 }

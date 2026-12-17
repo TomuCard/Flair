@@ -10,6 +10,27 @@
 pub enum NoticeKind {
     /// `> notifications test`.
     Test,
+    /// The snippet was copied: another window took the focus, or its keys
+    /// were refused.
+    SnippetNotPasted,
+    /// The snippet was copied: the application runs as administrator.
+    SnippetElevated,
+    /// The snippet was neither pasted nor copied.
+    ClipboardUnavailable,
+    /// The global shortcut could not be registered at startup.
+    HotkeyUnavailable,
+    /// `config.toml`, a theme or a language file has an error.
+    ConfigInvalid,
+    /// The last update did not start: the previous version is back.
+    UpdateRolledBack,
+}
+
+impl NoticeKind {
+    /// The problem has its own row in Flair for as long as it exists: the
+    /// notice is only its alert.
+    pub fn is_lasting(self) -> bool {
+        matches!(self, Self::HotkeyUnavailable | Self::ConfigInvalid)
+    }
 }
 
 /// What a click on the notification opens.
