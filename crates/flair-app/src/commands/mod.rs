@@ -152,6 +152,7 @@ pub const CATALOG: &[Command] = &[
     ),
     cmd("help", Category::Flair, Run::Args),
     cmd("shortcuts", Category::Flair, Run::Args),
+    cmd("notifications", Category::Flair, Run::Args),
     cmd("stats", Category::Flair, Run::Action),
     cmd("logs", Category::Flair, Run::Action),
     cmd("update", Category::Flair, Run::Args),
@@ -437,10 +438,36 @@ fn command_rows(c: &Command, rest: &str, cx: &Context<'_>) -> Vec<Row> {
             "calc" => settings::calc(rest, cx),
             "battery" => settings::battery(rest, cx),
             "theme" => theme::rows(rest, cx),
+            "notifications" => notifications(rest, cx),
             "update" => update(c, rest, cx),
             _ => vec![command_row(c, cx)],
         },
     }
+}
+
+/// `> notifications on|off`, `> notifications test`.
+fn notifications(rest: &str, cx: &Context<'_>) -> Vec<Row> {
+    let typed = cx.typed("notifications").unwrap_or_default();
+    let test = || Row {
+        item: row(
+            "notifications:test",
+            cx.t("cmd-notifications-test"),
+            Some(cx.t("cmd-notifications-test-desc")),
+            BuiltinIcon::Command,
+        ),
+        completion: Some(format!(
+            "{typed} {}",
+            cx.words.argument_shown("test").unwrap_or_default()
+        )),
+    };
+    if cx.words.is_argument(rest, "test") {
+        return vec![test()];
+    }
+    let mut rows = settings::setting_values("notifications.enabled", &typed, rest, cx);
+    if rest.trim().is_empty() {
+        rows.push(test());
+    }
+    rows
 }
 
 /// `> mise à jour`, `> mise à jour annuler`, `> mise à jour canal stable`.
@@ -572,6 +599,15 @@ pub mod tests {
         // Former name of the channel.
         assert_eq!(actions("update channel main"), ["update:channel:beta"]);
         assert_eq!(actions("mise a jour annuler"), ["update:rollback"]);
+        assert_eq!(actions("notifs test"), ["notifications:test"]);
+        assert_eq!(actions("notifications essai"), ["notifications:test"]);
+        let set = |value| format!("set:notifications.enabled{SET_SEPARATOR}{value}");
+        assert_eq!(actions("notifications non"), [set("false")]);
+        assert_eq!(actions("notifications on"), [set("true")]);
+        assert_eq!(
+            actions("notifications"),
+            [set("true"), set("false"), "notifications:test".into()]
+        );
         let restart = actions("redémarrer");
         assert_eq!(restart[0], "system:Restart");
         assert!(restart.contains(&"restart_flair".to_owned()));

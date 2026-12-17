@@ -198,6 +198,7 @@ Tout ce qui se règle dans `config.toml` se règle aussi depuis Flair. `>` seul 
 | `> verrouiller` / `> lock`, `> veille` / `> sleep`, `> éteindre` / `> shutdown`, `> redémarrer` / `> restart`, `> se déconnecter` / `> log out`, `> vider la corbeille` / `> empty trash` | Commandes système (aussi trouvées sans `>` : taper `verrouiller` suffit). Éteindre, redémarrer, se déconnecter et vider la corbeille demandent un **second `Entrée`** |
 | `> réindexer` / `> reindex` | Reparcourt les applications et les fichiers |
 | `> historique effacer` / `> history clear` | Efface l'historique des calculs et la frecency (second `Entrée`) |
+| `> notifications on` / `off`, `> notifications test` | Notifier ou non les problèmes quand Flair est caché ; envoyer une notification d'essai |
 | `> statistiques` / `> stats`, `> journaux` / `> logs` | Statistiques ; ouvre le dossier des journaux |
 | `> raccourcis` / `> shortcuts` (aussi `> touches` / `> keys`) | Tous les raccourcis clavier et préfixes de recherche, par groupe (Partout, Liste, Barre de favoris, Préfixes), dans la langue de l'interface ; `> raccourcis fav` filtre. Le raccourci global et les mots-clés web sont ceux de la config ; `Entrée` sur le raccourci global écrit `> raccourci ` pour le changer |
 | `> mise à jour` / `> update` (+ `annuler` / `rollback`, `canal stable`) | Mise à jour, retour à la version précédente, canal |
@@ -228,6 +229,17 @@ Si le raccourci est déjà pris par une autre application, Flair démarre quand 
 **Icône de notification** : Afficher, Réindexer (applications et fichiers), Ouvrir la configuration, Rechercher une mise à jour (jalon 3), Lancer au démarrage, Statistiques, Quitter. Un clic gauche affiche ou cache la fenêtre. L'icône est le logo rendu à l'exécution (`resvg`) dans la couleur de la barre des tâches (`SystemUsesLightTheme` sous Windows).
 - Windows : `tray-icon` ;
 - Linux : StatusNotifierItem via `ksni` sur un runtime Tokio d'un seul thread. Le backend KSNI de `tray-icon` impose la pile `async-io`, dont le pool `blocking` garde un thread qui se réveille toutes les 500 ms pour toujours : rejeté pour la même raison que ci-dessus. Sous GNOME, l'icône demande l'extension « AppIndicator ».
+
+### Notifications
+
+Quand Flair est caché et que quelque chose a raté, il peut le dire par une notification du système : native, sans son, une seule à la fois. Un clic ouvre Flair ; l'ouvrir autrement affiche le message en tête de la liste et retire la notification. Flair affiché, tout reste dans sa fenêtre.
+
+- `> notifications test` cache Flair et envoie un essai une seconde plus tard ; si le système le refuse, Flair se rouvre et le dit. `> notifications off` les coupe : les messages attendent alors la prochaine ouverture.
+- **Linux** : `org.freedesktop.Notifications` (`zbus`), sous X11 comme sous Wayland. Flair n'est connecté et n'écoute les clics que tant qu'une de ses notifications existe. Le jeton d'activation du bureau (`ActivationToken`) est ignoré : Iced ne permet pas de le donner à une fenêtre existante.
+- **Windows** : pas encore ; les messages attendent la prochaine ouverture.
+- **État** : seul l'essai est envoyé pour l'instant ; les vrais problèmes (snippet non collé, raccourci pris, configuration invalide) s'affichent encore dans la fenêtre.
+- **Vie privée** : jamais de texte de snippet, de presse-papier ni de texte tapé ; les logs n'ont que le type du message. `flair --stats` compte les notifications envoyées.
+- **Test D-Bus** : `cargo test -p flair-platform -- --ignored notifications` (demande `dbus-daemon`).
 
 ## Mises à jour
 
@@ -428,6 +440,7 @@ Réglages (table générée depuis le registre, `UPDATE_README=1 cargo test -p f
 | `snippets.expansion_mode` | `"immediate"` | Dès le mot-clé tapé, ou après un délimiteur (gardé ou retiré) (immediate \| after_delimiter \| after_delimiter_discard) |
 | `snippets.expand_within_words` | `false` | Déclencher aussi un mot-clé au milieu d'un mot |
 | `snippets.excluded_apps` | `["keepassxc", "keepass", "1password", "bitwarden"]` | Pas d'expansion dans ces applications (processus ou WM_CLASS) |
+| `notifications.enabled` | `true` | Notifier les problèmes quand Flair est caché |
 | `update.channel` | `"stable"` | beta : pré-versions, à chaque nouveauté ; stable : versions taguées (beta \| stable) |
 | `update.auto_check` | `true` | Vérifier au plus une fois par jour, à l'ouverture de Flair |
 | `web` | `g, ddg, wiki, yt` | Mots-clés et adresses des moteurs de recherche ({query} = la recherche) |

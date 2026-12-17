@@ -29,6 +29,7 @@ pub struct Config {
     pub resources: ResourcesConfig,
     pub providers: ProvidersConfig,
     pub snippets: SnippetsConfig,
+    pub notifications: NotificationsConfig,
     pub update: UpdateConfig,
     pub web: Vec<WebEngine>,
 }
@@ -52,6 +53,7 @@ impl Default for Config {
             resources: ResourcesConfig::default(),
             providers: ProvidersConfig::default(),
             snippets: SnippetsConfig::default(),
+            notifications: NotificationsConfig::default(),
             update: UpdateConfig::default(),
             web: WebEngine::defaults(),
         }
@@ -305,6 +307,19 @@ impl Default for SnippetsConfig {
                 .map(String::from)
                 .to_vec(),
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotificationsConfig {
+    /// Problems are notified while Flair is hidden.
+    pub enabled: bool,
+}
+
+impl Default for NotificationsConfig {
+    fn default() -> Self {
+        Self { enabled: true }
     }
 }
 

@@ -125,7 +125,7 @@ impl Flair {
         self.set_screen(Some(Screen::Rows(rows)))
     }
 
-    fn say(&mut self, text: String) -> Task<Message> {
+    pub(super) fn say(&mut self, text: String) -> Task<Message> {
         self.message(vec![info(text, None)])
     }
 
@@ -377,6 +377,7 @@ impl Flair {
                 let rows = super::stats_rows(&self.i18n, &crate::stats::snapshot());
                 self.message(rows)
             }
+            "notifications:test" => self.test_notice(),
             "snippet:new" => self.new_snippet(),
             "export" => self.set_screen(Some(Screen::Export)),
             "export:all" => self.pick_export(false),
@@ -495,7 +496,7 @@ impl Flair {
     }
 
     /// Writes `text` in the field (commands taking arguments).
-    fn fill(&mut self, text: String) -> Task<Message> {
+    pub(super) fn fill(&mut self, text: String) -> Task<Message> {
         Task::batch([
             self.search(text),
             iced::widget::operation::move_cursor_to_end(iced::widget::Id::new(super::INPUT_ID)),

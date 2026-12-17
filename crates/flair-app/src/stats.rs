@@ -19,6 +19,8 @@ static LAST_SHOW_US: AtomicU64 = AtomicU64::new(0);
 /// Keywords replaced (`snippets.expansion`), and whether they are observed.
 static EXPANSIONS: AtomicU64 = AtomicU64::new(0);
 static EXPANSION: AtomicBool = AtomicBool::new(false);
+/// Notifications accepted by the system.
+static NOTIFICATIONS: AtomicU64 = AtomicU64::new(0);
 static VISIBLE: AtomicBool = AtomicBool::new(false);
 static TRAY: AtomicBool = AtomicBool::new(false);
 static HOTKEY: Mutex<String> = Mutex::new(String::new());
@@ -51,6 +53,10 @@ pub fn record_show(duration: std::time::Duration) {
 
 pub fn count_expansion() {
     EXPANSIONS.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn count_notification() {
+    NOTIFICATIONS.fetch_add(1, Ordering::Relaxed);
 }
 
 pub fn set_expansion(on: bool) {
@@ -93,6 +99,8 @@ pub struct Snapshot {
     /// when it is off.
     pub keystrokes: Option<u64>,
     pub expansions: u64,
+    /// Notifications sent.
+    pub notifications: u64,
 }
 
 pub fn snapshot() -> Snapshot {
@@ -120,6 +128,7 @@ pub fn snapshot() -> Snapshot {
             .load(Ordering::Relaxed)
             .then(flair_platform::expansion::keystrokes),
         expansions: EXPANSIONS.load(Ordering::Relaxed),
+        notifications: NOTIFICATIONS.load(Ordering::Relaxed),
     }
 }
 
@@ -179,6 +188,13 @@ pub fn lines(s: &Snapshot, i18n: &I18n) -> Vec<(String, String)> {
             },
         ),
         (
+            i18n.t("stats-notifications"),
+            i18n.t_args(
+                "stats-notifications-value",
+                &[("count", &s.notifications.to_string())],
+            ),
+        ),
+        (
             i18n.t("stats-last-show"),
             opt(s.last_show_ms.map(|ms| format!("{ms:.1} ms"))),
         ),
@@ -210,12 +226,14 @@ mod tests {
             ram_bytes: Some(24 * 1024 * 1024),
             last_show_ms: Some(18.24),
             uptime_s: 3725,
+            notifications: 3,
             ..Snapshot::default()
         };
         let fr = lines(&s, &I18n::new(Lang::Fr));
         assert!(fr.contains(&("Mémoire utilisée".into(), "24.0 Mio".into())));
         assert!(fr.contains(&("Dernier affichage".into(), "18.2 ms".into())));
         assert!(fr.contains(&("Lancé depuis".into(), "1h02".into())));
+        assert!(fr.contains(&("Notifications".into(), "3 envoyées".into())));
         assert!(fr.contains(&("Entrées de l'index".into(), "—".into())));
         let en = lines(&s, &I18n::new(Lang::En));
         assert_eq!(en.len(), fr.len());

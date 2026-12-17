@@ -78,6 +78,11 @@ stats-wakeups = Réveils depuis le démarrage
 stats-expansion = Expansion des mots-clés
 stats-expansion-value = { $keys } frappes observées, { $expansions } expansions
 stats-expansion-off = désactivée
+stats-notifications = Notifications
+stats-notifications-value = { $count ->
+    [one] { $count } envoyée
+   *[other] { $count } envoyées
+}
 stats-last-show = Dernier affichage
 stats-renderer = Moteur de rendu
 stats-hotkey = Raccourci global
@@ -296,6 +301,16 @@ keys-prefix-web-desc = Recherche web avec tous les moteurs (?yt lofi : un seul)
 keys-prefix-files = / · ~
 keys-prefix-files-desc = Fichiers et chemins
 keys-prefix-engines-desc = Mot-clé puis espace : rechercher avec ce moteur (g rust iced)
+cmd-notifications = Notifications
+cmd-notifications-desc = Notifier les problèmes quand Flair est caché, ou envoyer un essai
+cmd-notifications-example = test
+cmd-notifications-test = Envoyer une notification d'essai
+cmd-notifications-test-desc = Flair va se cacher et envoyer une notification d'essai
+notice-test = Les notifications de Flair marchent
+notice-test-desc = Flair vous préviendra ainsi d'un problème quand il est caché.
+notice-test-unavailable = Notifications indisponibles
+notice-test-unavailable-desc = Le système n'a pas affiché l'essai : les problèmes s'affichent à la prochaine ouverture de Flair
+notice-test-disabled = Notifications de Flair désactivées : > notifications on
 cmd-stats = Statistiques
 cmd-stats-desc = Mémoire, index, réveils, temps d'affichage
 cmd-stats-example = {""}

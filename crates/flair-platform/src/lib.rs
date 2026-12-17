@@ -21,6 +21,7 @@ pub mod install;
 pub mod ipc;
 pub mod memory;
 pub mod mmap;
+pub mod notify;
 pub mod open;
 pub mod paste;
 pub mod paths;

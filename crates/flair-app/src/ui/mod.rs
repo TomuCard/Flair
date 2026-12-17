@@ -7,6 +7,7 @@
 mod editor;
 mod fit;
 mod key_guard;
+mod notices;
 mod screens;
 mod snippet_args;
 mod snippet_expand;
@@ -163,6 +164,8 @@ pub struct Flair {
     notices: Vec<ResultItem>,
     /// Information rows (statistics), shown instead of the notices until hidden.
     info_rows: Vec<ResultItem>,
+    /// The notice not read yet (see `notices`).
+    waiting: notices::Waiting,
     /// When the last show was requested, until its first frame is drawn.
     show_requested: Option<Instant>,
 
@@ -363,6 +366,7 @@ impl Flair {
             held_key: None,
             notices,
             info_rows: messages,
+            waiting: notices::Waiting::new(),
             show_requested: None,
             query_seq: 0,
             cancel: CancellationToken::new(),
@@ -641,6 +645,9 @@ impl Flair {
             }
             External::Keyword(typed) => self.keyword_typed(typed),
             External::PasteFailed(error) => self.paste_failed(error),
+            External::NoticeClicked(n) => self.notice_clicked(n),
+            External::NoticeUnsent(n) => self.notice_unsent(n),
+            External::NoticeTest => self.notify(self.trial_notice()),
             External::SystemTheme(dark) => {
                 tracing::info!(dark, "system theme changed");
                 crate::themes::set_system_dark(Some(dark));
@@ -735,6 +742,7 @@ impl Flair {
             self.results.clear();
             self.selected = 0;
         }
+        self.read_notice();
         // The rows kept say "Paste" or "Copy" for the previous window.
         let kept = if keep && self.paste_target != previous_target {
             self.search(self.input.clone())
@@ -907,6 +915,7 @@ impl Flair {
             self.results.clear();
             self.last_calc = None;
             self.selected = 0;
+            self.read_notice();
             return self.resize();
         }
         let provider = Arc::clone(&self.provider);
@@ -1898,13 +1907,13 @@ fn window_settings(height: f32) -> window::Settings {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::mock::MockProvider;
     use flair_core::i18n::Lang;
     use flair_core::theme::builtin;
 
-    fn app() -> Flair {
+    pub fn app() -> Flair {
         let i18n = Arc::new(I18n::new(Lang::Fr));
         let init = Init {
             dev: Dev::default(),

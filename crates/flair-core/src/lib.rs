@@ -5,6 +5,7 @@
 //! - [`rank`]: fuzzy matching and ranking bonuses; [`frecency`]: launch history;
 //! - [`favorites`]: the apps of the favorites bar;
 //! - [`snippets`]: saved texts pasted anywhere, and `snippets.json`;
+//! - [`notice`]: problems told by a notification or a row;
 //! - [`provider`]: the [`Provider`](provider::Provider) trait every result source implements;
 //! - [`settings`]: the single settings registry and the TOML configuration;
 //! - [`theme`]: 3 colors → full set of contrast-checked UI tokens;
@@ -17,6 +18,7 @@ pub mod frecency;
 pub mod history;
 pub mod i18n;
 pub mod lexicon;
+pub mod notice;
 pub mod provider;
 pub mod query;
 pub mod rank;

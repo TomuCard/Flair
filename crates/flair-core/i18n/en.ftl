@@ -78,6 +78,11 @@ stats-wakeups = Wake-ups since start
 stats-expansion = Keyword expansion
 stats-expansion-value = { $keys } keystrokes observed, { $expansions } expansions
 stats-expansion-off = off
+stats-notifications = Notifications
+stats-notifications-value = { $count ->
+    [one] { $count } sent
+   *[other] { $count } sent
+}
 stats-last-show = Last show
 stats-renderer = Renderer
 stats-hotkey = Global shortcut
@@ -296,6 +301,16 @@ keys-prefix-web-desc = Web search with every engine (?yt lofi: just one)
 keys-prefix-files = / · ~
 keys-prefix-files-desc = Files and paths
 keys-prefix-engines-desc = Keyword then space: search with this engine (g rust iced)
+cmd-notifications = Notifications
+cmd-notifications-desc = Notify problems while Flair is hidden, or send a trial
+cmd-notifications-example = test
+cmd-notifications-test = Send a trial notification
+cmd-notifications-test-desc = Flair will hide and send a trial notification
+notice-test = Flair's notifications work
+notice-test-desc = This is how Flair tells you about a problem while it is hidden.
+notice-test-unavailable = Notifications unavailable
+notice-test-unavailable-desc = The system did not show the trial: problems are shown the next time Flair opens
+notice-test-disabled = Flair's notifications are off: > notifications on
 cmd-stats = Statistics
 cmd-stats-desc = Memory, index, wake-ups, show time
 cmd-stats-example = {""}

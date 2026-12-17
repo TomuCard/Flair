@@ -442,7 +442,8 @@ mod imp {
             &format!(
                 "[Desktop Entry]\nType=Application\nName=Flair\nComment=Keyboard launcher\n\
                  Exec=\"{exec}\" %f\nIcon=flair\nTerminal=false\nCategories=Utility;\n\
-                 MimeType=application/x-flair;\nStartupNotify=false\n"
+                 MimeType=application/x-flair;\nStartupNotify=false\n\
+                 X-GNOME-UsesNotifications=true\n"
             ),
         )?;
         write(&icon, icon_svg)?;

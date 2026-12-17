@@ -27,6 +27,12 @@ pub enum External {
     PasteFailed(flair_platform::paste::PasteError),
     /// A keyword was typed in another application.
     Keyword(flair_platform::expansion::Typed),
+    /// Click on the notification of the notice `n`.
+    NoticeClicked(u64),
+    /// The system did not show the notification of the notice `n`.
+    NoticeUnsent(u64),
+    /// Time to send the trial notice (`> notifications test`).
+    NoticeTest,
 }
 
 struct Channel {

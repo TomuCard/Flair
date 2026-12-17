@@ -66,7 +66,8 @@ libc = "0.2.191"
 ksni.workspace = true
 rfd.workspace = true
 # `time`: telling the shortcut's first key repeat from a press (portal).
-tokio = { workspace = true, features = ["time"] }
+# `sync`: commands to the notification task.
+tokio = { workspace = true, features = ["sync", "time"] }
 # `xtest`: simulated keys, to paste snippets. `record`: keywords typed in
 # the other applications (`snippets.expansion`).
 x11rb = { workspace = true, features = ["record", "xtest"] }

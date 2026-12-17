@@ -435,6 +435,11 @@ pub static REGISTRY: &[SettingDescriptor] = &[
         ("Applications exclues", "Excluded applications"),
         ("Pas d'expansion dans ces applications (processus ou WM_CLASS)", "No expansion in these applications (process or WM_CLASS)"),
         fr: ["applications exclues"], en: ["excluded apps"]),
+    // [notifications]
+    setting!("notifications.enabled", SettingKind::Bool,
+        ("Notifications", "Notifications"),
+        ("Notifier les problèmes quand Flair est caché", "Notify problems while Flair is hidden"),
+        fr: ["notifications"], en: ["notifications"]),
     // [update]
     setting!("update.channel", SettingKind::Choice(&["beta", "stable"]),
         ("Canal de mise à jour", "Update channel"),
