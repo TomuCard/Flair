@@ -2,17 +2,21 @@
 //! one replaces the previous one).
 //!
 //! - Linux: `org.freedesktop.Notifications` (see `linux.rs`);
-//! - Windows: not yet, every notice is reported as not sent.
+//! - Windows: WinRT toasts (see `windows.rs`).
 //!
 //! Sending never blocks: what happens next comes back as an [`Event`]. The
 //! logs only hold the kind of a notice, never its text.
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(windows)]
+mod windows;
 
 use std::sync::Arc;
 
 use flair_core::notice::Notice;
+
+const URI_PREFIX: &str = "flair:notice/";
 
 /// What happened to the notice number `n`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,19 +51,45 @@ impl Notifier for Silent {
 pub fn system(callback: Callback) -> Box<dyn Notifier> {
     #[cfg(target_os = "linux")]
     return Box::new(linux::Linux::new(callback));
-    #[cfg(not(target_os = "linux"))]
-    return Box::new(Unavailable(callback));
+    #[cfg(windows)]
+    return Box::new(windows::Windows::new(callback));
 }
 
-#[cfg(not(target_os = "linux"))]
-struct Unavailable(Callback);
+/// What a click on the notification number `n` opens (Windows).
+pub fn uri(n: u64) -> String {
+    format!("{URI_PREFIX}{n}")
+}
 
-#[cfg(not(target_os = "linux"))]
-impl Notifier for Unavailable {
-    fn send(&self, notice: &Notice, n: u64) {
-        tracing::info!(kind = ?notice.kind, "notifications are not supported here yet");
-        (self.0)(Event::Unsent(n));
+/// The number in `flair:notice/<n>`. Any program or web page may open such an
+/// address: nothing else is accepted.
+pub fn parse_uri(uri: &str) -> Option<u64> {
+    let digits = uri.strip_prefix(URI_PREFIX)?;
+    digits
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| digits.parse().ok())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_notice_numbers_are_read_from_addresses() {
+        assert_eq!(parse_uri(&uri(1_797_530_708_123)), Some(1_797_530_708_123));
+        for refused in [
+            "flair:",
+            "flair:notice/",
+            "flair:notice/+1",
+            "flair:notice/-1",
+            "flair:notice/1/2",
+            "flair:notice/1 --quit",
+            "flair:notice/99999999999999999999999",
+            "flair:quit",
+            "https://example.com/notice/1",
+            "1",
+        ] {
+            assert_eq!(parse_uri(refused), None, "{refused}");
+        }
     }
-
-    fn withdraw(&self) {}
 }

@@ -236,10 +236,12 @@ Quand Flair est caché et que quelque chose a raté, il peut le dire par une not
 
 - `> notifications test` cache Flair et envoie un essai une seconde plus tard ; si le système le refuse, Flair se rouvre et le dit. `> notifications off` les coupe : les messages attendent alors la prochaine ouverture.
 - **Linux** : `org.freedesktop.Notifications` (`zbus`), sous X11 comme sous Wayland. Flair n'est connecté et n'écoute les clics que tant qu'une de ses notifications existe. Le jeton d'activation du bureau (`ActivationToken`) est ignoré : Iced ne permet pas de le donner à une fenêtre existante.
-- **Windows** : pas encore ; les messages attendent la prochaine ouverture.
+- **Windows** : notifications « toast » de WinRT. Windows ne les accepte que d'une application dont le raccourci du menu Démarrer porte l'identité : **en mode portable (ou avec `cargo run` sans Flair installé), rien n'est envoyé** et les messages attendent la prochaine ouverture. Le clic, même depuis le centre de notifications, ouvre l'adresse `flair:notice/<n>`, qui lance `flair --notice` ; seul un numéro de message est accepté, et rien d'autre ne peut être demandé à Flair par une page web.
+- **Installations existantes** : au premier démarrage d'une nouvelle version installée, le raccourci, le protocole `flair:` et, sous Linux, `flair.desktop` sont réécrits (sauf si le raccourci a été supprimé).
 - **État** : seul l'essai est envoyé pour l'instant ; les vrais problèmes (snippet non collé, raccourci pris, configuration invalide) s'affichent encore dans la fenêtre.
 - **Vie privée** : jamais de texte de snippet, de presse-papier ni de texte tapé ; les logs n'ont que le type du message. `flair --stats` compte les notifications envoyées.
 - **Test D-Bus** : `cargo test -p flair-platform -- --ignored notifications` (demande `dbus-daemon`).
+- **Vérification sous Windows** (Flair installé) : `> notifications test`, clic sur la notification ; un autre essai, laissé partir dans le centre de notifications (`Win+N`), puis clic depuis celui-ci ; un autre, puis Flair ouvert par son raccourci : la notification disparaît ; deux essais de suite : une seule reste ; notifications de Flair coupées dans les paramètres de Windows : Flair se rouvre et le dit.
 
 ## Mises à jour
 

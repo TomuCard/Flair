@@ -1,7 +1,9 @@
 //! Self-installation, uninstallation and where Flair runs from.
 //!
 //! - Windows: `%LocalAppData%\Programs\Flair\flair.exe` (no administrator
-//!   rights), Start menu shortcut, "Installed apps" entry, `.flair` association.
+//!   rights), Start menu shortcut (with the identity needed by the
+//!   notifications), "Installed apps" entry, `.flair` association, `flair:`
+//!   protocol (click on a notification).
 //! - Linux: `~/.local/bin/flair`, `.desktop` entry, scalable icon, MIME type.
 
 use std::fs;
@@ -188,6 +190,45 @@ pub fn install(src: &Path, options: Options, version: &str, icon_svg: &str) -> i
     Ok(target)
 }
 
+/// First start of another version: an update only replaces the executable, so
+/// the registrations (shortcut, protocol, `.desktop` file…) are written again.
+/// Nothing is done when Flair is not installed, or when the user removed its
+/// shortcut. `marker` keeps the last `build` registered.
+pub fn refresh(
+    exe: &Path,
+    version: &str,
+    build: &str,
+    icon_svg: &str,
+    marker: &Path,
+) -> io::Result<()> {
+    if location(exe) != Location::Installed
+        || !imp::is_registered()
+        || fs::read_to_string(marker).is_ok_and(|v| v == build)
+    {
+        return Ok(());
+    }
+    imp::register(exe, version, icon_svg)?;
+    fs::write(marker, build)?;
+    tracing::info!("registrations refreshed");
+    Ok(())
+}
+
+/// Identity of Flair for Windows (taskbar, notifications).
+#[cfg(windows)]
+pub(crate) const APP_USER_MODEL_ID: &str = "Flair";
+
+/// Gives the process Flair's identity. Before any window.
+pub fn identify_process() {
+    #[cfg(windows)]
+    imp::identify_process();
+}
+
+/// The Start menu shortcut carries Flair's identity.
+#[cfg(windows)]
+pub(crate) fn has_identity() -> bool {
+    imp::has_identity()
+}
+
 /// Removes shortcuts, registrations and the executable (deleted after exit
 /// on Windows). `data_dirs`: also removed when the user does not keep them.
 pub fn uninstall(exe: &Path, data_dirs: &[PathBuf]) -> io::Result<()> {
@@ -217,22 +258,30 @@ mod imp {
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
 
+    use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+    use windows::Win32::System::Com::StructuredStorage::{
+        PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0, PropVariantToStringAlloc,
+    };
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-        CoUninitialize, IPersistFile,
+        CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ,
     };
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
         RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
     };
+    use windows::Win32::System::Variant::VT_LPWSTR;
+    use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
     use windows::Win32::UI::Shell::{
-        IShellLinkW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellLink,
+        IShellLinkW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SHStrDupW,
+        SetCurrentProcessExplicitAppUserModelID, ShellLink,
     };
     use windows::core::{HSTRING, Interface, PCWSTR};
 
     const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Flair";
     const EXT_KEY: &str = r"Software\Classes\.flair";
     const PROGID_KEY: &str = r"Software\Classes\Flair.Export";
+    const PROTOCOL_KEY: &str = r"Software\Classes\flair";
 
     fn io(e: windows::core::Error) -> io::Error {
         io::Error::other(e)
@@ -305,12 +354,81 @@ mod imp {
         })
     }
 
+    pub fn is_registered() -> bool {
+        start_menu_shortcut().is_some_and(|link| link.exists())
+    }
+
+    pub fn identify_process() {
+        // SAFETY: valid NUL-terminated string.
+        let set = unsafe {
+            SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(super::APP_USER_MODEL_ID))
+        };
+        if let Err(error) = set {
+            tracing::warn!(%error, "no application identity");
+        }
+    }
+
+    pub fn has_identity() -> bool {
+        start_menu_shortcut()
+            .filter(|link| link.exists())
+            .and_then(|link| identity(&link).ok())
+            .is_some_and(|id| id == super::APP_USER_MODEL_ID)
+    }
+
+    /// Runs `f` with COM initialized on this thread.
+    fn with_com<T>(f: impl FnOnce() -> windows::core::Result<T>) -> io::Result<T> {
+        // SAFETY: uninitialized below if it succeeded, after `f` dropped its
+        // objects.
+        let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let result = f();
+        if init.is_ok() {
+            // SAFETY: balances the successful initialization above.
+            unsafe { CoUninitialize() };
+        }
+        result.map_err(io)
+    }
+
+    /// The identity (AUMID) carried by a shortcut.
+    fn identity(link: &Path) -> io::Result<String> {
+        with_com(|| {
+            // SAFETY: COM is initialized; the strings outlive the calls, and
+            // the one returned is copied, then freed as documented.
+            unsafe {
+                let file: IPersistFile = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+                file.Load(&HSTRING::from(link.as_os_str()), STGM_READ)?;
+                let store: IPropertyStore = file.cast()?;
+                let value = store.GetValue(&PKEY_AppUserModel_ID)?;
+                let text = PropVariantToStringAlloc(&value)?;
+                let id = text.to_string();
+                CoTaskMemFree(Some(text.as_ptr().cast()));
+                Ok(id.unwrap_or_default())
+            }
+        })
+    }
+
+    /// A string property (`VT_LPWSTR`, the type of the identity).
+    fn string_property(text: &str) -> windows::core::Result<PROPVARIANT> {
+        // SAFETY: the copy is allocated by COM; `PROPVARIANT` owns it and
+        // frees it when dropped.
+        let copy = unsafe { SHStrDupW(&HSTRING::from(text)) }?;
+        Ok(PROPVARIANT {
+            Anonymous: PROPVARIANT_0 {
+                Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
+                    vt: VT_LPWSTR,
+                    wReserved1: 0,
+                    wReserved2: 0,
+                    wReserved3: 0,
+                    Anonymous: PROPVARIANT_0_0_0 { pwszVal: copy },
+                }),
+            },
+        })
+    }
+
     fn create_shortcut(target: &Path, link: &Path) -> io::Result<()> {
-        // SAFETY: COM is initialized for this thread for the duration of the
-        // calls and uninitialized afterwards; all strings outlive the calls.
-        unsafe {
-            let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let result = (|| -> windows::core::Result<()> {
+        with_com(|| {
+            // SAFETY: COM is initialized; the strings and the property outlive
+            // the calls.
+            unsafe {
                 let shell_link: IShellLinkW =
                     CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
                 shell_link.SetPath(&HSTRING::from(target.as_os_str()))?;
@@ -319,14 +437,18 @@ mod imp {
                 }
                 shell_link.SetDescription(&HSTRING::from("Flair"))?;
                 shell_link.SetIconLocation(&HSTRING::from(target.as_os_str()), 0)?;
+                // Windows only shows the notifications of an application
+                // whose shortcut has its identity.
+                let store: IPropertyStore = shell_link.cast()?;
+                store.SetValue(
+                    &PKEY_AppUserModel_ID,
+                    &string_property(super::APP_USER_MODEL_ID)?,
+                )?;
+                store.Commit()?;
                 let file: IPersistFile = shell_link.cast()?;
                 file.Save(&HSTRING::from(link.as_os_str()), true)
-            })();
-            if init.is_ok() {
-                CoUninitialize();
             }
-            result.map_err(io)
-        }
+        })
     }
 
     pub fn register(target: &Path, version: &str, _icon_svg: &str) -> io::Result<()> {
@@ -376,6 +498,17 @@ mod imp {
             &[("", &format!("\"{exe}\" \"%1\""))],
             &[],
         )?;
+        // Click on a notification: `flair:notice/<n>`.
+        write_key(
+            PROTOCOL_KEY,
+            &[("", "URL:Flair"), ("URL Protocol", "")],
+            &[],
+        )?;
+        write_key(
+            &format!(r"{PROTOCOL_KEY}\shell\open\command"),
+            &[("", &format!("\"{exe}\" --notice \"%1\""))],
+            &[],
+        )?;
         // SAFETY: documented notification without item arguments.
         unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
         Ok(())
@@ -388,9 +521,27 @@ mod imp {
         delete_tree(UNINSTALL_KEY);
         delete_tree(EXT_KEY);
         delete_tree(PROGID_KEY);
+        delete_tree(PROTOCOL_KEY);
         // SAFETY: documented notification without item arguments.
         unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_shortcut_carries_the_identity() {
+            let dir = std::env::temp_dir().join(format!("flair-link-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).expect("dir");
+            let link = dir.join("Flair.lnk");
+            let exe = std::env::current_exe().expect("exe");
+            create_shortcut(&exe, &link).expect("shortcut");
+            let id = identity(&link);
+            let _ = std::fs::remove_dir_all(dir);
+            assert_eq!(id.expect("identity"), super::super::APP_USER_MODEL_ID);
+        }
     }
 }
 
@@ -413,6 +564,10 @@ mod imp {
             share.join("icons/hicolor/scalable/apps/flair.svg"),
             share.join("mime/packages/flair.xml"),
         ])
+    }
+
+    pub fn is_registered() -> bool {
+        files().is_ok_and(|[desktop, ..]| desktop.exists())
     }
 
     fn write(path: &Path, data: &str) -> io::Result<()> {

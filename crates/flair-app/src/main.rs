@@ -36,6 +36,7 @@ use flair_core::settings::{self, Config};
 use flair_core::update::{Decision, Manifest, decide};
 use flair_platform::console;
 use flair_platform::ipc::{self, Command};
+use flair_platform::notify;
 use flair_platform::paths::Paths;
 use flair_platform::renderer::{self, Renderer};
 
@@ -93,6 +94,10 @@ struct Cli {
     /// Show the uninstallation screen.
     #[arg(long)]
     uninstall: bool,
+
+    /// Internal: click on a notification (`flair:notice/<n>`).
+    #[arg(long, hide = true, value_name = "URI")]
+    notice: Option<String>,
 
     /// Internal: started by the previous version after an update.
     #[arg(long, hide = true)]
@@ -163,6 +168,15 @@ fn main() -> ExitCode {
         return lexicon_check::run(&args[2..], paths.as_ref());
     }
 
+    // Windows runs `flair --notice "<address>"` for any `flair:` address, from
+    // any web page: a quote in it must not add other options.
+    if args.get(1).map(String::as_str) == Some("--notice")
+        && (args.len() != 3 || notify::parse_uri(&args[2]).is_none())
+    {
+        eprintln!("flair: not a notification");
+        return ExitCode::FAILURE;
+    }
+
     let cli = Cli::parse();
     let Some(paths) = paths else {
         eprintln!("flair: cannot locate the user directories");
@@ -202,6 +216,8 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
         Command::Toggle
     } else if cli.uninstall {
         Command::Uninstall
+    } else if let Some(n) = cli.notice.as_deref().and_then(notify::parse_uri) {
+        Command::Notice(n)
     } else if let Some(file) = &cli.file {
         Command::Open(file.display().to_string())
     } else if cli.background {
@@ -273,11 +289,16 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
                 Command::Quit => reply_ok(External::Quit),
                 Command::Uninstall => reply_ok(External::Uninstall),
                 Command::Reload => reply_ok(External::Reload),
+                Command::Notice(n) => reply_ok(External::NoticeClicked(n)),
                 Command::Open(path) => reply_ok(External::Open(PathBuf::from(path))),
             })
             .context("cannot start the IPC thread")?;
     }
     sync_autostart(&config);
+    flair_platform::install::identify_process();
+    if !dev {
+        refresh_registrations(paths);
+    }
 
     let lang = Lang::resolve(config.ui_language);
     let i18n = Arc::new(I18n::new(lang));
@@ -590,6 +611,30 @@ fn sync_autostart(config: &Config) {
     }
     if let Err(e) = flair_platform::autostart::set(config.autostart, &exe) {
         tracing::warn!("cannot update launch at startup: {e}");
+    }
+}
+
+/// After an update: shortcut, protocol and other registrations, written again
+/// in the background.
+fn refresh_registrations(paths: &Paths) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let marker = paths.data_dir.join("registered-version");
+    let spawned = std::thread::Builder::new()
+        .name("registrations".into())
+        .spawn(move || {
+            let version = build_info::VERSION;
+            let build = format!("{version} {}", build_info::COMMIT);
+            let svg = assets::LOGO_SVG.replace("currentColor", assets::APP_ICON_COLOR);
+            if let Err(error) =
+                flair_platform::install::refresh(&exe, version, &build, &svg, &marker)
+            {
+                tracing::warn!(%error, "registrations not refreshed");
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "cannot refresh the registrations");
     }
 }
 

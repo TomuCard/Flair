@@ -28,10 +28,19 @@ rfd = { version = "0.18.0", default-features = false }
 global-hotkey.workspace = true
 tray-icon.workspace = true
 windows = { version = "0.62.2", features = [
+    # Toasts.
+    "Data_Xml_Dom",
+    "Foundation",
+    "UI_Notifications",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security",
     "Win32_System_Com",
+    # Identity (AUMID) of the Start menu shortcut.
+    "Win32_Storage_EnhancedStorage",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Storage_FileSystem",

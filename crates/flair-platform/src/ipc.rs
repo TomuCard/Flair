@@ -25,6 +25,8 @@ pub enum Command {
     Reload,
     /// Open a `.flair` file (double-click): show its import summary.
     Open(String),
+    /// Click on the notification of the notice `n`.
+    Notice(u64),
 }
 
 impl Command {
@@ -37,6 +39,7 @@ impl Command {
             Self::Uninstall => "uninstall".into(),
             Self::Reload => "reload".into(),
             Self::Open(path) => format!("open {path}"),
+            Self::Notice(n) => format!("notice {n}"),
         }
     }
 
@@ -49,7 +52,10 @@ impl Command {
             "quit" => Self::Quit,
             "uninstall" => Self::Uninstall,
             "reload" => Self::Reload,
-            other => Self::Open(other.strip_prefix("open ")?.to_owned()),
+            other => match other.strip_prefix("notice ") {
+                Some(n) => Self::Notice(n.parse().ok()?),
+                None => Self::Open(other.strip_prefix("open ")?.to_owned()),
+            },
         })
     }
 }
@@ -143,11 +149,13 @@ mod tests {
             Command::Reload,
             Command::Open(r"C:\Users\me\Mon export.flair".into()),
             Command::Open("/home/me/a b.flair".into()),
+            Command::Notice(1_797_530_708_123),
         ] {
             assert_eq!(Command::parse(&c.to_line()), Some(c));
         }
         assert_eq!(Command::parse("toggle\n"), Some(Command::Toggle));
         assert_eq!(Command::parse("rm -rf"), None);
+        assert_eq!(Command::parse("notice x"), None);
     }
 
     #[test]
