@@ -21,9 +21,11 @@ for i in 0..3 {
 
 **Le langage des macros n'est pas traduit** : mots-clés, fonctions et noms de touches sont en anglais, comme du code (`key("ctrl+t")`, jamais `touche("ctrl+t")` ni `"maj"`). Tout le reste de l'interface (éditeur, messages d'erreur, guide, descriptions des fonctions) reste en français et en anglais, comme partout dans Flair.
 
+**Prérequis : les notifications** ([`PROMPT-NOTIFICATIONS.md`](PROMPT-NOTIFICATIONS.md)) sont faites avant les macros. Tous les messages d'une macro qui arrivent pendant que Flair est caché passent par `Flair::notify` : une notification tout de suite, et la ligne au prochain affichage si elle n'a pas été lue.
+
 Les macros **réutilisent** le plus possible ce que les snippets ont apporté : stockage JSON tolérant, provider, liste `> …`, cadre de l'éditeur (en-tête, pied, nom et icône, mot-clé, tags, brouillon, double `Échap`, annulation), placeholders et écran des arguments, collage (`flair-platform/src/paste/`), observation du clavier (`flair-platform/src/expansion/`). Quand un morceau doit servir aux deux, **factorise-le** plutôt que de le copier, sans changer le comportement des snippets (leurs tests doivent passer sans modification).
 
-Avant d'écrire du code, **lis le code existant** concerné, au minimum : `flair-core/src/{result,provider,archive}.rs`, `flair-core/src/snippets/{mod,store,placeholder,editing}.rs`, `flair-core/src/settings/{hotkey,registry,config}.rs`, `flair-providers/src/{apps.rs,snippets/mod.rs,snippets/expand.rs,calc/mod.rs}`, `flair-platform/src/{paste/,expansion/,apps/,clipboard.rs,window.rs,open.rs}`, `flair-app/src/ui/{mod,screens,view,snippet_paste,snippet_args,key_guard}.rs`, `flair-app/src/ui/editor/`, `flair-app/src/commands/{mod,snippets,shortcuts,help}.rs`, `flair-app/src/{design,sources,stats}.rs`.
+Avant d'écrire du code, **lis le code existant** concerné, au minimum : `flair-core/src/{result,provider,archive}.rs`, `flair-core/src/snippets/{mod,store,placeholder,editing}.rs`, `flair-core/src/settings/{hotkey,registry,config}.rs`, `flair-providers/src/{apps.rs,snippets/mod.rs,snippets/expand.rs,calc/mod.rs}`, `flair-platform/src/{paste/,expansion/,apps/,clipboard.rs,window.rs,open.rs}`, `flair-core/src/notice.rs`, `flair-app/src/ui/{mod,screens,view,notices,snippet_paste,snippet_args,key_guard}.rs`, `flair-app/src/ui/editor/`, `flair-app/src/commands/{mod,snippets,shortcuts,help}.rs`, `flair-app/src/{design,sources,stats}.rs`.
 
 ---
 
@@ -100,7 +102,7 @@ Toutes les fonctions sont décrites **une seule fois** dans un catalogue (nom, p
 | `focus(app)` → `bool` | Met au premier plan une fenêtre déjà ouverte de l'application ; `false` s'il n'y en a pas | `if !focus("Spotify") { launch("Spotify"); }` |
 | `wait_window(app, s)` → `bool` | Attend au plus `s` secondes que la fenêtre active soit à l'application | `if !wait_window("Teams", 5) { stop("Teams absent"); }` |
 | `set_clipboard(text)` | Met un texte dans le presse-papier (sans coller) | `set_clipboard(uuid())` |
-| `stop()`, `stop(message)` | Termine la macro ; le message s'affiche au prochain affichage de Flair | `stop("Rien à coller")` |
+| `stop()`, `stop(message)` | Termine la macro ; avec un message, Flair le notifie (section 6.7) | `stop("Rien à coller")` |
 
 **Informations** (pour les conditions)
 
@@ -272,7 +274,7 @@ Les lettres des raccourcis sont des touches logiques, comme dans l'éditeur des 
 
 ### 4.4 Essayer
 
-`Ctrl+Maj+Entrée` joue le brouillon **sans l'enregistrer**, dans la fenêtre utilisée avant Flair, exactement comme `Entrée` sur une macro (arguments compris). Au prochain affichage, Flair rouvre l'éditeur sur le brouillon. Sous le code : « Essai terminé en 3,2 s » ou l'erreur avec sa ligne (curseur placé dessus). Une petite **console** repliable sous le code montre les 20 dernières lignes de `print` de l'essai ; `Ctrl+Maj+O` l'ouvre ou la ferme. Ces lignes ne sont gardées qu'en mémoire, jusqu'au prochain essai.
+`Ctrl+Maj+Entrée` joue le brouillon **sans l'enregistrer**, dans la fenêtre utilisée avant Flair, exactement comme `Entrée` sur une macro (arguments compris). Au prochain affichage, Flair rouvre l'éditeur sur le brouillon. Sous le code : « Essai terminé en 3,2 s » ou l'erreur avec sa ligne (curseur placé dessus). Une erreur pendant l'essai est aussi notifiée (section 6.7) ; un clic rouvre l'éditeur sur la ligne. Une petite **console** repliable sous le code montre les 20 dernières lignes de `print` de l'essai ; `Ctrl+Maj+O` l'ouvre ou la ferme. Ces lignes ne sont gardées qu'en mémoire, jusqu'au prochain essai.
 
 ### 4.5 Guide
 
@@ -354,7 +356,7 @@ flair-platform/src/
 └── focus/        fenêtre active, attendre une fenêtre, ramener une fenêtre au premier plan
 flair-app/src/
 ├── ui/macro_editor/   l'éditeur (section 4)
-├── ui/macro_run.rs    `Host` réel, thread d'exécution, arrêt, messages (comme snippet_paste.rs)
+├── ui/macro_run.rs    `Host` réel, thread d'exécution, arrêt, avis (comme snippet_paste.rs)
 └── commands/macros.rs `> macros` et ses sous-commandes
 ```
 
@@ -450,14 +452,24 @@ Mots dans `[commands]` (`macros = ["macros", "macro"]` en français et en anglai
 
 ### 6.7 Messages
 
-Comme `snippet_paste.rs` : une ligne d'information au prochain affichage, en `accent`, avec la **ligne** du script : « Arrêtée ligne 12 », « Arrêtée ligne 1 : Firefox est introuvable sur ce PC », « Ligne 9 : `key` attend une combinaison, pas un nombre », ou le message de `stop("…")`. `Entrée` sur ce message ouvre l'éditeur sur la ligne. Une macro qui se termine normalement ne dit rien.
+Par les **notifications** (`Flair::notify`, `PROMPT-NOTIFICATIONS.md`), avec la **ligne** du script :
+
+| Cas | Avis (FR) | Clic / `Entrée` sur la ligne |
+|---|---|---|
+| Erreur pendant l'exécution | « Macro « Nouveau ticket » arrêtée ligne 1 » / « Firefox est introuvable sur ce PC » | l'éditeur de la macro, curseur sur la ligne |
+| Erreur de vérification au moment de jouer (raccourci de la macro) | « Macro « Nouveau ticket » non jouée » / « Ligne 9 : `key` attend une combinaison, pas un nombre » | l'éditeur, sur la ligne |
+| `stop("…")` avec un message | « Nouveau ticket » / le message | l'éditeur de la macro |
+| Raccourci d'une macro indisponible au démarrage (section 6.8) | « Raccourci Ctrl+Alt+T indisponible » / « Pris par une autre application : « Nouveau ticket » ne peut pas être lancée par ce raccourci » | l'éditeur, champ du raccourci |
+| Wayland : autorisation du clavier refusée (section 6.9) | « Flair n'a pas accès au clavier » / « Cliquez pour redemander l'autorisation » | `> macros autoriser` |
+
+Ajoute à `NoticeTarget` une variante pour l'éditeur d'une macro (identifiant, ligne ou champ). Sont **silencieux** : une macro qui se termine normalement, `stop()` sans message, et l'arrêt par la touche d'arrêt (l'utilisateur vient de le faire). Arrêtée par le raccourci de Flair, la macro affiche Flair, qui le dit en ligne (« Macro « Nouveau ticket » arrêtée ligne 7 ») : pas de notification, Flair est affiché.
 
 ### 6.8 Raccourci global d'une macro
 
 - Facultatif, choisi dans l'éditeur (section 4.3), avec les règles de la section 5.1.
 - **Enregistrement** avec ce qui sert déjà au raccourci de Flair (`flair-platform/src/hotkey/`), généralisé à plusieurs raccourcis : Windows `RegisterHotKey` (crate `global-hotkey`), X11 `XGrabKey` (`hotkey/x11.rs`), Wayland : le portail GlobalShortcuts (GNOME 48+, KDE), un raccourci par macro (identifiant `macro-<uuid>`, description = nom de la macro), et sous GNOME 46 et 47 un raccourci personnalisé de GNOME qui lance `flair --macro <uuid>` (nouvelle option, transmise à l'instance en cours par IPC comme `--toggle`).
 - **Au démarrage** : si `macros.json` contient au moins un raccourci, il est lu pour les enregistrer (une lecture d'un petit fichier). C'est la seule exception au chargement à la première utilisation ; le README la mentionne. Enregistrer, supprimer, importer ou `> annuler` mettent les raccourcis à jour aussitôt.
-- **Refus du système** (raccourci déjà pris par une autre application, ou par GNOME : `HotkeyError::Taken`, `DesktopConflict`) : l'éditeur refuse d'enregistrer la macro et le dit. Au démarrage, une macro dont le raccourci ne peut plus être enregistré le garde, et sa ligne dit « Raccourci indisponible ».
+- **Refus du système** (raccourci déjà pris par une autre application, ou par GNOME : `HotkeyError::Taken`, `DesktopConflict`) : l'éditeur refuse d'enregistrer la macro et le dit. Au démarrage, une macro dont le raccourci ne peut plus être enregistré le garde, sa ligne dit « Raccourci indisponible », et Flair le notifie (section 6.7).
 - **Appui** : la macro se joue **directement dans la fenêtre active**, sans afficher Flair. Si Flair est affiché, il se cache et la macro va dans la fenêtre d'avant. Si la macro a des arguments, Flair affiche d'abord leur écran, puis la joue dans la fenêtre qui était active. Les modificateurs du raccourci encore tenus sont relâchés virtuellement avant la première touche (section 6.2, étape 5).
 - Appuyé pendant qu'une macro tourne : ignoré.
 - Comme le raccourci de Flair, un raccourci enregistré ne réveille Flair que quand on l'appuie.
@@ -597,7 +609,7 @@ Chaque jalon se termine comme dans `PROMPT.md` : compilation sur les deux cibles
 
 ## Instructions de travail
 
-- Travaille sur la branche `dev`, un jalon à la fois, en commençant par **M1**. Avant d'écrire beaucoup de code, montre l'arborescence prévue, les types principaux, la configuration du moteur Rhai, ce que tu factorises avec les snippets et les dépendances ajoutées (avec leurs versions).
+- Travaille sur la branche `dev`, un jalon à la fois, en commençant par **M1**, une fois les notifications (`PROMPT-NOTIFICATIONS.md`) terminées. Avant d'écrire beaucoup de code, montre l'arborescence prévue, les types principaux, la configuration du moteur Rhai, ce que tu factorises avec les snippets et les dépendances ajoutées (avec leurs versions).
 - Si une contrainte est irréalisable (Rhai, premier plan sous Windows, frappe Unicode sous X11, portail ou extension GNOME sous Wayland…), **signale-le et propose une alternative** au lieu de la contourner en silence.
 - Tomu développe sous Windows avec WSL : le chemin Wayland (M4) se teste dans une vraie session Ubuntu, pas sous WSLg.
 - Garde la langue des commentaires et des messages de commit déjà utilisée dans le dépôt.
