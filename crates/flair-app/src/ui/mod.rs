@@ -7,6 +7,7 @@
 mod editor;
 mod fit;
 mod key_guard;
+mod macro_run;
 mod notices;
 mod screens;
 mod snippet_args;
@@ -59,7 +60,7 @@ struct FavoriteFlash {
     /// Result id of the row.
     id: String,
     added: bool,
-    /// A snippet pinned or unpinned (not a favorite app).
+    /// A snippet or macro pinned or unpinned (not a favorite app).
     snippet: bool,
     /// Another confirmation (a snippet saved), in accent.
     message: Option<String>,
@@ -76,6 +77,8 @@ enum Undo {
     Import(PathBuf),
     /// A deleted snippet (kept by the store).
     Snippet,
+    /// A deleted macro (kept by the store).
+    Macro,
 }
 
 pub struct Flair {
@@ -106,7 +109,7 @@ pub struct Flair {
     completions: Vec<Option<String>>,
     /// Id of the row waiting for a second `Enter` (shut down, restart…).
     pending_confirm: Option<String>,
-    /// Id of the snippet row waiting for a second `Ctrl+Delete`.
+    /// Id of the snippet or macro row waiting for a second `Ctrl+Delete`.
     pending_delete: Option<String>,
     /// The snippet editor, replacing the field and the list. Kept when the
     /// window hides (the draft is not lost).
@@ -122,6 +125,8 @@ pub struct Flair {
     explain_copy: bool,
     /// The snippets (the search's, or in memory in UI tests).
     snippets: flair_providers::snippets::SharedSnippets,
+    /// The macros (idem).
+    macros: flair_providers::macros::SharedMacros,
     /// Row to select once listed (back from the editor).
     select_after: Option<String>,
     /// A setting is previewed (the look differs from the configuration).
@@ -356,6 +361,14 @@ impl Flair {
                 },
                 |s| Arc::clone(&s.snippets),
             ),
+            macros: init.sources.as_ref().map_or_else(
+                || {
+                    flair_providers::macros::Macros::new(
+                        flair_core::macros::store::MacroStore::in_memory(Vec::new()),
+                    )
+                },
+                |s| Arc::clone(&s.macros),
+            ),
             select_after: None,
             previewing: false,
             hides: 0,
@@ -495,6 +508,10 @@ impl Flair {
                     dev_editor,
                 ])
             }
+            // Iced's field sends its text on `Delete` even when nothing was
+            // deleted (`Ctrl+Delete` at the end): that is no new search, and
+            // must not cancel a pending deletion.
+            Message::InputChanged(value) if value == self.input => Task::none(),
             Message::InputChanged(value) => self.search(value),
             Message::Results(seq, results) => {
                 tracing::debug!(seq, count = results.len(), "results");
@@ -910,6 +927,10 @@ impl Flair {
                 .sources
                 .as_ref()
                 .map(|s| s.snippets_provider(&self.config));
+            let macros = self
+                .sources
+                .as_ref()
+                .map(|s| s.macros_provider(&self.i18n, &self.config));
             let cx = crate::commands::Context {
                 i18n: &self.i18n,
                 words: &self.words,
@@ -918,6 +939,7 @@ impl Flair {
                 portable,
                 update_available: self.update_available.as_deref(),
                 snippets: snippets.as_ref(),
+                macros: macros.as_ref(),
                 example: None,
             };
             let rows = crate::commands::rows(&query.text, &cx);
@@ -972,7 +994,7 @@ impl Flair {
             Key::Named(Named::Enter) if len > 0 => self.activate(self.selected, which(modifiers)),
             Key::Character("f" | "F") if ctrl && len > 0 => self.toggle_favorite(self.selected),
             Key::Named(Named::Tab) => self.complete(),
-            Key::Named(Named::Delete) if ctrl && len > 0 => self.delete_snippet(self.selected),
+            Key::Named(Named::Delete) if ctrl && len > 0 => self.delete_saved(self.selected),
             Key::Character("e" | "E") if ctrl && len > 0 => self.edit_snippet(self.selected, false),
             Key::Character("d" | "D") if ctrl && len > 0 => self.edit_snippet(self.selected, true),
             Key::Character("c") if ctrl && len > 0 => {
@@ -1130,7 +1152,7 @@ impl Flair {
         let showing_results = std::ptr::eq(self.rows().as_ptr(), self.results.as_ptr());
         if showing_results
             && let Some(item) = self.rows().get(index)
-            && item.provider == ProviderKind::Snippet
+            && matches!(item.provider, ProviderKind::Snippet | ProviderKind::Macro)
         {
             let id = item.id.clone();
             return self.toggle_pin(id);
@@ -1168,20 +1190,24 @@ impl Flair {
         after(FAVORITE_FLASH, Message::FavoriteFlashEnd(seq))
     }
 
-    /// `Ctrl+F` on a snippet: pins it (first in `> snippets`) or unpins it.
+    /// `Ctrl+F` on a snippet or a macro: pins it (first in `> snippets` or
+    /// `> macros`) or unpins it.
     fn toggle_pin(&mut self, row_id: String) -> Task<Message> {
-        let Some(id) = flair_providers::snippets::snippet_id(&row_id) else {
-            return Task::none();
+        let pinned = if let Some(id) = flair_providers::snippets::snippet_id(&row_id) {
+            self.snippets
+                .store()
+                .and_then(|mut store| store.toggle_pin(id))
+        } else if let Some(id) = flair_providers::macros::macro_id(&row_id) {
+            self.macros
+                .store()
+                .and_then(|mut store| store.toggle_pin(id))
+        } else {
+            None
         };
-        let pinned = self
-            .sources
-            .as_ref()
-            .and_then(|s| s.snippets.store())
-            .and_then(|mut store| store.toggle_pin(id));
         let Some(pinned) = pinned else {
             return Task::none();
         };
-        tracing::info!(%id, pinned, "snippet pin");
+        tracing::info!(id = %row_id, pinned, "pin");
         self.flash_seq += 1;
         let seq = self.flash_seq;
         self.favorite_flash = Some(FavoriteFlash {
@@ -1194,18 +1220,20 @@ impl Flair {
         after(FAVORITE_FLASH, Message::FavoriteFlashEnd(seq))
     }
 
-    /// `Ctrl+Delete` on a snippet, twice: deletes it (`> undo` restores it).
-    fn delete_snippet(&mut self, index: usize) -> Task<Message> {
-        let Some(item) = self
-            .rows()
-            .get(index)
-            .filter(|item| item.provider == ProviderKind::Snippet)
-        else {
+    /// `Ctrl+Delete` on a snippet or a macro, twice: deletes it (`> undo`
+    /// restores it).
+    fn delete_saved(&mut self, index: usize) -> Task<Message> {
+        let Some(item) = self.rows().get(index) else {
             return Task::none();
+        };
+        let hint = match item.provider {
+            ProviderKind::Snippet => "snippet-delete-again",
+            ProviderKind::Macro => "macro-delete-again",
+            _ => return Task::none(),
         };
         let row_id = item.id.clone();
         if self.pending_delete.as_deref() != Some(row_id.as_str()) {
-            let hint = self.i18n.t("snippet-delete-again");
+            let hint = self.i18n.t(hint);
             if let Some(row) = self.results.iter_mut().find(|r| r.id == row_id) {
                 row.subtitle = Some(hint);
             }
@@ -1213,18 +1241,19 @@ impl Flair {
             return Task::none();
         }
         self.pending_delete = None;
-        let Some(id) = flair_providers::snippets::snippet_id(&row_id) else {
-            return Task::none();
-        };
-        let removed = self
-            .sources
-            .as_ref()
-            .and_then(|s| s.snippets.store())
-            .and_then(|mut store| store.remove(id));
-        if removed.is_some() {
-            tracing::info!(%id, "snippet deleted");
-            self.record_undo(Undo::Snippet);
-            self.sync_expansion();
+        if let Some(id) = flair_providers::snippets::snippet_id(&row_id) {
+            let removed = self.snippets.store().and_then(|mut store| store.remove(id));
+            if removed.is_some() {
+                tracing::info!(%id, "snippet deleted");
+                self.record_undo(Undo::Snippet);
+                self.sync_expansion();
+            }
+        } else if let Some(id) = flair_providers::macros::macro_id(&row_id) {
+            let removed = self.macros.store().and_then(|mut store| store.remove(id));
+            if removed.is_some() {
+                tracing::info!(%id, "macro deleted");
+                self.record_undo(Undo::Macro);
+            }
         }
         // The list again, without it.
         self.search(self.input.clone())
@@ -1234,8 +1263,9 @@ impl Flair {
     /// recent last.
     fn record_undo(&mut self, change: Undo) {
         self.undo.retain(|u| {
-            // Reading the files again forgets the deleted snippet.
-            *u != Undo::Snippet && std::mem::discriminant(u) != std::mem::discriminant(&change)
+            // Reading the files again forgets the deleted snippet or macro.
+            !matches!(u, Undo::Snippet | Undo::Macro)
+                && std::mem::discriminant(u) != std::mem::discriminant(&change)
         });
         self.undo.push(change);
     }
@@ -1243,13 +1273,21 @@ impl Flair {
     /// `> undo` after deleting a snippet.
     fn undo_delete_snippet(&mut self) -> Option<String> {
         let name = {
-            let mut store = self.sources.as_ref()?.snippets.store()?;
+            let mut store = self.snippets.store()?;
             let id = store.undo_remove()?;
             tracing::info!(%id, "snippet restored");
             store.get(&id)?.name.clone()
         };
         self.sync_expansion();
         Some(name)
+    }
+
+    /// `> undo` after deleting a macro.
+    fn undo_delete_macro(&mut self) -> Option<String> {
+        let mut store = self.macros.store()?;
+        let id = store.undo_remove()?;
+        tracing::info!(%id, "macro restored");
+        Some(store.get(&id)?.name.clone())
     }
 
     /// Swaps the favorite at `index` with its neighbor; the selection follows.
@@ -1323,11 +1361,13 @@ impl Flair {
             (ProviderKind::File, _) => file_completion(&item.copy_text(), &self.input),
             // Commands keep their `>` prefix: `> ver` + Tab gives `> version`.
             // `> snippets #tr` + Tab completes the tag.
-            (ProviderKind::Command | ProviderKind::System | ProviderKind::Snippet, _)
-                if command_completion.is_some() =>
-            {
-                command_completion.unwrap_or_default()
-            }
+            (
+                ProviderKind::Command
+                | ProviderKind::System
+                | ProviderKind::Snippet
+                | ProviderKind::Macro,
+                _,
+            ) if command_completion.is_some() => command_completion.unwrap_or_default(),
             // Information rows (notices, statistics) cannot be completed.
             (ProviderKind::Command, None) => return Task::none(),
             _ => item.title.clone(),
@@ -1419,6 +1459,7 @@ impl Flair {
                 self.explain_copy = self.explains_copy(which);
                 self.use_snippet(&item.id, &id, mode)
             }
+            Action::Macro { id } => self.run_macro(&id),
             Action::Launch { target } => {
                 launch(target, false);
                 self.hide()
@@ -2671,6 +2712,121 @@ pub(super) mod tests {
         );
         app.input = "> snippets".into();
         app.results = provider.list("");
+    }
+
+    fn add_macro(app: &Flair, name: &str, script: &str, keyword: Option<&str>) -> String {
+        let item = flair_core::macros::Macro {
+            keyword: keyword.map(str::to_owned),
+            ..flair_core::macros::Macro::new(name, script)
+        };
+        app.macros.store().expect("store").add(item).expect("valid")
+    }
+
+    /// Lists the macros of the app as `> macros` would.
+    fn list_macros(app: &mut Flair) {
+        let provider = flair_providers::macros::MacrosProvider::new(
+            Arc::clone(&app.macros),
+            Arc::clone(&app.snippets),
+            Arc::new(std::sync::Mutex::new(
+                flair_core::frecency::Frecency::in_memory(),
+            )),
+            crate::sources::flair_combo(&app.config),
+            flair_providers::macros::Texts::new(&app.i18n),
+        );
+        app.input = "> macros".into();
+        app.results = provider.list("");
+    }
+
+    #[test]
+    fn enter_on_a_macro_says_what_is_wrong_in_it() {
+        let mut app = app();
+        let id = add_macro(
+            &app,
+            "Ticket",
+            "let c = arg(\"client\");\nkey(\"alt+space\");\nkeys(\"tab\");",
+            None,
+        );
+        list_macros(&mut app);
+        press(
+            &mut app,
+            Key::Named(Named::Enter),
+            Code::Enter,
+            Modifiers::empty(),
+        );
+        let titles: Vec<&str> = app.rows().iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Ligne 2 : « alt+space » est le raccourci de Flair, il arrêterait la macro",
+                "Ligne 3 : keys() n'existe pas, voulez-vous dire key() ?"
+            ]
+        );
+        // Without an error: not run yet, its arguments are told.
+        let mut item = app
+            .macros
+            .store()
+            .expect("store")
+            .get(&id)
+            .cloned()
+            .expect("macro");
+        item.script = "paste(arg(\"client\"));".into();
+        let saved = app.macros.store().expect("store").update(item, |_, _, _| 0);
+        assert_eq!(saved, Ok(Some(0)));
+        let _ = app.run_macro(&id);
+        assert_eq!(app.rows()[0].title, app.i18n.t("macro-not-yet"));
+        assert_eq!(
+            app.rows()[0].subtitle.as_deref(),
+            Some("1 argument : client")
+        );
+    }
+
+    #[test]
+    fn a_macro_is_pinned_then_deleted_and_restored() {
+        let mut app = app();
+        let id = add_macro(&app, "Ticket", "key(\"tab\");", None);
+        list_macros(&mut app);
+        press(
+            &mut app,
+            Key::Character("f".into()),
+            Code::KeyF,
+            Modifiers::CTRL,
+        );
+        assert!(app.macros.store().expect("store").items()[0].pinned);
+        let delete = |app: &mut Flair| {
+            press(
+                app,
+                Key::Named(Named::Delete),
+                Code::Delete,
+                Modifiers::CTRL,
+            );
+        };
+        delete(&mut app);
+        // The field sends its unchanged text on `Delete`.
+        let _ = app.update(Message::InputChanged(app.input.clone()));
+        assert_eq!(
+            app.rows()[0].subtitle,
+            Some(app.i18n.t("macro-delete-again"))
+        );
+        assert_eq!(app.macros.store().expect("store").items().len(), 1);
+        delete(&mut app);
+        assert!(app.macros.store().expect("store").items().is_empty());
+        let _ = app.run_command("undo");
+        assert_eq!(app.macros.store().expect("store").items()[0].id, id);
+        assert_eq!(app.rows()[0].title, "Macro « Ticket » restaurée");
+    }
+
+    #[test]
+    fn a_snippet_cannot_take_the_keyword_of_a_macro() {
+        let mut app = app();
+        add_macro(&app, "Ticket", "key(\"tab\");", Some("!ticket"));
+        let _ = app.new_snippet();
+        type_in_text(&mut app, "x");
+        edit(&mut app, editor::Msg::Name("Mail".into()));
+        edit(&mut app, editor::Msg::Keyword("!Ticket".into()));
+        let message = "Mot-clé déjà utilisé par la macro « Ticket »";
+        save(&mut app);
+        assert!(app.snippets.store().expect("store").snippets().is_empty());
+        assert_eq!(editor(&app).footer.as_deref(), Some(message));
     }
 
     fn editor(app: &Flair) -> &editor::Editor {

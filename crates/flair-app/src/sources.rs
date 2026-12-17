@@ -11,15 +11,18 @@ use flair_core::frecency::Frecency;
 use flair_core::history::History;
 use flair_core::i18n::{I18n, Lang};
 use flair_core::lexicon;
+use flair_core::macros::keys::KeyCombo;
 use flair_core::result::SnippetMode;
 use flair_core::settings::Config;
 use flair_core::settings::config::SnippetAction;
+use flair_core::settings::hotkey::Hotkey;
 use flair_platform::paths::Paths;
 use flair_providers::Providers;
 use flair_providers::apps::{AppsProvider, Texts};
 use flair_providers::calc::currency::{Rates, SharedRates};
 use flair_providers::calc::{self, CalcProvider, Calculator};
 use flair_providers::files::{self, FilesProvider};
+use flair_providers::macros::{self, MacrosProvider, SharedMacros};
 use flair_providers::snippets::{self as snippets, SharedSnippets, SnippetsProvider};
 use flair_providers::system::{self, SystemProvider};
 use flair_providers::web::{self, Engine, WebProvider};
@@ -33,6 +36,8 @@ pub struct Sources {
     pub history: Arc<Mutex<History>>,
     /// The user's snippets, read at the first use.
     pub snippets: SharedSnippets,
+    /// The user's macros, read at the first use.
+    pub macros: SharedMacros,
     /// Snippets can be pasted into the window used before Flair (updated at
     /// each show).
     pub can_paste: Arc<AtomicBool>,
@@ -187,6 +192,13 @@ impl RatesStore {
     }
 }
 
+/// Flair's global shortcut, which no macro may press.
+pub fn flair_combo(config: &Config) -> Option<KeyCombo> {
+    Hotkey::parse(&config.hotkey)
+        .ok()
+        .and_then(|hotkey| KeyCombo::from_hotkey(&hotkey))
+}
+
 fn home() -> Option<std::path::PathBuf> {
     directories::BaseDirs::new().map(|b| b.home_dir().to_owned())
 }
@@ -295,6 +307,9 @@ impl Sources {
         let snippets = snippets::Snippets::new(flair_core::snippets::store::SnippetStore::new(
             paths.data_dir.join(flair_core::snippets::store::FILE_NAME),
         ));
+        let macros = macros::Macros::new(flair_core::macros::store::MacroStore::new(
+            paths.data_dir.join(flair_core::macros::store::FILE_NAME),
+        ));
         Self {
             apps,
             calc,
@@ -302,6 +317,7 @@ impl Sources {
             frecency,
             history,
             snippets,
+            macros,
             can_paste: Arc::default(),
             rates,
             lexicon_dir,
@@ -323,6 +339,9 @@ impl Sources {
         }
         if config.providers.snippets {
             sources.push(Arc::new(self.snippets_provider(config)));
+        }
+        if config.providers.macros {
+            sources.push(Arc::new(self.macros_provider(i18n, config)));
         }
         if config.providers.system {
             sources.push(Arc::new(SystemProvider::new(
@@ -361,6 +380,17 @@ impl Sources {
             Arc::clone(&self.frecency),
             primary,
             Arc::clone(&self.can_paste),
+        )
+    }
+
+    /// The macros as results.
+    pub fn macros_provider(&self, i18n: &I18n, config: &Config) -> MacrosProvider {
+        MacrosProvider::new(
+            Arc::clone(&self.macros),
+            Arc::clone(&self.snippets),
+            Arc::clone(&self.frecency),
+            flair_combo(config),
+            macros::Texts::new(i18n),
         )
     }
 
@@ -408,6 +438,9 @@ impl Sources {
         }
         // An import may have replaced them: read again at the next use.
         if let Some(mut store) = self.snippets.store() {
+            store.reload();
+        }
+        if let Some(mut store) = self.macros.store() {
             store.reload();
         }
     }

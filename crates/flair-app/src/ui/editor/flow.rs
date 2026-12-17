@@ -208,6 +208,20 @@ impl Flair {
         self.i18n.t_args(invalid.message_id(), &args)
     }
 
+    /// Keywords are unique among the snippets and the macros.
+    fn keyword_of_macro(&self, candidate: &Snippet) -> Result<(), Invalid> {
+        let keyword = candidate.keyword.as_deref().unwrap_or_default().trim();
+        let Some(mut store) = self.macros.store().filter(|_| !keyword.is_empty()) else {
+            return Ok(());
+        };
+        match flair_core::macros::with_keyword(store.items(), keyword) {
+            Some(other) => Err(Invalid::KeywordOfMacro {
+                name: other.name.clone(),
+            }),
+            None => Ok(()),
+        }
+    }
+
     /// What prevents saving, shown while typing; an empty name or text is
     /// only reported when saving.
     fn refresh_warning(&mut self) {
@@ -224,7 +238,8 @@ impl Flair {
         let result = match self.snippets.store() {
             Some(mut store) => flair_core::snippets::validate(&candidate, store.snippets()),
             None => Ok(()),
-        };
+        }
+        .and_then(|()| self.keyword_of_macro(&candidate));
         let mut notes: Vec<String> = result
             .err()
             .map(|invalid| self.invalid_message(&invalid))
@@ -679,7 +694,12 @@ impl Flair {
         };
         let candidate = e.candidate();
         let editing = e.original.is_some();
-        let outcome = {
+        // Checked before the store of the snippets is held: the search holds
+        // the one of the macros first.
+        let keyword = self.keyword_of_macro(&candidate);
+        let outcome = if let Err(invalid) = keyword {
+            Err(invalid)
+        } else {
             let Some(mut store) = self.snippets.store() else {
                 return Task::none();
             };

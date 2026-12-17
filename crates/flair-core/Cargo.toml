@@ -12,6 +12,7 @@ fluent-bundle.workspace = true
 minisign-verify.workspace = true
 nucleo-matcher.workspace = true
 semver.workspace = true
+rhai.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 zip.workspace = true

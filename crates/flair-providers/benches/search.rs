@@ -1,6 +1,7 @@
 //! Benchmarks of the hot paths: one keystroke must answer within 16 ms for
 //! apps and calculations, 50 ms for files (spec, section 3); 2 ms for 5 000
-//! snippets (`PROMPT_SNIPPET.md`, section 3.1).
+//! snippets (`PROMPT_SNIPPET.md`, section 3.1) and for 2 000 macros
+//! (`PROMPT-MACRO.md`, section 5.5).
 //!
 //! `cargo bench -p flair-providers`
 
@@ -127,5 +128,58 @@ fn snippets(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, calculator, files, apps, snippets);
+fn macros(c: &mut Criterion) {
+    use flair_core::Provider;
+    use flair_core::Query;
+    use flair_core::frecency::Frecency;
+    use flair_core::macros::Macro;
+    use flair_core::macros::store::MacroStore;
+    use flair_providers::macros::{Macros, MacrosProvider, Texts};
+    use std::sync::{Arc, Mutex};
+
+    let macros: Vec<Macro> = (0..2000)
+        .map(|i| Macro {
+            keyword: Some(format!("!m{i}")),
+            tags: vec![["travail", "perso", "mail"][i % 3].to_owned()],
+            ..Macro::new(
+                &format!("Nouveau ticket {i}"),
+                &format!(
+                    "// Ouvre le ticket {i} d'un client\nlet client = arg(\"client\");\n\
+                     launch(\"Firefox\");\nkey(\"ctrl+t\");\n\
+                     paste(`suivi.exemple.fr/new?client=${{url_encode(client)}}`);\n\
+                     key(\"enter\");\nwait(1500);\nfor i in 0..3 {{ key(\"tab\"); }}"
+                ),
+            )
+        })
+        .collect();
+    let shared = Macros::new(MacroStore::in_memory(macros));
+    let provider = MacrosProvider::new(
+        Arc::clone(&shared),
+        flair_providers::snippets::SharedSnippets::default(),
+        Arc::new(Mutex::new(Frecency::in_memory())),
+        None,
+        Texts::default(),
+    );
+    let cancel = CancellationToken::new();
+    let mut group = c.benchmark_group("macros_2000");
+    for input in ["tic", "ticket 42", "!m42", "#mail client", "zzz"] {
+        let query = Query::parse(input);
+        group.bench_function(input, |b| {
+            b.iter(|| provider.query(black_box(&query), &cancel))
+        });
+    }
+    // The first query after a change checks every script.
+    let query = Query::parse("tic");
+    let id = shared.store().unwrap().items()[0].id.clone();
+    group.sample_size(20);
+    group.bench_function("after a change", |b| {
+        b.iter(|| {
+            shared.store().unwrap().toggle_pin(&id);
+            provider.query(black_box(&query), &cancel)
+        })
+    });
+    group.finish();
+}
+
+criterion_group!(benches, calculator, files, apps, snippets, macros);
 criterion_main!(benches);

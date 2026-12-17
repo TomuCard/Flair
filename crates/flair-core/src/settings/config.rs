@@ -29,6 +29,7 @@ pub struct Config {
     pub resources: ResourcesConfig,
     pub providers: ProvidersConfig,
     pub snippets: SnippetsConfig,
+    pub macros: MacrosConfig,
     pub notifications: NotificationsConfig,
     pub update: UpdateConfig,
     pub web: Vec<WebEngine>,
@@ -53,6 +54,7 @@ impl Default for Config {
             resources: ResourcesConfig::default(),
             providers: ProvidersConfig::default(),
             snippets: SnippetsConfig::default(),
+            macros: MacrosConfig::default(),
             notifications: NotificationsConfig::default(),
             update: UpdateConfig::default(),
             web: WebEngine::defaults(),
@@ -246,6 +248,7 @@ pub struct ProvidersConfig {
     pub web: bool,
     pub system: bool,
     pub snippets: bool,
+    pub macros: bool,
 }
 
 impl Default for ProvidersConfig {
@@ -256,6 +259,7 @@ impl Default for ProvidersConfig {
             web: true,
             system: true,
             snippets: true,
+            macros: true,
         }
     }
 }
@@ -306,6 +310,41 @@ impl Default for SnippetsConfig {
             excluded_apps: ["keepassxc", "keepass", "1password", "bitwarden"]
                 .map(String::from)
                 .to_vec(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MacrosConfig {
+    /// Milliseconds between giving the focus back and the script.
+    pub start_delay: u32,
+    /// Milliseconds after each `key()` and between two repetitions.
+    pub key_delay: u32,
+    /// Milliseconds between two characters of `type_text()`.
+    pub type_delay: u32,
+    /// Seconds `launch()` and `open()` wait by default.
+    pub launch_timeout: u32,
+    /// Milliseconds after the window arrives.
+    pub launch_settle: u32,
+    /// Stops the running macro.
+    pub stop_key: String,
+    /// Milliseconds `launch()` waits when windows cannot be seen.
+    pub launch_blind_wait: u32,
+    pub restore_clipboard: bool,
+}
+
+impl Default for MacrosConfig {
+    fn default() -> Self {
+        Self {
+            start_delay: 50,
+            key_delay: 20,
+            type_delay: 5,
+            launch_timeout: 10,
+            launch_settle: 300,
+            stop_key: "Escape".into(),
+            launch_blind_wait: 2000,
+            restore_clipboard: true,
         }
     }
 }

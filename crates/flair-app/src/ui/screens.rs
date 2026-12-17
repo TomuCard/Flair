@@ -121,7 +121,7 @@ impl Flair {
         Task::batch([self.resize(), self.scroll_to(0.0)])
     }
 
-    fn message(&mut self, rows: Vec<ResultItem>) -> Task<Message> {
+    pub(super) fn message(&mut self, rows: Vec<ResultItem>) -> Task<Message> {
         self.set_screen(Some(Screen::Rows(rows)))
     }
 
@@ -308,6 +308,12 @@ impl Flair {
                 &[("count", &snippets.len().to_string())],
             ));
         }
+        if let Some(macros) = &archive.macros {
+            contents.push(ta(
+                "import-contents-macros",
+                &[("count", &macros.len().to_string())],
+            ));
+        }
         let mut rows = vec![
             row(
                 "import:replace",
@@ -391,6 +397,10 @@ impl Flair {
                     Some(name) => {
                         self.say(self.i18n.t_args("snippet-restored", &[("name", &name)]))
                     }
+                    None => self.say(self.i18n.t("undo-nothing")),
+                },
+                Some(Undo::Macro) => match self.undo_delete_macro() {
+                    Some(name) => self.say(self.i18n.t_args("macro-restored", &[("name", &name)])),
                     None => self.say(self.i18n.t("undo-nothing")),
                 },
                 Some(Undo::Setting(key, old)) => self.undo_setting(key, old),
@@ -495,6 +505,41 @@ impl Flair {
         }
     }
 
+    /// What an import added to the snippets and macros, and what it removed
+    /// from them.
+    fn merged_rows(&self, applied: &flair_core::archive::Applied) -> Vec<ResultItem> {
+        let merged = |id: &str, m: &flair_core::json_store::MergeSummary, hotkeys: usize| {
+            let dropped: Vec<String> = [
+                ("import-keywords-dropped", m.keywords_dropped),
+                ("import-hotkeys-dropped", hotkeys),
+            ]
+            .into_iter()
+            .filter(|(_, count)| *count > 0)
+            .map(|(id, count)| self.i18n.t_args(id, &[("count", &count.to_string())]))
+            .collect();
+            info(
+                self.i18n.t_args(
+                    id,
+                    &[
+                        ("added", &m.added.to_string()),
+                        ("renamed", &m.renamed.to_string()),
+                        ("identical", &m.identical.to_string()),
+                    ],
+                ),
+                (!dropped.is_empty()).then(|| dropped.join(" · ")),
+            )
+        };
+        let snippets = applied
+            .snippets
+            .iter()
+            .map(|m| merged("import-snippets-merged", m, 0));
+        let macros = applied
+            .macros
+            .iter()
+            .map(|m| merged("import-macros-merged", &m.summary, m.hotkeys_dropped));
+        snippets.chain(macros).collect()
+    }
+
     /// Writes `text` in the field (commands taking arguments).
     pub(super) fn fill(&mut self, text: String) -> Task<Message> {
         Task::batch([
@@ -512,6 +557,7 @@ impl Flair {
             portable: false,
             update_available: None,
             snippets: None,
+            macros: None,
             example: Some(&|name: &str| self.placeholder_example(name)),
         };
         f(&cx)
@@ -1118,19 +1164,7 @@ impl Flair {
                 }
                 self.reload_config();
                 let mut rows = vec![info(self.i18n.t("import-done"), None)];
-                if let Some(m) = applied.snippets {
-                    rows.push(info(
-                        self.i18n.t_args(
-                            "import-snippets-merged",
-                            &[
-                                ("added", &m.added.to_string()),
-                                ("renamed", &m.renamed.to_string()),
-                                ("identical", &m.identical.to_string()),
-                            ],
-                        ),
-                        None,
-                    ));
-                }
+                rows.extend(self.merged_rows(&applied));
                 rows.extend(applied.renamed.iter().map(|(from, to)| {
                     info(
                         self.i18n

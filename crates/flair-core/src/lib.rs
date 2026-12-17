@@ -5,6 +5,7 @@
 //! - [`rank`]: fuzzy matching and ranking bonuses; [`frecency`]: launch history;
 //! - [`favorites`]: the apps of the favorites bar;
 //! - [`snippets`]: saved texts pasted anywhere, and `snippets.json`;
+//! - [`macros`]: small scripts replayed from the list, and `macros.json`;
 //! - [`notice`]: problems told by a notification or a row;
 //! - [`provider`]: the [`Provider`](provider::Provider) trait every result source implements;
 //! - [`settings`]: the single settings registry and the TOML configuration;
@@ -17,7 +18,9 @@ pub mod favorites;
 pub mod frecency;
 pub mod history;
 pub mod i18n;
+pub mod json_store;
 pub mod lexicon;
+pub mod macros;
 pub mod notice;
 pub mod provider;
 pub mod query;

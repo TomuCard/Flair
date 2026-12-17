@@ -12,6 +12,7 @@
 //! data/frecency.json usage data
 //! data/favorites.json favorites bar
 //! data/snippets.json snippets (not in "settings only" files)
+//! data/macros.json   macros (idem)
 //! ```
 //!
 //! A `.flair` file is untrusted: only the paths above are read, any absolute
@@ -45,6 +46,7 @@ const HISTORY: &str = "history.json";
 const FRECENCY: &str = "frecency.json";
 const FAVORITES: &str = "favorites.json";
 const SNIPPETS: &str = crate::snippets::store::FILE_NAME;
+const MACROS: &str = crate::macros::store::FILE_NAME;
 
 /// Where the user files live (from `flair_platform::paths`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +97,7 @@ pub struct Contents {
     pub favorites: Option<usize>,
     /// Snippets.
     pub snippets: Option<usize>,
+    pub macros: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +158,8 @@ pub struct Archive {
     pub favorites: Option<String>,
     /// Valid snippets of the file (invalid ones are left out, with a warning).
     pub snippets: Option<Vec<crate::snippets::Snippet>>,
+    /// Valid macros of the file; a script that does not compile is kept.
+    pub macros: Option<Vec<crate::macros::Macro>>,
     pub warnings: Vec<Warning>,
 }
 
@@ -163,8 +168,8 @@ pub struct Archive {
 pub enum ImportMode {
     /// Configuration, themes, lexicons and data become those of the file.
     ReplaceAll,
-    /// Only add the themes, lexicons and snippets (merged, see
-    /// [`crate::snippets::store::merge`]); current settings are kept.
+    /// Only add the themes, lexicons, snippets and macros (merged, see
+    /// [`crate::json_store::merge`]); current settings are kept.
     AddThemesAndLexicons,
 }
 
@@ -264,6 +269,12 @@ pub fn export(
                 .map(|p| p.snippets.len());
             files.push((format!("data/{SNIPPETS}"), text.into_bytes()));
         }
+        if let Ok(text) = fs::read_to_string(layout.data_dir.join(MACROS)) {
+            contents.macros = crate::macros::store::parse(&text)
+                .ok()
+                .map(|p| p.items.len());
+            files.push((format!("data/{MACROS}"), text.into_bytes()));
+        }
     }
 
     let manifest = ArchiveManifest {
@@ -319,6 +330,7 @@ enum Slot {
     Frecency,
     Favorites,
     Snippets,
+    Macros,
     Unknown,
 }
 
@@ -341,6 +353,7 @@ fn slot(name: &str) -> Result<Slot, ArchiveError> {
         Some(("data", FRECENCY)) => Slot::Frecency,
         Some(("data", FAVORITES)) => Slot::Favorites,
         Some(("data", SNIPPETS)) => Slot::Snippets,
+        Some(("data", MACROS)) => Slot::Macros,
         _ => Slot::Unknown,
     })
 }
@@ -426,6 +439,23 @@ pub fn read(path: &Path, home: &Path) -> Result<Archive, ArchiveError> {
                 }
                 Err(e) => archive.warnings.push(invalid(e.to_string())),
             },
+            Slot::Macros => match crate::macros::store::parse(&text) {
+                Ok(parsed) if parsed.newer => {
+                    archive
+                        .warnings
+                        .push(invalid("written by a more recent Flair".into()));
+                }
+                Ok(parsed) => {
+                    if parsed.skipped > 0 {
+                        archive.warnings.push(invalid(format!(
+                            "{} invalid macro(s) ignored",
+                            parsed.skipped
+                        )));
+                    }
+                    archive.macros = Some(parsed.items);
+                }
+                Err(e) => archive.warnings.push(invalid(e.to_string())),
+            },
             Slot::History | Slot::Frecency | Slot::Favorites => {
                 if let Err(e) = serde_json::from_str::<serde_json::Value>(&text) {
                     archive.warnings.push(invalid(e.to_string()));
@@ -488,6 +518,8 @@ pub struct Applied {
     pub renamed: Vec<(String, String)>,
     /// Snippets merged into the current ones (adding import).
     pub snippets: Option<crate::snippets::store::MergeSummary>,
+    /// Macros merged into the current ones (adding import).
+    pub macros: Option<crate::macros::store::Merged>,
 }
 
 /// Writes through a temporary file then renames, so readers never see half a file.
@@ -510,6 +542,85 @@ fn free_name(dir: &Path, file: &str) -> String {
         .map(|n| format!("{stem}-{n}.toml"))
         .find(|candidate| !dir.join(candidate).exists())
         .unwrap_or_else(|| file.to_owned())
+}
+
+/// The text of a data file, `None` when there is none.
+fn current_data(layout: &Layout, name: &str) -> Result<Option<String>, ArchiveError> {
+    match fs::read_to_string(layout.data_dir.join(name)) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Merges the snippets, then the macros, into the current ones. Both are
+/// read and checked before anything is written. Keywords are unique among
+/// the two.
+fn add_saved(
+    archive: &Archive,
+    layout: &Layout,
+    applied: &mut Applied,
+) -> Result<(), ArchiveError> {
+    let damaged =
+        |name: &str, e: &dyn std::fmt::Display| ArchiveError::Invalid(format!("{name}: {e}"));
+    if archive.snippets.is_none() && archive.macros.is_none() {
+        return Ok(());
+    }
+    let snippets = match current_data(layout, SNIPPETS)? {
+        Some(text) => crate::snippets::store::parse(&text),
+        None => Ok(crate::snippets::store::Parsed::default()),
+    };
+    let macros = match current_data(layout, MACROS)? {
+        Some(text) => crate::macros::store::parse(&text).map(|p| (p.items, p.newer)),
+        None => Ok((Vec::new(), false)),
+    };
+    // A damaged file only matters to what is added to it.
+    let mut all_snippets = match (snippets, &archive.snippets) {
+        (Ok(p), Some(_)) if p.newer => return Err(ArchiveError::Newer),
+        (Ok(p), _) => p.snippets,
+        (Err(e), Some(_)) => return Err(damaged(SNIPPETS, &e)),
+        (Err(_), None) => Vec::new(),
+    };
+    let mut all_macros = match (macros, &archive.macros) {
+        (Ok((_, true)), Some(_)) => return Err(ArchiveError::Newer),
+        (Ok((items, _)), _) => items,
+        (Err(e), Some(_)) => return Err(damaged(MACROS, &e)),
+        (Err(_), None) => Vec::new(),
+    };
+    if let Some(incoming) = &archive.snippets {
+        let mut incoming = incoming.clone();
+        let mut dropped = 0;
+        for snippet in &mut incoming {
+            if let Some(keyword) = &snippet.keyword
+                && crate::macros::with_keyword(&all_macros, keyword).is_some()
+            {
+                snippet.keyword = None;
+                dropped += 1;
+            }
+        }
+        let (added, mut summary) = crate::snippets::store::merge(&all_snippets, incoming);
+        summary.keywords_dropped += dropped;
+        if summary.added > 0 {
+            all_snippets.extend(added);
+            let text = crate::snippets::store::serialize(&all_snippets);
+            write_atomic(&layout.data_dir.join(SNIPPETS), text.as_bytes())?;
+        }
+        applied.snippets = Some(summary);
+    }
+    if let Some(incoming) = &archive.macros {
+        let config = fs::read_to_string(&layout.config_file)
+            .map(|text| crate::settings::parse_config(&text).config)
+            .unwrap_or_default();
+        let taken = crate::macros::Taken::new(&config, &all_snippets);
+        let (added, merged) = crate::macros::store::merge(&all_macros, incoming.clone(), &taken);
+        if merged.summary.added > 0 {
+            all_macros.extend(added);
+            let text = crate::macros::store::serialize(&all_macros);
+            write_atomic(&layout.data_dir.join(MACROS), text.as_bytes())?;
+        }
+        applied.macros = Some(merged);
+    }
+    Ok(())
 }
 
 /// Applies a validated archive.
@@ -550,6 +661,10 @@ pub fn apply(
                 let text = crate::snippets::store::serialize(snippets);
                 write_atomic(&layout.data_dir.join(SNIPPETS), text.as_bytes())?;
             }
+            if let Some(macros) = &archive.macros {
+                let text = crate::macros::store::serialize(macros);
+                write_atomic(&layout.data_dir.join(MACROS), text.as_bytes())?;
+            }
         }
         ImportMode::AddThemesAndLexicons => {
             for (files, dir) in groups {
@@ -561,29 +676,7 @@ pub fn apply(
                     write_atomic(&dir.join(&target), text.as_bytes())?;
                 }
             }
-            if let Some(incoming) = &archive.snippets {
-                let file = layout.data_dir.join(SNIPPETS);
-                let current = match fs::read_to_string(&file) {
-                    Ok(text) => crate::snippets::store::parse(&text)
-                        .map_err(|e| ArchiveError::Invalid(format!("{SNIPPETS}: {e}")))?,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        crate::snippets::store::Parsed::default()
-                    }
-                    Err(e) => return Err(e.into()),
-                };
-                if current.newer {
-                    return Err(ArchiveError::Newer);
-                }
-                let (added, summary) =
-                    crate::snippets::store::merge(&current.snippets, incoming.clone());
-                if summary.added > 0 {
-                    let mut all = current.snippets;
-                    all.extend(added);
-                    let text = crate::snippets::store::serialize(&all);
-                    write_atomic(&file, text.as_bytes())?;
-                }
-                applied.snippets = Some(summary);
-            }
+            add_saved(archive, layout, &mut applied)?;
         }
     }
     Ok(applied)
@@ -727,6 +820,16 @@ mod tests {
                 crate::snippets::store::serialize(&snippets).as_bytes(),
             )
             .expect("snippets");
+            let macros = [crate::macros::Macro {
+                keyword: Some("!ticket".into()),
+                hotkey: crate::settings::hotkey::Hotkey::parse("Ctrl+Alt+T").ok(),
+                ..crate::macros::Macro::new("Nouveau ticket", "key(\"ctrl+t\");")
+            }];
+            write_atomic(
+                &self.layout.data_dir.join(MACROS),
+                crate::macros::store::serialize(&macros).as_bytes(),
+            )
+            .expect("macros");
         }
 
         fn origin() -> Origin {
@@ -747,7 +850,7 @@ mod tests {
                     files.push((format!("{prefix}/{name}"), fs::read(path).expect("read")));
                 }
             }
-            for file in [HISTORY, FRECENCY, FAVORITES, SNIPPETS] {
+            for file in [HISTORY, FRECENCY, FAVORITES, SNIPPETS, MACROS] {
                 if let Ok(data) = fs::read(self.layout.data_dir.join(file)) {
                     files.push((file.into(), data));
                 }
@@ -796,6 +899,7 @@ mod tests {
         assert!(manifest.contents.frecency);
         assert_eq!(manifest.contents.favorites, Some(2));
         assert_eq!(manifest.contents.snippets, Some(2));
+        assert_eq!(manifest.contents.macros, Some(1));
 
         // Same PC (same home): byte for byte identical, except `~` in roots.
         let target = Sandbox::new("dst");
@@ -1168,5 +1272,44 @@ mod tests {
         );
         let archive = read(&list[0].path, &s.layout.home).expect("readable");
         assert!(archive.config.is_some());
+    }
+
+    #[test]
+    fn macros_are_added_to_the_current_ones() {
+        let s = Sandbox::new("macros");
+        s.populate();
+        let file = s.root.join("macros.flair");
+        let macros = r#"{"format": 1, "macros": [
+            {"name": "Nouveau ticket", "script": "key(\"a\");", "keyword": ";adr", "hotkey": "Ctrl+Alt+T"},
+            {"name": "Incomplète", "script": "key("},
+            {"name": "", "script": "x"}
+        ]}"#;
+        let snippets = r#"{"format": 1, "snippets": [
+            {"name": "Ticket", "text": "x", "keyword": "!ticket"}
+        ]}"#;
+        raw_zip(
+            &file,
+            &[
+                ("manifest.json", &manifest_json(FORMAT, CONFIG_VERSION)),
+                ("data/macros.json", macros.as_bytes()),
+                ("data/snippets.json", snippets.as_bytes()),
+            ],
+        );
+        let archive = read(&file, &s.layout.home).expect("read");
+        assert_eq!(archive.macros.as_ref().map(Vec::len), Some(2));
+        assert_eq!(archive.warnings.len(), 1);
+        let applied = apply(&archive, &s.layout, ImportMode::AddThemesAndLexicons).expect("apply");
+        let merged = applied.macros.expect("macros");
+        assert_eq!((merged.summary.added, merged.summary.renamed), (2, 1));
+        assert_eq!(merged.hotkeys_dropped, 1);
+        // Keywords are unique among the snippets and the macros.
+        assert_eq!(merged.summary.keywords_dropped, 1);
+        assert_eq!(applied.snippets.map(|m| m.keywords_dropped), Some(1));
+        let all = crate::macros::store::read_file(&s.layout.data_dir.join(MACROS)).expect("file");
+        let names: Vec<&str> = all.items.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Nouveau ticket", "Nouveau ticket (2)", "Incomplète"]
+        );
     }
 }

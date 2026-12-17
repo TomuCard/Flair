@@ -46,7 +46,7 @@ svg_handle!(LOG_OUT, "../../../assets/ui-icons/log-out.svg");
 svg_handle!(TRASH, "../../../assets/ui-icons/trash-2.svg");
 svg_handle!(KEYBOARD, "../../../assets/ui-icons/keyboard.svg");
 
-// Icons a snippet can have (`SnippetIcon`).
+// Icons a snippet or a macro can have (`SnippetIcon`).
 svg_handle!(SNIPPET_FILE_TEXT, "../../../assets/ui-icons/file-text.svg");
 svg_handle!(SNIPPET_MAIL, "../../../assets/ui-icons/mail.svg");
 svg_handle!(SNIPPET_AT_SIGN, "../../../assets/ui-icons/at-sign.svg");
@@ -84,6 +84,9 @@ svg_handle!(SNIPPET_LANGUAGES, "../../../assets/ui-icons/languages.svg");
 svg_handle!(SNIPPET_RECEIPT, "../../../assets/ui-icons/receipt.svg");
 svg_handle!(SNIPPET_BUG, "../../../assets/ui-icons/bug.svg");
 svg_handle!(SNIPPET_BOOK_OPEN, "../../../assets/ui-icons/book-open.svg");
+svg_handle!(SNIPPET_ZAP, "../../../assets/ui-icons/zap.svg");
+svg_handle!(SNIPPET_PLAY, "../../../assets/ui-icons/play.svg");
+svg_handle!(SNIPPET_ROCKET, "../../../assets/ui-icons/rocket.svg");
 
 // Snippet editor.
 svg_handle!(ARROW_LEFT, "../../../assets/ui-icons/arrow-left.svg");
@@ -183,5 +186,8 @@ fn snippet_icon(icon: SnippetIcon) -> &'static LazyLock<svg::Handle> {
         SnippetIcon::Receipt => &SNIPPET_RECEIPT,
         SnippetIcon::Bug => &SNIPPET_BUG,
         SnippetIcon::BookOpen => &SNIPPET_BOOK_OPEN,
+        SnippetIcon::Zap => &SNIPPET_ZAP,
+        SnippetIcon::Play => &SNIPPET_PLAY,
+        SnippetIcon::Rocket => &SNIPPET_ROCKET,
     }
 }

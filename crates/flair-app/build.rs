@@ -25,6 +25,22 @@ fn main() {
         println!("cargo:rerun-if-env-changed={var}");
     }
     println!("cargo:rerun-if-changed=../../assets/icons");
+    // The commit shown in `> version`: built again after a commit or a
+    // checkout, not only when the sources of this crate change.
+    let git = std::path::Path::new("../../.git");
+    if git.join("HEAD").exists() {
+        let branch = std::fs::read_to_string(git.join("HEAD"))
+            .ok()
+            .and_then(|head| head.strip_prefix("ref: ").map(|r| r.trim().to_owned()));
+        // A missing file would make every build run this script again.
+        for file in ["HEAD".to_owned(), "packed-refs".to_owned()]
+            .into_iter()
+            .chain(branch)
+            .filter(|f| git.join(f).exists())
+        {
+            println!("cargo:rerun-if-changed=../../.git/{file}");
+        }
+    }
 
     let package = env::var("CARGO_PKG_VERSION").unwrap_or_default();
     let version = env::var("FLAIR_VERSION")

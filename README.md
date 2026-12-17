@@ -70,7 +70,7 @@ Des textes enregistrés une fois, retrouvés en quelques touches : on tape le no
 - **Fichier** : `snippets.json` dans le dossier de données, à côté de `favorites.json`, lu à la première utilisation (pas au démarrage) et écrit de façon atomique. Format versionné : `{"format": 1, "snippets": [{"name": "Adresse pro", "text": "…", "keyword": ";adr", "tags": ["travail"], "icon": "map-pin"}]}` ; `id`, `pinned`, `created` et `updated` sont ajoutés s'ils manquent. Un snippet invalide est ignoré (et signalé dans les logs, sans son texte), les autres restent. Un fichier d'un format plus récent n'est jamais écrasé : il est mis de côté en `snippets.json.newer` avant la première écriture.
 - **Règles** : nom obligatoire (100 caractères au plus), unique sans tenir compte de la casse ni des accents ; texte non vide, 65 535 caractères au plus ; mot-clé facultatif, 32 caractères au plus, sans espace, guillemet ni accent grave, unique, et jamais le début d'un autre mot-clé (`;a` et `;adr` ne peuvent pas coexister) ; 10 tags au plus, sans `#` ni virgule. Icônes : une trentaine d'icônes Lucide (`file-text` par défaut, `mail`, `map-pin`, `pen-line`, `house`…).
 - **Mise en forme** (`flair-core/src/snippets/markup.rs`, un petit analyseur, pas de moteur Markdown) : `**gras**`, `*italique*`, `++souligné++`, `~~barré~~`, `[texte](https://…)`, imbrications comprises (`**gras *et italique***`) ; `\*`, `\{`, `\\` écrivent le caractère. Un marqueur sans partenaire reste du texte (`2 * 3 * 4`, `C++`). Liens `http://`, `https://` et `mailto:` seulement (`javascript:` ou `file:` restent du texte). Les placeholders sont découpés d'abord et restent entiers : leur valeur est toujours du texte littéral, et un placeholder peut être dans l'adresse d'un lien (encodé pour l'URL, sauf avec `| raw`). Un snippet mis en forme est copié **à la fois** en HTML (`<b>`, `<i>`, `<u>`, `<s>`, `<a>`, texte échappé, `<br>`) et en texte brut (marqueurs retirés, un lien devient `texte (adresse)`) : l'application cible prend ce qu'elle sait lire (Word, LibreOffice, Gmail lisent le HTML). Sans mise en forme, ou avec `Alt+Entrée`, texte brut seulement. Presse-papier : `arboard`, une seule instance sur un thread dédié démarré à la première copie (sous X11, le texte copié n'existe que tant que son propriétaire répond ; sous Wayland, celui de XWayland).
-- **Éditeur** (`> snippet nouveau`, la ligne « Créer un snippet » en tête de `> snippets`, `Ctrl+E` pour modifier, `Ctrl+D` pour dupliquer) : il remplace la barre et la liste, à hauteur fixe. Le texte à gauche, édité sous sa forme source et surligné (marqueurs en texte discret, gras en semi-gras ; souligné et barré n'ont que leurs marqueurs, le champ de texte d'Iced ne sait dessiner que couleur et police), avec sa barre : `Ctrl+B` gras, `Ctrl+I` italique, `Ctrl+U` souligné, `Ctrl+Maj+X` barré (la sélection, ou une paire de marqueurs au curseur ; à nouveau pour retirer), `Ctrl+K` lien (une adresse sélectionnée donne `[adresse](adresse)`, un texte `[texte]()` curseur entre les parenthèses), `Ctrl+Espace` retire la mise en forme de la sélection (placeholders gardés), `Ctrl+Z` / `Ctrl+Maj+Z` annulent et rétablissent (100 états, frappe regroupée par mot ; le champ de texte d'Iced n'a pas d'annulation). Touches logiques : en AZERTY comme en QWERTY. À droite : nom et icône (une grille de 30 icônes, `Alt+↓` ou le chevron, filtrable par nom français ou anglais), mot-clé (vérifié à la frappe), tags (pastilles ; une liste floue des tags existants et « Créer le tag » en tapant, `Retour arrière` dans le champ vide retire le dernier). `Tab` passe d'un champ à l'autre. `Ctrl+Entrée` enregistre : en cas d'erreur, le pied la dit et le focus va au champ ; sinon retour à la liste d'où on venait, le snippet sélectionné. `Échap` ferme ce qui est ouvert, puis revient ; avec des modifications, il en faut un second. Le brouillon survit au masquage de Flair (et à la libération de la mémoire). Renommer un snippet met à jour les `{snippet name="…"}` des autres dans la même écriture. Toutes les dimensions sont dans `design.rs`.
+- **Éditeur** (`> snippet nouveau`, la ligne « Créer un snippet » en tête de `> snippets`, `Ctrl+E` pour modifier, `Ctrl+D` pour dupliquer) : il remplace la barre et la liste, à hauteur fixe. Le texte à gauche, édité sous sa forme source et surligné (marqueurs en texte discret, gras en semi-gras ; souligné et barré n'ont que leurs marqueurs, le champ de texte d'Iced ne sait dessiner que couleur et police), avec sa barre : `Ctrl+B` gras, `Ctrl+I` italique, `Ctrl+U` souligné, `Ctrl+Maj+X` barré (la sélection, ou une paire de marqueurs au curseur ; à nouveau pour retirer), `Ctrl+K` lien (une adresse sélectionnée donne `[adresse](adresse)`, un texte `[texte]()` curseur entre les parenthèses), `Ctrl+Espace` retire la mise en forme de la sélection (placeholders gardés), `Ctrl+Z` / `Ctrl+Maj+Z` annulent et rétablissent (100 états, frappe regroupée par mot ; le champ de texte d'Iced n'a pas d'annulation). Touches logiques : en AZERTY comme en QWERTY. À droite : nom et icône (une grille de 33 icônes, `Alt+↓` ou le chevron, filtrable par nom français ou anglais), mot-clé (vérifié à la frappe), tags (pastilles ; une liste floue des tags existants et « Créer le tag » en tapant, `Retour arrière` dans le champ vide retire le dernier). `Tab` passe d'un champ à l'autre. `Ctrl+Entrée` enregistre : en cas d'erreur, le pied la dit et le focus va au champ ; sinon retour à la liste d'où on venait, le snippet sélectionné. `Échap` ferme ce qui est ouvert, puis revient ; avec des modifications, il en faut un second. Le brouillon survit au masquage de Flair (et à la libération de la mémoire). Renommer un snippet met à jour les `{snippet name="…"}` des autres dans la même écriture. Toutes les dimensions sont dans `design.rs`.
 - **Placeholders dynamiques** (analyse : `flair-core/src/snippets/placeholder.rs` ; évaluation : `flair-providers/src/snippets/expand.rs`) : `{date}`, `{clipboard | trim}`, `{argument name="client"}`… évalués à l'utilisation, hors du thread de l'interface, dans cet ordre : snippets cités (mise en forme comprise), puis chaque placeholder dans l'ordre du texte, puis le rendu. La valeur d'un placeholder est toujours du texte littéral (un `{clipboard}` qui contient `**` ne met rien en gras) ; dans l'adresse d'un lien, elle est encodée pour une URL, sauf avec `raw`. Un placeholder invalide reste tel qu'il est écrit. Le presse-papier n'est lu que si le snippet en a besoin, et tronqué au-delà de 1 Mo. Aucun placeholder n'exécute de commande, ne lit de fichier ni n'accède au réseau. Avec des `{argument}`, la ligne du champ montre le snippet et jusqu'à 3 petits champs, la liste dessous l'aperçu du texte (ou les choix d'un argument à `options`) ; `Tab` change de champ, `Entrée` colle (un argument obligatoire vide garde l'écran, en `accent`), `Échap` revient. Dans l'éditeur : placeholders valides en `accent`, sélecteur `{}` (`Ctrl+Maj+P`, ou en tapant `{` : `Entrée` insère la forme simple, `Tab` celle avec ses options, la valeur sélectionnée), avertissements sous les champs (placeholders non reconnus, `{cursor}` en trop, snippet cité introuvable). Le guide (`> aide snippets`, ou « Guide des snippets » dans l'éditeur) a une ligne par placeholder ; `Entrée` donne sa syntaxe et un exemple calculé. Tableau généré depuis le catalogue (`flair-core/src/snippets/catalog.rs`) ; 173 cas de test dans `crates/flair-providers/tests/placeholders.toml`, horloge fixe :
 
 <!-- placeholders:start -->
@@ -109,8 +109,63 @@ Après |, sur tous les placeholders, appliqués de gauche à droite.
   - *Limites* : pas sous Wayland, ni dans xterm, ni dans une application lancée en administrateur, ni avec un clavier tactile ou une saisie chinoise ou japonaise. Sous Windows, un clic n'est remarqué qu'à la touche suivante (observer la souris réveillerait Flair à chaque mouvement). Un antivirus peut se méfier d'un programme qui observe le clavier.
 - **Classement** : le nom compte le plus (lettres trouvées surlignées), puis le mot-clé et les tags ; un mot du texte classe le snippet sous tout nom qui correspond, donc jamais devant une application au nom exact. Un mot-clé tapé exactement met son snippet en premier. Chaque utilisation compte dans la frecency (`snippet:<id>`). Moins de 2 ms pour 5 000 snippets (`cargo bench -p flair-providers -- snippets_5000`).
 - **Touches** : `Entrée` colle, `Ctrl+Entrée` copie (l'inverse avec `snippets.primary_action = "copy"`), `Alt+Entrée` colle sans mise en forme, `Ctrl+C` copie, `Ctrl+E` modifie, `Ctrl+D` duplique, `Ctrl+F` épingle ou désépingle, `Ctrl+Suppr` deux fois supprime (`> annuler` juste après le restaure). Le groupe « Snippets » de `> raccourcis` les rappelle.
-- **`.flair`** : `data/snippets.json` fait partie de l'export **Tout**, pas de « Réglages seulement », qui sert à partager (les snippets contiennent souvent des adresses ou des numéros). « Tout remplacer » remplace les snippets ; « Ajouter les thèmes, lexiques et snippets » les fusionne : un snippet identique (même nom, même texte) est ignoré, un même nom avec un autre texte devient `Nom (2)`, un mot-clé déjà pris est retiré.
+- **`.flair`** : `data/snippets.json` fait partie de l'export **Tout**, pas de « Réglages seulement », qui sert à partager (les snippets contiennent souvent des adresses ou des numéros). « Tout remplacer » remplace les snippets ; « Ajouter les thèmes, lexiques, snippets et macros » les fusionne : un snippet identique (même nom, même texte) est ignoré, un même nom avec un autre texte devient `Nom (2)`, un mot-clé déjà pris, par un snippet ou une macro, est retiré.
 - **Vie privée** : jamais de texte de snippet dans les logs, seulement des identifiants, des nombres et des tailles.
+
+## Macros
+
+Des petits scripts qui pressent des touches, collent, lancent des applications. **En cours de développement** : cette version les lit, les trouve et les vérifie, mais ne les joue pas encore ; `Entrée` montre ce que la vérification a trouvé. Cahier des charges : [`PROMPT-MACRO.md`](PROMPT-MACRO.md).
+
+On les trouve comme les snippets : nom, mot-clé (`!ticket`), tag (`#travail`, qui garde les snippets et les macros) ou mot de la description, la première ligne de commentaire du script. `> macros` les liste toutes ; `Ctrl+F` épingle, `Ctrl+Suppr` deux fois supprime, `> annuler` restaure. Une macro dont le script a une erreur le dit dans sa ligne (« Erreur ligne 4 »).
+
+```rhai
+// Ouvre un ticket pour un client
+let client = arg("client");
+launch("Firefox");
+key("ctrl+t");
+paste(`suivi.exemple.fr/new?client=${url_encode(client)}`);
+key("enter");
+```
+
+- **Fichier** : `macros.json` dans le dossier de données, mêmes règles que `snippets.json`. Format : `{"format": 1, "macros": [{"name": "Nouveau ticket", "script": "key(\"ctrl+t\");", "keyword": "!ticket", "tags": ["travail"], "icon": "zap", "hotkey": "Ctrl+Alt+T"}]}`. Un mot-clé est unique parmi les snippets et les macros. Un script qui a une erreur est gardé.
+- **Langage** : [Rhai](https://rhai.rs) (variables, `if`, boucles, fonctions, `try`, chaînes interpolées), sans `eval` ni `import` : un script ne lit aucun fichier et n'accède pas au réseau. Les macros ajoutent environ 2 Mo au binaire Windows et 2,4 Mo au binaire Linux.
+- **Vérification** (`flair-core/src/macros/check.rs`) : sans rien lancer, elle donne la ligne et un message traduit. Erreurs : syntaxe, variable non déclarée, mauvais nombre ou type de valeurs, touche inconnue, raccourci de Flair, plus de 3 arguments (ceux des snippets collés compris). Avertissements : fonction, application ou snippet introuvable. Les scripts sont vérifiés une fois après chaque changement, pas à chaque touche.
+- **Vitesse** : 1 ms au plus pour 2 000 macros, 15 ms pour la première recherche après un changement (`cargo bench -p flair-providers -- macros_2000`).
+- **`.flair`** : `data/macros.json` fait partie de l'export **Tout**, pas de « Réglages seulement ». « Ajouter » fusionne avec les règles des snippets et retire un raccourci déjà pris. Une macro est un script, importé sans vérification particulière : n'importez que des fichiers dont vous connaissez l'origine.
+- **Vie privée** : ni script, ni nom, ni mot-clé dans les logs, seulement des identifiants, des lignes et des nombres.
+
+Fonctions (tableau généré depuis `flair-core/src/macros/catalog.rs`) :
+
+<!-- macro-functions:start -->
+| Fonction | Effet | Exemple |
+|---|---|---|
+| `key(combo)`, `key(combo, n)` | Appuie sur une combinaison de touches, n fois (1 à 100) | `key("ctrl+shift+t");` |
+| `paste(text)` | Colle un texte brut | `` paste(`Bonjour ${arg("nom")},`); `` |
+| `paste_snippet(name)` | Colle un snippet, mise en forme comprise, placeholders évalués | `paste_snippet("Signature");` |
+| `type_text(text)` | Tape un texte caractère par caractère, là où coller est refusé | `type_text("Pâte à crêpes — 3 €");` |
+| `wait(ms)` | Attend un nombre de millisecondes (10 ms à 5 min) | `wait(1500);` |
+| `launch(app)`, `launch(app, s)` | Lance une application par son nom et attend sa fenêtre, au plus s secondes (0 : sans attendre) ; arrête la macro si elle n'arrive pas, sauf dans un try | `launch("Firefox", 5);` |
+| `open(target)` | Ouvre une adresse, un fichier ou un dossier avec l'application par défaut | `open("~/Documents/devis.ods");` |
+| `focus(app)` | Met au premier plan une fenêtre de l'application ; false s'il n'y en a pas | `if !focus("Spotify") { launch("Spotify"); }` |
+| `wait_window(app, s)` | Attend au plus s secondes que la fenêtre active soit à l'application ; false sinon | `if !wait_window("Teams", 5) { stop("Teams absent"); }` |
+| `set_clipboard(text)` | Met un texte dans le presse-papier, sans le coller | `set_clipboard(uuid());` |
+| `stop()`, `stop(message)` | Termine la macro ; avec un message, Flair le notifie | `stop("Rien à coller");` |
+| `active_app()` | Le nom de l'application de la fenêtre active, vide s'il est inconnu | `if active_app() == "Firefox" { key("ctrl+t"); }` |
+| `active_title()` | Le titre de la fenêtre active | `if active_title().contains("Gmail") { key("c"); }` |
+| `clipboard()` | Le texte du presse-papier à cet instant, vide s'il n'y en a pas | `for line in clipboard().split("\n") { paste(line); }` |
+| `os()` | Le système : windows ou linux | `if os() == "windows" { key("super+e"); }` |
+| `can_send_keys()` | false quand Flair ne peut pas envoyer de touches (Wayland sans autorisation) | `if !can_send_keys() { stop("Clavier refusé"); }` |
+| `date(format)`, `date(format, offset)` | La date et l'heure, avec les formats et décalages du placeholder date des snippets | `paste(date("yyyy-MM-dd", "+1d"));` |
+| `hour()` | L'heure, de 0 à 23 | `if hour() < 18 { paste("Bonjour"); }` |
+| `minute()` | Les minutes, de 0 à 59 | `if minute() == 0 { paste("pile"); }` |
+| `weekday()` | Le jour de la semaine : 1 pour lundi, 7 pour dimanche | `if weekday() > 5 { stop("Bon week-end"); }` |
+| `uuid()` | Un identifiant unique (UUID v4) | `paste(uuid());` |
+| `calc(expression)` | Le résultat de la calculatrice de Flair, vide s'il n'y en a pas | `paste(calc("15% de 240"));` |
+| `snippet(name)` | Le texte brut d'un snippet, placeholders évalués | `set_clipboard(snippet("Adresse pro"));` |
+| `expand(text)` | Évalue les placeholders de snippet d'un texte | `paste(expand("{date format=\"d MMMM\"}"));` |
+| `url_encode(text)` | Encode un texte pour une adresse web | `` open(`https://exemple.fr/?q=${url_encode(clipboard())}`); `` |
+| `arg(name)`, `arg(name, default)`, `arg(name, options)` | Une valeur demandée avant de jouer la macro, avec une valeur par défaut ou une liste de choix ; 3 au plus | `paste(arg("ton", ["poli", "neutre"]));` |
+<!-- macro-functions:end -->
 
 ## Installer
 
@@ -277,7 +332,7 @@ Chaque push sur `main` dont les tests passent publie une pré-version `X.Y.Z-bet
 
 ## Exporter et importer : fichiers `.flair`
 
-Un `.flair` est une archive ZIP de fichiers texte : `manifest.json`, `config.toml`, `themes/*.toml`, `lexicon/*.toml`, `data/history.json`, `data/frecency.json`, `data/favorites.json`, `data/snippets.json` (sauf dans « Réglages seulement »). Jamais l'index, le cache d'icônes, les logs ni du code. Les chemins du dossier personnel sont écrits `~` pour rester valables sur un autre PC (Windows ↔ Linux).
+Un `.flair` est une archive ZIP de fichiers texte : `manifest.json`, `config.toml`, `themes/*.toml`, `lexicon/*.toml`, `data/history.json`, `data/frecency.json`, `data/favorites.json`, `data/snippets.json`, `data/macros.json` (sauf ces deux derniers dans « Réglages seulement »). Jamais l'index, le cache d'icônes ni les logs ; le seul code est celui des [macros](#macros). Les chemins du dossier personnel sont écrits `~` pour rester valables sur un autre PC (Windows ↔ Linux).
 
 Un `.flair` n'est pas fiable par défaut : seuls les chemins attendus sont lus, un chemin absolu ou avec `..` fait refuser toute l'archive, la taille est limitée (10 Mo par fichier, 50 Mo au total une fois décompressé), chaque fichier est validé comme s'il était écrit à la main, et **rien n'est écrit avant que toute l'archive soit lue et vérifiée**. Un fichier d'une version plus récente est refusé ; un fichier plus ancien passe par les migrations.
 
@@ -365,8 +420,8 @@ La CI (GitHub Actions, `.github/workflows/ci.yml`) lance `fmt`, `clippy`, `test`
 ```
 crates/
 ├── flair-core/       types, trait Provider, registre des réglages, config, thèmes, i18n,
-│                     snippets et snippets.json (sans UI)
-├── flair-providers/  sources de résultats : applications, calculatrice, fichiers, web, système, snippets
+│                     snippets, macros et leurs fichiers (sans UI)
+├── flair-providers/  sources de résultats : applications, calculatrice, fichiers, web, système, snippets, macros
 ├── flair-platform/   code propre à l'OS : chemins, raccourci global, icône de notification, IPC,
 │                     démarrage auto, mémoire, écran sous la souris (seul crate avec `unsafe`)
 └── flair-app/        binaire `flair` : interface Iced, logs, lancement
@@ -436,6 +491,7 @@ Réglages (table générée depuis le registre, `UPDATE_README=1 cargo test -p f
 | `providers.web` | `true` | Mots-clés de recherche web |
 | `providers.system` | `true` | Verrouiller, éteindre, redémarrer… |
 | `providers.snippets` | `true` | Rechercher dans les snippets |
+| `providers.macros` | `true` | Rechercher dans les macros |
 | `snippets.primary_action` | `"paste"` | Ce que fait Entrée sur un snippet : coller ou copier (copier sous Wayland) (paste \| copy) |
 | `snippets.restore_clipboard` | `true` | Remettre l'ancien texte du presse-papier après un collage |
 | `snippets.paste_delay` | `50` | Millisecondes entre le retour du focus et Ctrl+V (0 à 1000) |
@@ -443,6 +499,14 @@ Réglages (table générée depuis le registre, `UPDATE_README=1 cargo test -p f
 | `snippets.expansion_mode` | `"immediate"` | Dès le mot-clé tapé, ou après un délimiteur (gardé ou retiré) (immediate \| after_delimiter \| after_delimiter_discard) |
 | `snippets.expand_within_words` | `false` | Déclencher aussi un mot-clé au milieu d'un mot |
 | `snippets.excluded_apps` | `["keepassxc", "keepass", "1password", "bitwarden"]` | Pas d'expansion dans ces applications (processus ou WM_CLASS) |
+| `macros.start_delay` | `50` | Millisecondes entre le retour du focus et le début du script (0 à 1000) |
+| `macros.key_delay` | `20` | Millisecondes après chaque key() et entre deux répétitions (0 à 1000) |
+| `macros.type_delay` | `5` | Millisecondes entre deux caractères de type_text() (0 à 200) |
+| `macros.launch_timeout` | `10` | Secondes d'attente par défaut de launch() et open() (1 à 60) |
+| `macros.launch_settle` | `300` | Millisecondes après l'arrivée de la fenêtre, avant la suite (0 à 5000) |
+| `macros.stop_key` | `"Escape"` | Touche qui arrête la macro en cours (Escape, Pause, Ctrl+Escape…) |
+| `macros.launch_blind_wait` | `2000` | Millisecondes d'attente de launch() quand Flair ne voit pas les fenêtres (Wayland sans l'extension) (0 à 60000) |
+| `macros.restore_clipboard` | `true` | Remettre le texte du presse-papier après la macro |
 | `notifications.enabled` | `true` | Notifier les problèmes quand Flair est caché |
 | `update.channel` | `"stable"` | beta : pré-versions, à chaque nouveauté ; stable : versions taguées (beta \| stable) |
 | `update.auto_check` | `true` | Vérifier au plus une fois par jour, à l'ouverture de Flair |

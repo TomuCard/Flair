@@ -94,6 +94,22 @@ impl AppsProvider {
         self.len() == 0
     }
 
+    /// Whether an application has this id, or this name in one of its
+    /// languages (case and accents ignored). True while none is indexed:
+    /// nothing can be said yet.
+    pub fn knows(&self, name: &str) -> bool {
+        let (Ok(texts), Ok(index)) = (self.shared.texts.read(), self.shared.index.read()) else {
+            return true;
+        };
+        index.entries.is_empty()
+            || index.entries.iter().any(|e| {
+                e.app.id == name
+                    || std::iter::once(e.app.title(&texts.lang))
+                        .chain(e.alternatives.iter().map(String::as_str))
+                        .any(|n| flair_core::snippets::same_name(n, name))
+            })
+    }
+
     /// Time since the last completed scan, if any.
     pub fn age(&self) -> Option<Duration> {
         self.shared
@@ -525,6 +541,16 @@ mod tests {
             r[0].secondary_action(),
             Some(Action::LaunchAsAdmin { .. })
         ));
+    }
+
+    #[test]
+    fn names_are_known_in_every_language_and_by_id() {
+        let p = provider(sample(), "fr", Frecency::in_memory());
+        for name in ["Firefox", "firefox", "fichiers", "Files"] {
+            assert!(p.knows(name), "{name}");
+        }
+        assert!(!p.knows("Inexistant"));
+        assert!(provider(vec![], "fr", Frecency::in_memory()).knows("Inexistant"));
     }
 
     #[test]

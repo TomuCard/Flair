@@ -11,13 +11,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use flair_core::frecency::Frecency;
-use flair_core::rank::{Match, PENALTY_ALTERNATIVE, Prepared, Ranker, fold_text};
 use flair_core::result::{BuiltinIcon, SnippetMode};
 use flair_core::snippets::store::SnippetStore;
 use flair_core::snippets::{Snippet, markup};
 use flair_core::{
     Action, CancellationToken, IconSource, Provider, ProviderKind, Query, ResultItem,
 };
+
+use crate::saved::{self, Folded, MAX_LIST_ROWS, MAX_ROWS, Parsed, Search, cut, list_score, parse};
+#[cfg(test)]
+use crate::saved::{EXACT_KEYWORD_SCORE, SUBTITLE_CHARS, now};
 
 /// The snippets, shared by the search and the interface (pin, delete…),
 /// with the folded forms the search compares, rebuilt after each change.
@@ -51,47 +54,16 @@ struct Index {
     entries: Vec<Folded>,
 }
 
-#[derive(Debug)]
-struct Folded {
-    /// Name, then keyword and tags: a query char missing from one of them
-    /// cannot match it.
-    names: Vec<String>,
-    /// The whole text, its spaces and line breaks made single spaces.
-    text: String,
-}
-
-impl Folded {
-    fn new(s: &Snippet) -> Self {
-        let names = std::iter::once(&s.name)
-            .chain(&s.keyword)
-            .chain(&s.tags)
-            .map(|n| fold_text(n))
-            .collect();
-        // What is pasted is searched, without the formatting markers.
-        let plain = markup::plain(&markup::parse(&s.text), &markup::keep);
-        let text = fold_text(&plain)
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        Self { names, text }
-    }
+fn folded(snippet: &Snippet) -> Folded {
+    // What is pasted is searched, without the formatting markers.
+    Folded::new(
+        snippet,
+        &markup::plain(&markup::parse(&snippet.text), &markup::keep),
+    )
 }
 
 /// Prefix of result ids (`snippet:<uuid>`), also used by the frecency.
 pub const ID_PREFIX: &str = "snippet:";
-
-/// Score of a snippet found by its text (every query word is in it): below
-/// any match of a name, so a word of the text never puts a snippet before an
-/// application whose name matches.
-const TEXT_SCORE: f32 = 0.5;
-/// Rows built for one query: the merged list keeps far fewer.
-const MAX_ROWS: usize = 50;
-/// Rows of `> snippets` (scrolled list).
-const MAX_LIST_ROWS: usize = 500;
-/// A keyword typed exactly puts its snippet first.
-const EXACT_KEYWORD_SCORE: f32 = 100.0;
-/// Characters of the text shown under the name.
-const SUBTITLE_CHARS: usize = 80;
 
 /// The snippet id behind a result id.
 pub fn snippet_id(result_id: &str) -> Option<&str> {
@@ -153,109 +125,6 @@ pub struct SnippetsProvider {
     can_paste: Arc<AtomicBool>,
 }
 
-/// A query split into its `#tags` and its text, prepared once.
-struct Parsed {
-    tags: Vec<String>,
-    text: String,
-    prepared: Prepared,
-    /// Folded words, searched in the text.
-    words: Vec<String>,
-    /// Folded chars of the text, all needed for a name to match.
-    chars: Vec<char>,
-}
-
-fn parse(text: &str) -> Parsed {
-    let mut tags = Vec::new();
-    let mut words = Vec::new();
-    for word in text.split_whitespace() {
-        match word.strip_prefix('#') {
-            Some(tag) if !tag.is_empty() => tags.push(tag.to_lowercase()),
-            _ => words.push(word),
-        }
-    }
-    let text = words.join(" ");
-    let words: Vec<String> = words.iter().map(|w| fold_text(w)).collect();
-    let mut chars: Vec<char> = words.iter().flat_map(|w| w.chars()).collect();
-    chars.sort_unstable();
-    chars.dedup();
-    Parsed {
-        tags,
-        prepared: Prepared::new(&text),
-        text,
-        words,
-        chars,
-    }
-}
-
-impl Parsed {
-    /// Best match of a snippet: its name (highlighted), keyword and tags
-    /// (small penalty), or else its text, where every word must appear (low
-    /// score). A keyword typed exactly wins over everything.
-    fn best_match(&self, ranker: &mut Ranker, snippet: &Snippet, folded: &Folded) -> Option<Match> {
-        if snippet
-            .keyword
-            .as_deref()
-            .is_some_and(|k| k.to_lowercase() == self.text.to_lowercase())
-        {
-            return Some(Match {
-                score: EXACT_KEYWORD_SCORE,
-                indices: Vec::new(),
-            });
-        }
-        // The name (highlighted), then the keyword and tags (small penalty),
-        // as `Ranker::match_names`. Cheap test first: the fuzzy matcher only
-        // runs on a field holding every char of the query.
-        let mut best: Option<Match> = None;
-        let fields = std::iter::once(&snippet.name)
-            .chain(&snippet.keyword)
-            .chain(&snippet.tags);
-        for (i, (field, folded)) in fields.zip(&folded.names).enumerate() {
-            if !self.chars.iter().all(|c| folded.contains(*c)) {
-                continue;
-            }
-            let Some(mut m) = ranker.match_text(&self.prepared, field) else {
-                continue;
-            };
-            if i > 0 {
-                m = Match {
-                    score: m.score - PENALTY_ALTERNATIVE,
-                    indices: Vec::new(),
-                };
-            }
-            if best.as_ref().is_none_or(|b| m.score > b.score) {
-                best = Some(m);
-            }
-        }
-        if best.is_some() {
-            return best;
-        }
-        self.words
-            .iter()
-            .all(|w| folded.text.contains(w.as_str()))
-            .then(|| Match {
-                score: TEXT_SCORE,
-                indices: Vec::new(),
-            })
-    }
-}
-
-/// Every `#tag` of the query begins a tag of the snippet (`#trav` keeps
-/// `travail`).
-fn has_tags(snippet: &Snippet, tags: &[String]) -> bool {
-    tags.iter().all(|wanted| {
-        snippet
-            .tags
-            .iter()
-            .any(|t| t.to_lowercase().starts_with(wanted.as_str()))
-    })
-}
-
-fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
 /// The first non-empty line of the text, formatting markers removed,
 /// placeholders as typed, cut at a word end.
 fn preview(text: &str) -> String {
@@ -264,17 +133,7 @@ fn preview(text: &str) -> String {
         .map(str::trim)
         .find(|l| !l.is_empty())
         .unwrap_or_default();
-    let line = markup::plain(&markup::parse(line), &markup::keep);
-    let line = line.trim();
-    if line.chars().count() <= SUBTITLE_CHARS {
-        return line.to_owned();
-    }
-    let cut: String = line.chars().take(SUBTITLE_CHARS).collect();
-    let cut = match cut.rfind(char::is_whitespace) {
-        Some(space) if space > SUBTITLE_CHARS / 2 => &cut[..space],
-        _ => cut.as_str(),
-    };
-    format!("{}…", cut.trim_end())
+    cut(&markup::plain(&markup::parse(line), &markup::keep))
 }
 
 impl SnippetsProvider {
@@ -299,70 +158,30 @@ impl SnippetsProvider {
         }
     }
 
-    /// Scores the snippets kept by `keep` (with their store index), best
-    /// first, at most `max`, then builds their rows. Locks the store, then
-    /// the index.
+    /// The rows of the matching snippets, best first, at most `max`. Locks
+    /// the store, then the index.
     fn search(
         &self,
         parsed: &Parsed,
         max: usize,
         cancel: Option<&CancellationToken>,
-        score: impl Fn(&Snippet, Option<Match>, f32) -> Option<(f32, Vec<u32>)>,
+        score: impl Fn(&Snippet, f32, f32) -> f32,
     ) -> Option<Vec<ResultItem>> {
         let mut store = self.snippets.store.lock().ok()?;
         let generation = store.generation();
         let snippets = store.snippets();
         let mut index = self.snippets.index.lock().ok()?;
         if index.generation != Some(generation) {
-            index.entries = snippets.iter().map(Folded::new).collect();
+            index.entries = snippets.iter().map(folded).collect();
             index.generation = Some(generation);
         }
-        let frecency = self.frecency.lock().ok();
-        let now = now();
-        let mut ranker = Ranker::new();
-        let mut id = String::new();
-        let mut scored: Vec<(f32, usize, Vec<u32>)> = Vec::new();
-        for (i, (snippet, folded)) in snippets.iter().zip(&index.entries).enumerate() {
-            if i % 256 == 0 && cancel.is_some_and(CancellationToken::is_cancelled) {
-                return None;
-            }
-            if !has_tags(snippet, &parsed.tags) {
-                continue;
-            }
-            let m = if parsed.prepared.is_empty() {
-                None
-            } else {
-                match parsed.best_match(&mut ranker, snippet, folded) {
-                    Some(m) => Some(m),
-                    None => continue,
-                }
-            };
-            id.clear();
-            id.push_str(ID_PREFIX);
-            id.push_str(&snippet.id);
-            let used = frecency.as_ref().map_or(0.0, |f| f.bonus(&id, now));
-            if let Some((s, indices)) = score(snippet, m, used) {
-                scored.push((s, i, indices));
-            }
-        }
-        scored.sort_by(|a, b| {
-            b.0.total_cmp(&a.0).then_with(|| {
-                let (x, y) = (&snippets[a.1].name, &snippets[b.1].name);
-                x.to_lowercase().cmp(&y.to_lowercase())
-            })
-        });
-        scored.truncate(max);
-        Some(
-            scored
-                .into_iter()
-                .map(|(s, i, indices)| {
-                    let mut item = self.row(&snippets[i]);
-                    item.score = s;
-                    item.match_indices = indices;
-                    item
-                })
-                .collect(),
-        )
+        let search = Search {
+            items: snippets,
+            folded: &index.entries,
+            prefix: ID_PREFIX,
+            frecency: &self.frecency,
+        };
+        search.run(parsed, max, cancel, score, |i| self.row(&snippets[i]))
     }
 
     /// The row of a snippet (no score, nothing highlighted).
@@ -389,30 +208,17 @@ impl SnippetsProvider {
     /// by name; with a filter (`adr`, `#travail`), the matching ones, best
     /// first (pinned ones still first).
     pub fn list(&self, filter: &str) -> Vec<ResultItem> {
-        // Pinned snippets are lifted above any score.
-        const PINNED: f32 = 1000.0;
-        let parsed = parse(filter);
-        self.search(&parsed, MAX_LIST_ROWS, None, |s, m, used| {
-            let pinned = if s.pinned { PINNED } else { 0.0 };
-            let (score, indices) = m.map_or((0.0, Vec::new()), |m| (m.score, m.indices));
-            Some((pinned + score + used, indices))
-        })
-        .unwrap_or_default()
+        self.search(&parse(filter), MAX_LIST_ROWS, None, list_score)
+            .unwrap_or_default()
     }
 
     /// Every tag in use, in the order of the snippets (no duplicates, case
     /// ignored).
     pub fn tags(&self) -> Vec<String> {
-        let Some(mut store) = self.snippets.store() else {
-            return Vec::new();
-        };
-        let mut tags: Vec<String> = Vec::new();
-        for tag in store.snippets().iter().flat_map(|s| &s.tags) {
-            if !tags.iter().any(|t| t.to_lowercase() == tag.to_lowercase()) {
-                tags.push(tag.clone());
-            }
-        }
-        tags
+        self.snippets
+            .store()
+            .map(|mut store| saved::tags(store.snippets()))
+            .unwrap_or_default()
     }
 }
 
@@ -426,10 +232,8 @@ impl Provider for SnippetsProvider {
             return Vec::new();
         }
         let parsed = parse(&q.text);
-        self.search(&parsed, MAX_ROWS, Some(cancel), |_, m, used| {
-            // `#travail` alone: every snippet with the tag.
-            let (score, indices) = m.map_or((0.0, Vec::new()), |m| (m.score, m.indices));
-            Some((score + ProviderKind::Snippet.rank_bonus() + used, indices))
+        self.search(&parsed, MAX_ROWS, Some(cancel), |_, matched, used| {
+            matched + ProviderKind::Snippet.rank_bonus() + used
         })
         .unwrap_or_default()
     }

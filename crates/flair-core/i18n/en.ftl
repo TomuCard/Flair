@@ -9,6 +9,7 @@ action-copy = Copy
 action-reveal = Show folder
 action-run-admin = Run as administrator
 action-run = Run
+action-play = Run
 
 kind-application = Application
 kind-folder = Folder
@@ -145,7 +146,7 @@ import-warning-invalid = Ignored (invalid): { $path }
 import-warning-ignored = Ignored (unknown): { $path }
 import-replace = Replace everything
 import-replace-desc = Configuration, themes, lexicons and data become those of the file
-import-merge = Add themes, lexicons and snippets only
+import-merge = Add themes, lexicons, snippets and macros only
 import-merge-desc = Current settings do not change
 import-newer = This file comes from a more recent version of Flair. Run > update first.
 import-failed = Cannot import: { $error }
@@ -515,6 +516,9 @@ snippet-icon-languages = languages translation
 snippet-icon-receipt = receipt invoice
 snippet-icon-bug = bug
 snippet-icon-book-open = book reading
+snippet-icon-zap = lightning bolt macro automatic
+snippet-icon-play = play run
+snippet-icon-rocket = rocket launch
 snippet-invalid-no-name = Give the snippet a name
 snippet-invalid-name-long = Name too long ({ $len } / { $max } characters)
 snippet-invalid-name-taken = A snippet is already called “{ $name }”
@@ -584,3 +588,140 @@ snippet-warning-nested = { $source }: its own {"{"}snippet{"}"} will be ignored
 help-placeholder-options = Options: { $options }
 help-placeholder-example = Example: { $example } → { $value }
 help-placeholder-modifiers = Modifiers: { $list }
+
+## Macros
+
+help-cat-macros = Macros
+cmd-macros = Macros
+cmd-macros-desc = All macros, filtered by name, keyword or #tag
+cmd-macros-example = #work
+macros-none = No macros yet
+macros-none-desc = They are read from macros.json, in the data folder; the editor comes soon
+macros-no-match = No matching macro
+macro-error-line = Error on line { $line }
+macro-not-yet = This version of Flair does not run macros yet
+macro-valid = No error in the script
+macro-arguments = { $count ->
+    [one] 1 argument: { $names }
+   *[other] { $count } arguments: { $names }
+}
+macro-delete-again = Ctrl+Delete again to delete this macro
+macro-restored = Macro “{ $name }” restored
+import-contents-macros = { $count } macro(s)
+import-macros-merged = Macros: { $added } added, { $renamed } renamed, { $identical } already there
+import-keywords-dropped = Keywords removed, already taken: { $count }
+import-hotkeys-dropped = Shortcuts removed, already taken: { $count }
+snippet-invalid-keyword-macro = Keyword already used by the macro “{ $name }”
+macro-invalid-no-name = Give the macro a name
+macro-invalid-name-taken = A macro is already called “{ $name }”
+macro-invalid-empty = The script is empty
+macro-invalid-long = Script too long ({ $len } / { $max } characters)
+macro-invalid-keyword-snippet = Keyword already used by the snippet “{ $name }”
+macro-invalid-hotkey-taken = { $hotkey } is already the shortcut of “{ $name }”
+macro-invalid-hotkey-flair = This is Flair's shortcut
+macro-invalid-hotkey-stop = This is the key that stops macros
+
+## Problems found in a script (flair-core/src/macros/check.rs)
+
+macro-line-message = Line { $line }: { $message }
+macro-check-empty = the script is empty
+macro-check-missing = missing “{ $token }”
+macro-check-missing-paren = missing closing parenthesis
+macro-check-missing-brace = missing closing brace {"}"}
+macro-check-missing-bracket = missing closing bracket
+macro-check-missing-semicolon = missing semicolon
+macro-check-missing-in-call = missing comma or closing parenthesis
+macro-check-missing-in-list = missing comma or closing bracket
+macro-check-string = missing closing quote
+macro-check-end = the script ends too early
+macro-check-unexpected = “{ $what }” does not belong here
+macro-check-expression = a value is expected here
+macro-check-variable = the variable “{ $name }” is not declared (let { $name } = …)
+macro-check-reserved = “{ $word }” is a reserved word
+macro-check-constant = “{ $name }” is a constant, its value does not change
+macro-check-duplicate-function = the function “{ $name }” is written twice
+macro-check-break = break and continue only go in a loop
+macro-check-deep = too many nested parentheses or blocks
+macro-check-count = is written { $forms }
+macro-check-type = { $function } expects { $expected }, not { $found }
+macro-check-key-empty = the combination is empty
+macro-check-key-unknown = the key “{ $key }” does not exist
+macro-check-key-suggestion = the key “{ $key }” does not exist, did you mean “{ $suggestion }”?
+macro-check-key-many = “{ $combo }”: only one key, with its modifiers
+macro-check-key-system = “{ $combo }”: the system lets no application simulate it
+macro-check-key-flair = “{ $combo }” is Flair's shortcut, it would stop the macro
+macro-check-repeat = a key is repeated 1 to 100 times
+macro-check-wait = a wait lasts 10 ms to 5 min
+macro-check-argument-name = the name of an argument is written in quotes
+macro-check-argument-value = the default value and the choices of an argument are written in quotes: they are asked before running the macro
+macro-check-argument-conflict = the argument “{ $name }” has two different default values or lists
+macro-check-arguments = { $max } arguments at most, those of the pasted snippets included
+macro-check-function = { $name }() does not exist
+macro-check-function-suggestion = { $name }() does not exist, did you mean { $suggestion }()?
+macro-check-app = “{ $name }” is not on this computer
+macro-check-snippet = no snippet is called “{ $name }”
+macro-type-combo = a key combination
+macro-type-text = a text
+macro-type-integer = a whole number
+macro-type-number = a number
+macro-type-decimal = a decimal number
+macro-type-bool = true or false
+macro-type-char = a character (single quotes)
+macro-type-list = a list
+macro-type-map = an object
+macro-type-nothing = an empty value
+
+## Functions of the macros (catalog: flair-core/src/macros/catalog.rs)
+
+macro-fn-key = Presses a key combination, n times (1 to 100)
+macro-fn-key-example = key("ctrl+shift+t");
+macro-fn-paste = Pastes plain text
+macro-fn-paste-example = paste(`Hello ${"{"}arg("name"){"}"},`);
+macro-fn-paste_snippet = Pastes a snippet with its formatting, placeholders evaluated
+macro-fn-paste_snippet-example = paste_snippet("Signature");
+macro-fn-type_text = Types a text character by character, where pasting is refused
+macro-fn-type_text-example = type_text("Crème brûlée — €3");
+macro-fn-wait = Waits a number of milliseconds (10 ms to 5 min)
+macro-fn-wait-example = wait(1500);
+macro-fn-launch = Starts an application by its name and waits for its window, at most s seconds (0: no wait); stops the macro if it does not come, except in a try
+macro-fn-launch-example = launch("Firefox", 5);
+macro-fn-open = Opens an address, a file or a folder with the default application
+macro-fn-open-example = open("~/Documents/quote.ods");
+macro-fn-focus = Brings a window of the application to the front; false when there is none
+macro-fn-focus-example = if !focus("Spotify") {"{"} launch("Spotify"); {"}"}
+macro-fn-wait_window = Waits at most s seconds for the active window to be the application's; false otherwise
+macro-fn-wait_window-example = if !wait_window("Teams", 5) {"{"} stop("No Teams"); {"}"}
+macro-fn-set_clipboard = Puts a text in the clipboard, without pasting it
+macro-fn-set_clipboard-example = set_clipboard(uuid());
+macro-fn-stop = Ends the macro; with a message, Flair notifies it
+macro-fn-stop-example = stop("Nothing to paste");
+macro-fn-active_app = The name of the active window's application, empty when unknown
+macro-fn-active_app-example = if active_app() == "Firefox" {"{"} key("ctrl+t"); {"}"}
+macro-fn-active_title = The title of the active window
+macro-fn-active_title-example = if active_title().contains("Gmail") {"{"} key("c"); {"}"}
+macro-fn-clipboard = The text of the clipboard right now, empty when there is none
+macro-fn-clipboard-example = for line in clipboard().split("\n") {"{"} paste(line); {"}"}
+macro-fn-os = The system: windows or linux
+macro-fn-os-example = if os() == "windows" {"{"} key("super+e"); {"}"}
+macro-fn-can_send_keys = false when Flair cannot send keys (Wayland without permission)
+macro-fn-can_send_keys-example = if !can_send_keys() {"{"} stop("No keyboard access"); {"}"}
+macro-fn-date = The date and time, with the formats and shifts of the snippets' date placeholder
+macro-fn-date-example = paste(date("yyyy-MM-dd", "+1d"));
+macro-fn-hour = The hour, 0 to 23
+macro-fn-hour-example = if hour() < 12 {"{"} paste("Good morning"); {"}"}
+macro-fn-minute = The minutes, 0 to 59
+macro-fn-minute-example = if minute() == 0 {"{"} paste("sharp"); {"}"}
+macro-fn-weekday = The day of the week: 1 for Monday, 7 for Sunday
+macro-fn-weekday-example = if weekday() > 5 {"{"} stop("Enjoy the weekend"); {"}"}
+macro-fn-uuid = A unique identifier (UUID v4)
+macro-fn-uuid-example = paste(uuid());
+macro-fn-calc = The result of Flair's calculator, empty when there is none
+macro-fn-calc-example = paste(calc("15% of 240"));
+macro-fn-snippet = The plain text of a snippet, placeholders evaluated
+macro-fn-snippet-example = set_clipboard(snippet("Work address"));
+macro-fn-expand = Evaluates the snippet placeholders of a text
+macro-fn-expand-example = paste(expand("{"{"}date format=\"MMMM d\"{"}"}"));
+macro-fn-url_encode = Encodes a text for a web address
+macro-fn-url_encode-example = open(`https://example.com/?q=${"{"}url_encode(clipboard()){"}"}`);
+macro-fn-arg = A value asked before running the macro, with a default value or a list of choices; 3 at most
+macro-fn-arg-example = paste(arg("tone", ["polite", "neutral"]));

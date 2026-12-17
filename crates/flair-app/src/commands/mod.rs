@@ -16,6 +16,7 @@
 //! | `SystemCommand(…)` | lock, shut down… (destructive ones confirmed) |
 
 pub mod help;
+pub mod macros;
 pub mod settings;
 pub mod shortcuts;
 pub mod snippets;
@@ -42,12 +43,13 @@ pub enum Category {
     Web,
     Calc,
     Snippets,
+    Macros,
     System,
     Flair,
 }
 
 impl Category {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Settings,
         Self::Appearance,
         Self::Languages,
@@ -55,6 +57,7 @@ impl Category {
         Self::Web,
         Self::Calc,
         Self::Snippets,
+        Self::Macros,
         Self::System,
         Self::Flair,
     ];
@@ -68,6 +71,7 @@ impl Category {
             Self::Web => "help-cat-web",
             Self::Calc => "help-cat-calc",
             Self::Snippets => "help-cat-snippets",
+            Self::Macros => "help-cat-macros",
             Self::System => "help-cat-system",
             Self::Flair => "help-cat-flair",
         }
@@ -128,6 +132,7 @@ pub const CATALOG: &[Command] = &[
     cmd("calc", Category::Calc, Run::Args),
     cmd("history_clear", Category::Calc, Run::Action),
     cmd("snippets", Category::Snippets, Run::Args),
+    cmd("macros", Category::Macros, Run::Args),
     cmd("lock", Category::System, Run::System(SystemCommand::Lock)),
     cmd("sleep", Category::System, Run::System(SystemCommand::Sleep)),
     cmd(
@@ -246,6 +251,8 @@ pub struct Context<'a> {
     pub update_available: Option<&'a str>,
     /// The snippets (`> snippets`); `None` without sources (UI tests).
     pub snippets: Option<&'a flair_providers::snippets::SnippetsProvider>,
+    /// The macros (`> macros`); `None` without sources.
+    pub macros: Option<&'a flair_providers::macros::MacrosProvider>,
     /// The example of a placeholder evaluated now (`date` → `16/12/2026`),
     /// for the guide; `None` in tests.
     pub example: Option<&'a dyn Fn(&str) -> String>,
@@ -431,6 +438,7 @@ fn command_rows(c: &Command, rest: &str, cx: &Context<'_>) -> Vec<Row> {
             "help" => help::rows(rest, cx),
             "shortcuts" => shortcuts::rows(rest, cx),
             "snippets" => snippets::rows(rest, cx),
+            "macros" => macros::rows(rest, cx),
             "config" => settings::config(rest, cx),
             "language" => settings::language(rest, cx),
             "files" => settings::files(rest, cx),
@@ -542,6 +550,7 @@ pub mod tests {
             portable: false,
             update_available: None,
             snippets: None,
+            macros: None,
             example: None,
         };
         f(&cx)

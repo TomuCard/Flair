@@ -81,7 +81,7 @@ pub fn expansion_unavailable(i18n: &I18n) -> ResultItem {
 }
 
 /// `adr #tr` → `adr #travail ` when a tag begins with `tr` (case ignored).
-fn tag_completion(rest: &str, tags: &[String]) -> Option<String> {
+pub(super) fn tag_completion(rest: &str, tags: &[String]) -> Option<String> {
     if rest.ends_with(char::is_whitespace) {
         return None;
     }

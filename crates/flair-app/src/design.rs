@@ -109,9 +109,9 @@ pub const EDITOR_KEYCAP_HEIGHT: f32 = 20.0;
 pub const EDITOR_CHIP_HEIGHT: f32 = 20.0;
 pub const EDITOR_CHIP_PADDING: f32 = 8.0;
 /// Icon grid: square cells, columns.
-pub const EDITOR_ICON_CELL: f32 = 36.0;
+pub const EDITOR_ICON_CELL: f32 = 28.0;
 pub const EDITOR_ICON_SIZE: f32 = 20.0;
-pub const EDITOR_ICON_COLUMNS: usize = 6;
+pub const EDITOR_ICON_COLUMNS: usize = 7;
 /// Lists opened under a field (tags).
 pub const EDITOR_POPUP_ROW_HEIGHT: f32 = 32.0;
 pub const EDITOR_POPUP_ROWS: usize = 3;

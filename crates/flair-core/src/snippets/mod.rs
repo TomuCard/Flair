@@ -18,6 +18,7 @@ pub mod store;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::json_store::{Saved, saved_fields};
 use crate::rank::fold_text;
 
 /// Longest name, in characters.
@@ -69,26 +70,54 @@ impl Snippet {
     /// Trims the name, keyword and tags, drops an empty keyword, empty and
     /// duplicate tags. The text is kept as typed.
     pub fn normalize(&mut self) {
-        self.name = self.name.trim().to_owned();
-        self.keyword = self
-            .keyword
-            .take()
-            .map(|k| k.trim().to_owned())
-            .filter(|k| !k.is_empty());
-        let mut tags: Vec<String> = Vec::new();
-        for tag in self.tags.drain(..) {
-            let tag = tag.trim().to_owned();
-            if !tag.is_empty() && !tags.iter().any(|t| same_tag(t, &tag)) {
-                tags.push(tag);
-            }
-        }
-        self.tags = tags;
+        normalize_fields(&mut self.name, &mut self.keyword, &mut self.tags);
     }
 
     /// Whether `tag` is one of the tags (case ignored).
     pub fn has_tag(&self, tag: &str) -> bool {
         self.tags.iter().any(|t| same_tag(t, tag))
     }
+}
+
+impl Saved for Snippet {
+    type Invalid = Invalid;
+    const LIST: &'static str = "snippets";
+
+    saved_fields!(text);
+
+    fn normalize(&mut self) {
+        Self::normalize(self);
+    }
+
+    fn check(&self, others: &[Self]) -> Result<(), Invalid> {
+        validate(self, others)
+    }
+
+    fn check_alone(&self) -> Result<(), Invalid> {
+        validate_alone(self)
+    }
+}
+
+/// Trims the name, keyword and tags, drops an empty keyword, empty and
+/// duplicate tags.
+pub(crate) fn normalize_fields(
+    name: &mut String,
+    keyword: &mut Option<String>,
+    tags: &mut Vec<String>,
+) {
+    *name = name.trim().to_owned();
+    *keyword = keyword
+        .take()
+        .map(|k| k.trim().to_owned())
+        .filter(|k| !k.is_empty());
+    let mut kept: Vec<String> = Vec::new();
+    for tag in tags.drain(..) {
+        let tag = tag.trim().to_owned();
+        if !tag.is_empty() && !kept.iter().any(|t| same_tag(t, &tag)) {
+            kept.push(tag);
+        }
+    }
+    *tags = kept;
 }
 
 /// A new UUID v4, lowercase.
@@ -112,11 +141,11 @@ fn same_tag(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
-fn same_keyword(a: &str, b: &str) -> bool {
+pub(crate) fn same_keyword(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
-/// Icons a snippet can have: a small set of Lucide icons embedded in the
+/// Icons a snippet or a macro can have: a small set of Lucide icons embedded in the
 /// binary. Stored by their Lucide name; an unknown name reads as the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SnippetIcon {
@@ -151,11 +180,14 @@ pub enum SnippetIcon {
     Receipt,
     Bug,
     BookOpen,
+    Zap,
+    Play,
+    Rocket,
 }
 
 impl SnippetIcon {
     /// Every icon, in the order of the editor's grid.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 33] = [
         Self::FileText,
         Self::Mail,
         Self::AtSign,
@@ -186,6 +218,9 @@ impl SnippetIcon {
         Self::Receipt,
         Self::Bug,
         Self::BookOpen,
+        Self::Zap,
+        Self::Play,
+        Self::Rocket,
     ];
 
     /// Lucide name, also the SVG file name in `assets/ui-icons/`.
@@ -221,6 +256,9 @@ impl SnippetIcon {
             Self::Receipt => "receipt",
             Self::Bug => "bug",
             Self::BookOpen => "book-open",
+            Self::Zap => "zap",
+            Self::Play => "play",
+            Self::Rocket => "rocket",
         }
     }
 
@@ -275,6 +313,9 @@ pub enum Invalid {
     KeywordQuote,
     #[error("keyword already used")]
     KeywordTaken { name: String },
+    /// Keywords are unique among the snippets and the macros.
+    #[error("keyword already used by a macro")]
+    KeywordOfMacro { name: String },
     /// `short` is the beginning of `long`, the keyword of `name`: in
     /// immediate expansion, `short` would always win.
     #[error("keyword is the beginning of another one, or the reverse")]
@@ -300,6 +341,7 @@ impl Invalid {
             | Self::KeywordSpace
             | Self::KeywordQuote
             | Self::KeywordTaken { .. }
+            | Self::KeywordOfMacro { .. }
             | Self::KeywordPrefix { .. } => Field::Keyword,
             Self::TagTooLong { .. } | Self::TagChar | Self::TooManyTags => Field::Tags,
         }
@@ -317,6 +359,7 @@ impl Invalid {
             Self::KeywordSpace => "snippet-invalid-keyword-space",
             Self::KeywordQuote => "snippet-invalid-keyword-quote",
             Self::KeywordTaken { .. } => "snippet-invalid-keyword-taken",
+            Self::KeywordOfMacro { .. } => "snippet-invalid-keyword-macro",
             Self::KeywordPrefix { .. } => "snippet-invalid-keyword-prefix",
             Self::TagTooLong { .. } => "snippet-invalid-tag-long",
             Self::TagChar => "snippet-invalid-tag-char",
@@ -343,7 +386,9 @@ impl Invalid {
                 vec![("len", len.to_string()), ("max", MAX_TAG_CHARS.to_string())]
             }
             Self::TooManyTags => vec![("max", MAX_TAGS.to_string())],
-            Self::NameTaken { name } | Self::KeywordTaken { name } => {
+            Self::NameTaken { name }
+            | Self::KeywordTaken { name }
+            | Self::KeywordOfMacro { name } => {
                 vec![("name", name.clone())]
             }
             Self::KeywordPrefix { short, long, name } => vec![
@@ -401,14 +446,7 @@ pub fn validate(snippet: &Snippet, others: &[Snippet]) -> Result<(), Invalid> {
 
 /// The checks that do not depend on the other snippets.
 pub fn validate_alone(snippet: &Snippet) -> Result<(), Invalid> {
-    let name = snippet.name.trim();
-    if name.is_empty() {
-        return Err(Invalid::NoName);
-    }
-    let len = name.chars().count();
-    if len > MAX_NAME_CHARS {
-        return Err(Invalid::NameTooLong { len });
-    }
+    check_name(&snippet.name)?;
     if snippet.text.trim().is_empty() {
         return Err(Invalid::Empty);
     }
@@ -417,21 +455,42 @@ pub fn validate_alone(snippet: &Snippet) -> Result<(), Invalid> {
         return Err(Invalid::TextTooLong { len });
     }
     if let Some(keyword) = &snippet.keyword {
-        let len = keyword.chars().count();
-        if len > MAX_KEYWORD_CHARS {
-            return Err(Invalid::KeywordTooLong { len });
-        }
-        if keyword.chars().any(char::is_whitespace) {
-            return Err(Invalid::KeywordSpace);
-        }
-        if keyword.contains(['"', '\'', '`']) {
-            return Err(Invalid::KeywordQuote);
-        }
+        check_keyword(keyword)?;
     }
-    if snippet.tags.len() > MAX_TAGS {
+    check_tags(&snippet.tags)
+}
+
+pub(crate) fn check_name(name: &str) -> Result<(), Invalid> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Invalid::NoName);
+    }
+    let len = name.chars().count();
+    if len > MAX_NAME_CHARS {
+        return Err(Invalid::NameTooLong { len });
+    }
+    Ok(())
+}
+
+pub(crate) fn check_keyword(keyword: &str) -> Result<(), Invalid> {
+    let len = keyword.chars().count();
+    if len > MAX_KEYWORD_CHARS {
+        return Err(Invalid::KeywordTooLong { len });
+    }
+    if keyword.chars().any(char::is_whitespace) {
+        return Err(Invalid::KeywordSpace);
+    }
+    if keyword.contains(['"', '\'', '`']) {
+        return Err(Invalid::KeywordQuote);
+    }
+    Ok(())
+}
+
+pub(crate) fn check_tags(tags: &[String]) -> Result<(), Invalid> {
+    if tags.len() > MAX_TAGS {
         return Err(Invalid::TooManyTags);
     }
-    for tag in &snippet.tags {
+    for tag in tags {
         let len = tag.chars().count();
         if len > MAX_TAG_CHARS {
             return Err(Invalid::TagTooLong { len });
@@ -614,6 +673,7 @@ mod tests {
             Invalid::TagTooLong { len: 1 },
             Invalid::TagChar,
             Invalid::TooManyTags,
+            Invalid::KeywordOfMacro { name: "A".into() },
         ];
         for lang in [crate::i18n::Lang::Fr, crate::i18n::Lang::En] {
             let i18n = crate::i18n::I18n::new(lang);
@@ -645,7 +705,7 @@ mod tests {
             assert_eq!(serde_json::from_str::<SnippetIcon>(&json).ok(), Some(icon));
         }
         assert_eq!(
-            serde_json::from_str::<SnippetIcon>("\"rocket\"").ok(),
+            serde_json::from_str::<SnippetIcon>("\"unicorn\"").ok(),
             Some(SnippetIcon::FileText)
         );
     }

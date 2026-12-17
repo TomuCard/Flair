@@ -57,6 +57,8 @@ pub enum SettingKind {
         non_empty: bool,
     },
     Hotkey,
+    /// A key, its modifiers optional ([`Hotkey::parse_single`]).
+    Key,
     Color,
     Path,
     /// `[[web]]` blocks: keyword, name and URL template.
@@ -196,7 +198,12 @@ impl SettingDescriptor {
             (SettingKind::Hotkey, V::String(s)) => Hotkey::parse(s)
                 .map(|_| ())
                 .map_err(|_| ValueError::InvalidHotkey(s.clone())),
-            (SettingKind::Hotkey, _) => Err(ValueError::InvalidHotkey(value.to_string())),
+            (SettingKind::Key, V::String(s)) => Hotkey::parse_single(s)
+                .map(|_| ())
+                .map_err(|_| ValueError::InvalidHotkey(s.clone())),
+            (SettingKind::Hotkey | SettingKind::Key, _) => {
+                Err(ValueError::InvalidHotkey(value.to_string()))
+            }
             (SettingKind::Color, V::String(s)) => crate::theme::Color::from_hex(s)
                 .map(|_| ())
                 .map_err(|_| ValueError::InvalidColor(s.clone())),
@@ -406,6 +413,10 @@ pub static REGISTRY: &[SettingDescriptor] = &[
         ("Snippets", "Snippets"),
         ("Rechercher dans les snippets", "Search the snippets"),
         fr: ["snippets", "extraits"], en: ["snippets"]),
+    setting!("providers.macros", SettingKind::Bool,
+        ("Macros", "Macros"),
+        ("Rechercher dans les macros", "Search the macros"),
+        fr: ["macros"], en: ["macros"]),
     // [snippets]
     setting!("snippets.primary_action", SettingKind::Choice(&["paste", "copy"]),
         ("Action des snippets", "Snippet action"),
@@ -435,6 +446,39 @@ pub static REGISTRY: &[SettingDescriptor] = &[
         ("Applications exclues", "Excluded applications"),
         ("Pas d'expansion dans ces applications (processus ou WM_CLASS)", "No expansion in these applications (process or WM_CLASS)"),
         fr: ["applications exclues"], en: ["excluded apps"]),
+    // [macros]
+    setting!("macros.start_delay", SettingKind::Integer { min: 0, max: 1000 },
+        ("Délai de départ des macros", "Macro start delay"),
+        ("Millisecondes entre le retour du focus et le début du script", "Milliseconds between giving the focus back and the start of the script"),
+        fr: ["départ macro"], en: ["macro start"]),
+    setting!("macros.key_delay", SettingKind::Integer { min: 0, max: 1000 },
+        ("Délai entre les touches", "Key delay"),
+        ("Millisecondes après chaque key() et entre deux répétitions", "Milliseconds after each key() and between two repetitions"),
+        fr: ["délai touches"], en: ["key delay"]),
+    setting!("macros.type_delay", SettingKind::Integer { min: 0, max: 200 },
+        ("Délai entre les caractères", "Typing delay"),
+        ("Millisecondes entre deux caractères de type_text()", "Milliseconds between two characters of type_text()"),
+        fr: ["délai frappe"], en: ["typing delay"]),
+    setting!("macros.launch_timeout", SettingKind::Integer { min: 1, max: 60 },
+        ("Attente d'une application", "Application timeout"),
+        ("Secondes d'attente par défaut de launch() et open()", "Seconds launch() and open() wait by default"),
+        fr: ["attente application"], en: ["launch timeout"]),
+    setting!("macros.launch_settle", SettingKind::Integer { min: 0, max: 5000 },
+        ("Pause après un lancement", "Pause after a launch"),
+        ("Millisecondes après l'arrivée de la fenêtre, avant la suite", "Milliseconds after the window arrives, before going on"),
+        fr: ["pause lancement"], en: ["launch pause"]),
+    setting!("macros.stop_key", SettingKind::Key,
+        ("Touche d'arrêt des macros", "Macro stop key"),
+        ("Touche qui arrête la macro en cours (Escape, Pause, Ctrl+Escape…)", "Key that stops the running macro (Escape, Pause, Ctrl+Escape…)"),
+        fr: ["arrêt macro"], en: ["stop key"]),
+    setting!("macros.launch_blind_wait", SettingKind::Integer { min: 0, max: 60_000 },
+        ("Attente sans voir les fenêtres", "Wait without seeing windows"),
+        ("Millisecondes d'attente de launch() quand Flair ne voit pas les fenêtres (Wayland sans l'extension)", "Milliseconds launch() waits when Flair cannot see the windows (Wayland without the extension)"),
+        fr: ["attente wayland"], en: ["blind wait"]),
+    setting!("macros.restore_clipboard", SettingKind::Bool,
+        ("Presse-papier après une macro", "Clipboard after a macro"),
+        ("Remettre le texte du presse-papier après la macro", "Put the clipboard text back after the macro"),
+        fr: ["presse-papier macro"], en: ["macro clipboard"]),
     // [notifications]
     setting!("notifications.enabled", SettingKind::Bool,
         ("Notifications", "Notifications"),
