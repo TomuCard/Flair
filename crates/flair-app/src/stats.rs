@@ -23,6 +23,7 @@ static EXPANSION: AtomicBool = AtomicBool::new(false);
 static NOTIFICATIONS: AtomicU64 = AtomicU64::new(0);
 /// Macros played, stopped (stop key, Flair's shortcut) and failed.
 static MACROS_RUN: AtomicU64 = AtomicU64::new(0);
+static MACRO_HOTKEYS: AtomicU64 = AtomicU64::new(0);
 static MACROS_STOPPED: AtomicU64 = AtomicU64::new(0);
 static MACROS_FAILED: AtomicU64 = AtomicU64::new(0);
 static VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -57,6 +58,11 @@ pub fn record_show(duration: std::time::Duration) {
 
 pub fn count_expansion() {
     EXPANSIONS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Shortcuts of macros registered.
+pub fn set_macro_hotkeys(count: usize) {
+    MACRO_HOTKEYS.store(count as u64, Ordering::Relaxed);
 }
 
 /// The end of a macro.
@@ -119,6 +125,7 @@ pub struct Snapshot {
     pub macros_run: u64,
     pub macros_stopped: u64,
     pub macros_failed: u64,
+    pub macro_hotkeys: u64,
 }
 
 pub fn snapshot() -> Snapshot {
@@ -150,6 +157,7 @@ pub fn snapshot() -> Snapshot {
         macros_run: MACROS_RUN.load(Ordering::Relaxed),
         macros_stopped: MACROS_STOPPED.load(Ordering::Relaxed),
         macros_failed: MACROS_FAILED.load(Ordering::Relaxed),
+        macro_hotkeys: MACRO_HOTKEYS.load(Ordering::Relaxed),
     }
 }
 
@@ -226,6 +234,7 @@ pub fn lines(s: &Snapshot, i18n: &I18n) -> Vec<(String, String)> {
                 ],
             ),
         ),
+        (i18n.t("stats-macro-hotkeys"), s.macro_hotkeys.to_string()),
         (
             i18n.t("stats-last-show"),
             opt(s.last_show_ms.map(|ms| format!("{ms:.1} ms"))),

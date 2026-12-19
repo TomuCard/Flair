@@ -51,6 +51,16 @@ pub struct Running {
     stop: Arc<Stop>,
 }
 
+#[cfg(test)]
+impl Running {
+    pub(super) fn for_tests(id: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            stop: Stop::new(),
+        }
+    }
+}
+
 /// The end of a macro, sent to the interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MacroDone {
@@ -90,6 +100,19 @@ impl Flair {
             line = report.errors.first().map(|p| p.place.line),
             "macro checked"
         );
+        if !report.errors.is_empty() && !self.visible {
+            // Its shortcut, pressed in another application.
+            let first = &report.errors[0];
+            return self.notify(Notice {
+                kind: NoticeKind::MacroFailed,
+                title: self.i18n.t_args("macro-not-played", &[("name", &name)]),
+                body: Some(first.line_message(&self.i18n)),
+                target: Some(NoticeTarget::Macro {
+                    id: id.to_owned(),
+                    line: Some(first.place.line),
+                }),
+            });
+        }
         if !report.errors.is_empty() {
             // The editor opens on the error from milestone 3.
             let mut rows = vec![info(

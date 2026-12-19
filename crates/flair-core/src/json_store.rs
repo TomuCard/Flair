@@ -350,6 +350,16 @@ impl<T: Saved> JsonStore<T> {
         }
     }
 
+    /// True once the file was read.
+    pub fn is_loaded(&self) -> bool {
+        self.loaded
+    }
+
+    /// The file of the items (none in memory).
+    pub fn file(&self) -> Option<&std::path::Path> {
+        self.file.as_deref()
+    }
+
     /// The file changed (import): read it again at the next use.
     pub fn reload(&mut self) {
         self.loaded = false;

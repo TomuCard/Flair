@@ -16,6 +16,7 @@ mod snippet_paste;
 mod view;
 
 pub use macro_run::MacroDone;
+mod macro_hotkeys;
 pub use notices::{BrokenFile, broken_files};
 pub use screens::{bytes, should_offer_install};
 
@@ -126,6 +127,8 @@ pub struct Flair {
     running: Option<macro_run::Running>,
     /// Observes the keywords typed elsewhere (`snippets.expansion`).
     observer: Option<flair_platform::expansion::Observer>,
+    /// The global shortcuts of the macros.
+    macro_hotkeys: macro_hotkeys::MacroHotkeys,
     /// The snippet being used is copied, not pasted: say why.
     explain_copy: bool,
     /// The snippets (the search's, or in memory in UI tests).
@@ -359,6 +362,7 @@ impl Flair {
             macro_target: None,
             running: None,
             observer: None,
+            macro_hotkeys: macro_hotkeys::MacroHotkeys::default(),
             explain_copy: false,
             snippets: init.sources.as_ref().map_or_else(
                 || {
@@ -414,6 +418,8 @@ impl Flair {
             dev: init.dev,
         };
         state.sync_expansion();
+        // Before the notices of the startup, which matter more.
+        let _ = state.sync_macro_hotkeys();
         let start_visible = asked | state.startup_notice(asked, init.rolled_back.as_ref());
         // Development: the bar is open before the window is created at its size.
         if state.dev.favorites {
@@ -699,6 +705,7 @@ impl Flair {
             External::NoticeUnsent(n) => self.notice_unsent(n),
             External::NoticeTest => self.notify(self.trial_notice()),
             External::MacroDone(done) => self.macro_done(*done),
+            External::MacroHotkey(id) => self.macro_hotkey_pressed(&id),
             External::SystemTheme(dark) => {
                 tracing::info!(dark, "system theme changed");
                 crate::themes::set_system_dark(Some(dark));
@@ -883,6 +890,7 @@ impl Flair {
         self.favorites.reload();
         self.refresh_favorites();
         self.sync_expansion();
+        let _ = self.sync_macro_hotkeys();
         tracing::info!("configuration reloaded");
     }
 
@@ -1268,6 +1276,8 @@ impl Flair {
             if removed.is_some() {
                 tracing::info!(%id, "macro deleted");
                 self.record_undo(Undo::Macro);
+                let hotkeys = self.sync_macro_hotkeys();
+                return Task::batch([hotkeys, self.search(self.input.clone())]);
             }
         }
         // The list again, without it.
@@ -1299,10 +1309,15 @@ impl Flair {
 
     /// `> undo` after deleting a macro.
     fn undo_delete_macro(&mut self) -> Option<String> {
-        let mut store = self.macros.store()?;
-        let id = store.undo_remove()?;
-        tracing::info!(%id, "macro restored");
-        Some(store.get(&id)?.name.clone())
+        let name = {
+            let mut store = self.macros.store()?;
+            let id = store.undo_remove()?;
+            tracing::info!(%id, "macro restored");
+            store.get(&id)?.name.clone()
+        };
+        // A refusal is said by its row and notified.
+        let _ = self.sync_macro_hotkeys();
+        Some(name)
     }
 
     /// Swaps the favorite at `index` with its neighbor; the selection follows.
@@ -2869,6 +2884,94 @@ pub(super) mod tests {
             line: Some(7),
         }));
         assert_eq!(app.rows()[0].title, "Macro « Ticket » arrêtée ligne 7");
+    }
+
+    #[test]
+    fn a_macro_shortcut_plays_or_says_why_not() {
+        let mut app = app();
+        let broken = add_macro(&app, "Cassée", "key(\"tab\");\nkey(\"ctlr+c\");", None);
+        let asks = add_macro(&app, "Ticket", "paste(arg(\"client\"));", None);
+        let _ = app.hide();
+
+        // An error: not played, notified with its line.
+        let _ = app.update(Message::External(External::MacroHotkey(broken.clone())));
+        let (_, notice) = app.waiting.notice.clone().expect("notice");
+        assert_eq!(notice.title, "Macro « Cassée » non jouée");
+        assert!(
+            notice
+                .body
+                .as_deref()
+                .is_some_and(|b| b.starts_with("Ligne 2 : ")),
+            "{:?}",
+            notice.body
+        );
+        assert_eq!(
+            notice.target,
+            Some(flair_core::notice::NoticeTarget::Macro {
+                id: broken,
+                line: Some(2)
+            })
+        );
+        assert!(!app.visible);
+
+        // Arguments: asked in Flair, shown.
+        let _ = app.update(Message::External(External::MacroHotkey(asks.clone())));
+        assert!(app.visible);
+        assert_eq!(snippet_args_values(&app), [""]);
+
+        // While a macro plays, another shortcut does nothing.
+        app.args = None;
+        let _ = app.hide();
+        app.running = Some(macro_run::Running::for_tests(&asks));
+        let _ = app.update(Message::External(External::MacroHotkey(asks)));
+        assert!(!app.visible);
+        assert!(app.args.is_none());
+    }
+
+    #[test]
+    fn a_refused_macro_shortcut_is_said() {
+        let mut app = app();
+        let id = add_macro(&app, "Ticket", "key(\"tab\");", None);
+        let other = add_macro(&app, "Autre", "key(\"tab\");", None);
+        let hotkey = flair_core::settings::Hotkey::parse("Ctrl+Alt+T").expect("valid");
+        app.macro_hotkeys.asked.insert(id.clone(), hotkey);
+        let taken = flair_platform::hotkey::HotkeyError::Taken("Ctrl+Alt+T".into());
+        let notice = app
+            .hotkey_refused_notice(&[(id.clone(), taken.clone())])
+            .expect("notice");
+        assert_eq!(notice.title, "Raccourci Ctrl+Alt+T indisponible");
+        assert_eq!(
+            notice.body.as_deref(),
+            Some(
+                "Pris par une autre application : « Ticket » ne peut pas être lancée par ce raccourci"
+            )
+        );
+        let notice = app
+            .hotkey_refused_notice(&[(id.clone(), taken.clone()), (other, taken)])
+            .expect("notice");
+        assert_eq!(notice.title, "2 raccourcis de macros indisponibles");
+        assert_eq!(
+            notice.body.as_deref(),
+            Some("Pris par d'autres applications : « Ticket », « Autre »")
+        );
+
+        // Its row says it.
+        app.macros.set_unavailable_hotkeys(vec![id]);
+        list_macros(&mut app);
+        let ticket = app
+            .rows()
+            .iter()
+            .find(|r| r.title == "Ticket")
+            .cloned()
+            .expect("row");
+        assert!(
+            ticket
+                .subtitle
+                .as_deref()
+                .is_some_and(|s| s.starts_with("Raccourci indisponible")),
+            "{:?}",
+            ticket.subtitle
+        );
     }
 
     #[test]

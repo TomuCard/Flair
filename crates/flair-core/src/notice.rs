@@ -29,6 +29,8 @@ pub enum NoticeKind {
     MacroMessage,
     /// A macro stopped by Flair's global shortcut (said in Flair, shown).
     MacroStopped,
+    /// The global shortcut of a macro could not be registered.
+    MacroHotkeyUnavailable,
 }
 
 impl NoticeKind {

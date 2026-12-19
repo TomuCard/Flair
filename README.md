@@ -114,7 +114,7 @@ Après |, sur tous les placeholders, appliqués de gauche à droite.
 
 ## Macros
 
-Des petits scripts qui pressent des touches, collent, lancent des applications. `Entrée` sur une macro la vérifie, demande ses arguments s'il y en a, cache Flair, rend le focus à la fenêtre d'avant et la joue. L'éditeur et les raccourcis globaux des macros arrivent dans les versions suivantes. Cahier des charges : [`PROMPT-MACRO.md`](PROMPT-MACRO.md).
+Des petits scripts qui pressent des touches, collent, lancent des applications. `Entrée` sur une macro la vérifie, demande ses arguments s'il y en a, cache Flair, rend le focus à la fenêtre d'avant et la joue. L'éditeur arrive dans une version suivante. Cahier des charges : [`PROMPT-MACRO.md`](PROMPT-MACRO.md).
 
 On les trouve comme les snippets : nom, mot-clé (`!ticket`), tag (`#travail`, qui garde les snippets et les macros) ou mot de la description, la première ligne de commentaire du script. `> macros` les liste toutes ; `Ctrl+F` épingle, `Ctrl+Suppr` deux fois supprime, `> annuler` restaure. Une macro dont le script a une erreur le dit dans sa ligne (« Erreur ligne 4 »).
 
@@ -137,7 +137,8 @@ key("enter");
 - **Presse-papier** : `paste()` et `paste_snippet()` le remettent comme avant 500 ms après, sauf si quelque chose a été copié entre-temps (`macros.restore_clipboard`). Les terminaux Linux reçoivent `Ctrl+Maj+V`, xterm le texte tapé.
 - **Applications** : `launch()` lance comme la ligne d'une application (jamais en administrateur), attend sa fenêtre et la ramène devant si elle était déjà ouverte. Sous Wayland, Flair ne voit pas les fenêtres : `launch()` attend `macros.launch_blind_wait`, `focus()` et `wait_window()` répondent `false`, et les touches simulées ne sont pas possibles (la macro s'arrête avec une explication).
 - **Linux** : touches par XTEST ; un caractère absent de la disposition (`—`, `€` sur un clavier US) emprunte un code de touche libre le temps du texte. `env -u WAYLAND_DISPLAY cargo test -p flair-platform --test x11_input -- --ignored` le vérifie.
-- **Statistiques** : `flair --stats` compte les macros jouées, arrêtées et en erreur.
+- **Raccourci global** (`"hotkey"`, Windows et X11 ; Wayland plus tard) : la macro se joue dans la fenêtre active, sans afficher Flair ; avec des arguments, Flair les demande puis la joue dans cette fenêtre ; avec une erreur, elle n'est pas jouée et Flair le notifie. Pendant une macro, les autres raccourcis de macros sont ignorés. Un raccourci pris par une autre application reste dans la macro : sa ligne dit « Raccourci indisponible » et Flair le notifie. Le raccourci de Flair passe avant celui d'une macro. Pour les enregistrer, `macros.json` est lu au démarrage s'il contient un raccourci, la seule exception à sa lecture à la première utilisation ; supprimer, `> annuler` et un import les mettent à jour. Sous X11, une seule connexion et un seul fil, bloqué tant qu'aucun raccourci n'est pressé, servent toutes les macros.
+- **Statistiques** : `flair --stats` compte les macros jouées, arrêtées et en erreur, et les raccourcis de macros enregistrés.
 - **Vie privée** : ni script, ni nom, ni mot-clé, ni texte tapé ou collé, ni titre de fenêtre, ni message dans les logs, seulement des identifiants, des lignes, des noms de fonctions et des durées.
 
 Fonctions (tableau généré depuis `flair-core/src/macros/catalog.rs`) :

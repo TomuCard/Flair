@@ -35,6 +35,8 @@ pub enum External {
     NoticeTest,
     /// The macro played has ended.
     MacroDone(Box<crate::ui::MacroDone>),
+    /// The global shortcut of a macro (its id) was pressed.
+    MacroHotkey(String),
 }
 
 struct Channel {

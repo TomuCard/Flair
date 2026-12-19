@@ -9,9 +9,9 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
 use super::{Callback, HotkeyError};
 
-/// Current callback and shortcut id. `global-hotkey` accepts a single event
-/// handler for the whole process, so it dispatches through this.
-static CURRENT: Mutex<Option<(u32, Callback)>> = Mutex::new(None);
+/// Callbacks by shortcut id. `global-hotkey` accepts a single event handler
+/// for the whole process, so it dispatches through this.
+static CALLBACKS: Mutex<Vec<(u32, Callback)>> = Mutex::new(Vec::new());
 static HANDLER_SET: OnceLock<()> = OnceLock::new();
 
 pub struct Registration {
@@ -22,12 +22,8 @@ pub struct Registration {
 impl Drop for Registration {
     fn drop(&mut self) {
         let _ = self.manager.unregister(self.hotkey);
-        if let Ok(mut current) = CURRENT.lock()
-            && current
-                .as_ref()
-                .is_some_and(|(id, _)| *id == self.hotkey.id())
-        {
-            *current = None;
+        if let Ok(mut callbacks) = CALLBACKS.lock() {
+            callbacks.retain(|(id, _)| *id != self.hotkey.id());
         }
     }
 }
@@ -62,17 +58,18 @@ pub fn register(hotkey: &Hotkey, on_press: Callback) -> Result<Registration, Hot
         other => HotkeyError::Failed(text.clone(), other.to_string()),
     })?;
 
-    if let Ok(mut current) = CURRENT.lock() {
-        *current = Some((hk.id(), on_press));
+    if let Ok(mut callbacks) = CALLBACKS.lock() {
+        callbacks.retain(|(id, _)| *id != hk.id());
+        callbacks.push((hk.id(), on_press));
     }
     HANDLER_SET.get_or_init(|| {
         GlobalHotKeyEvent::set_event_handler(Some(|event: GlobalHotKeyEvent| {
             if event.state() != HotKeyState::Pressed {
                 return;
             }
-            let callback = CURRENT.lock().ok().and_then(|c| {
-                c.as_ref()
-                    .filter(|(id, _)| *id == event.id())
+            let callback = CALLBACKS.lock().ok().and_then(|c| {
+                c.iter()
+                    .find(|(id, _)| *id == event.id())
                     .map(|(_, f)| f.clone())
             });
             if let Some(callback) = callback {

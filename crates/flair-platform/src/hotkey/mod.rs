@@ -55,6 +55,82 @@ enum Inner {
     Gnome(#[allow(dead_code)] gnome::Registration),
 }
 
+/// Several shortcuts registered together (the macros'), each with an id.
+/// Windows and X11 only: on Wayland, `add` answers `Unsupported`.
+pub struct HotkeySet {
+    #[cfg(windows)]
+    inner: Vec<(String, windows::Registration)>,
+    #[cfg(target_os = "linux")]
+    inner: x11::Set,
+    ids: Vec<String>,
+}
+
+impl Default for HotkeySet {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HotkeySet {
+    pub fn new() -> Self {
+        Self {
+            #[cfg(windows)]
+            inner: Vec::new(),
+            #[cfg(target_os = "linux")]
+            inner: x11::Set::new(),
+            ids: Vec::new(),
+        }
+    }
+
+    /// Registers `hotkey` under `id` (an id already there is replaced).
+    pub fn add(
+        &mut self,
+        id: &str,
+        hotkey: &Hotkey,
+        on_press: Callback,
+    ) -> Result<(), HotkeyError> {
+        self.remove(id);
+        #[cfg(target_os = "linux")]
+        {
+            if is_wayland() {
+                return Err(HotkeyError::Unsupported);
+            }
+            self.inner.add(id, hotkey, on_press)?;
+        }
+        #[cfg(windows)]
+        {
+            let registration = windows::register(hotkey, on_press)?;
+            self.inner.push((id.to_owned(), registration));
+        }
+        self.ids.push(id.to_owned());
+        Ok(())
+    }
+
+    pub fn remove(&mut self, id: &str) {
+        if !self.ids.iter().any(|i| i == id) {
+            return;
+        }
+        self.ids.retain(|i| i != id);
+        #[cfg(target_os = "linux")]
+        self.inner.remove(id);
+        #[cfg(windows)]
+        self.inner.retain(|(i, _)| i != id);
+    }
+
+    /// Ids registered.
+    pub fn ids(&self) -> &[String] {
+        &self.ids
+    }
+
+    pub fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+}
+
 /// Key name in the XKB keysym form used by the portals and GNOME
 /// (`Space` → `space`, `Enter` → `Return`, `K` → `k`).
 #[cfg(target_os = "linux")]

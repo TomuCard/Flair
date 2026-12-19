@@ -1,6 +1,6 @@
 //! Rendering of the launcher (mockups of spec section 7).
 
-use flair_core::result::BuiltinIcon;
+use flair_core::result::{Action, BuiltinIcon};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -314,6 +314,17 @@ impl Flair {
                     .color(color),
             );
         } else if selected && let Some(action) = item.primary_action() {
+            // A macro's own shortcut, before `↵ Jouer`.
+            if let Action::Macro { id } = action
+                && let Some(hotkey) = self.macro_hotkeys.registered(id)
+            {
+                line = line.push(
+                    text(hotkey.to_string())
+                        .size(design::HINT_SIZE)
+                        .font(INTER_MEDIUM)
+                        .color(p.text_muted),
+                );
+            }
             // `↵ Ouvrir` on the selected row only.
             line = line.push(
                 text(format!("↵ {}", self.i18n.t(action.label_id())))

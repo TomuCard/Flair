@@ -96,6 +96,7 @@ stats-macros-value = { $run ->
     [one] { $failed } erreur
    *[other] { $failed } erreurs
 }
+stats-macro-hotkeys = Raccourcis des macros
 stats-last-show = Dernier affichage
 stats-renderer = Moteur de rendu
 stats-hotkey = Raccourci global
@@ -611,6 +612,11 @@ macros-none-desc = Elles se lisent dans macros.json, dans le dossier de données
 macros-no-match = Aucune macro ne correspond
 macro-error-line = Erreur ligne { $line }
 macro-already-running = Une macro est déjà en cours
+macro-hotkey-unavailable-row = Raccourci indisponible
+macro-hotkey-unavailable = Raccourci { $hotkey } indisponible
+macro-hotkey-unavailable-desc = Pris par une autre application : « { $name } » ne peut pas être lancée par ce raccourci
+macro-hotkeys-unavailable = { $count } raccourcis de macros indisponibles
+macro-hotkeys-unavailable-desc = Pris par d'autres applications : { $names }
 macro-not-played = Macro « { $name } » non jouée
 macro-stopped = Macro « { $name } » arrêtée
 macro-stopped-line = Macro « { $name } » arrêtée ligne { $line }

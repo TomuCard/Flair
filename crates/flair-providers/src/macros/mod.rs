@@ -29,6 +29,8 @@ use crate::snippets::{SharedSnippets, expand};
 pub struct Macros {
     store: Mutex<MacroStore>,
     index: Mutex<Index>,
+    /// Ids of the macros whose shortcut the system refused.
+    unavailable: Mutex<Vec<String>>,
 }
 
 pub type SharedMacros = Arc<Macros>;
@@ -38,7 +40,21 @@ impl Macros {
         Arc::new(Self {
             store: Mutex::new(store),
             index: Mutex::default(),
+            unavailable: Mutex::default(),
         })
+    }
+
+    /// The macros whose shortcut the system refused: their row says it.
+    pub fn set_unavailable_hotkeys(&self, ids: Vec<String>) {
+        if let Ok(mut unavailable) = self.unavailable.lock() {
+            *unavailable = ids;
+        }
+    }
+
+    fn hotkey_unavailable(&self, id: &str) -> bool {
+        self.unavailable
+            .lock()
+            .is_ok_and(|u| u.iter().any(|i| i == id))
     }
 
     /// The store, to change macros. `None` only if a thread panicked while
@@ -78,12 +94,15 @@ pub fn macro_id(result_id: &str) -> Option<&str> {
 pub struct Texts {
     /// « Erreur ligne %l ».
     pub error_line: String,
+    /// « Raccourci indisponible ».
+    pub hotkey_unavailable: String,
 }
 
 impl Texts {
     pub fn new(i18n: &flair_core::i18n::I18n) -> Self {
         Self {
             error_line: i18n.t_args("macro-error-line", &[("line", "%l")]),
+            hotkey_unavailable: i18n.t("macro-hotkey-unavailable-row"),
         }
     }
 }
@@ -200,8 +219,13 @@ impl MacrosProvider {
     /// The row of a macro (no score, nothing highlighted).
     fn row(&self, item: &Macro, error: Option<usize>) -> ResultItem {
         let error = error.map(|line| self.texts.error_line.replace("%l", &line.to_string()));
+        let unavailable = self
+            .macros
+            .hotkey_unavailable(&item.id)
+            .then(|| self.texts.hotkey_unavailable.clone());
         let subtitle: Vec<String> = error
             .into_iter()
+            .chain(unavailable)
             .chain(item.keyword.clone())
             .chain(Some(cut(item.description())).filter(|d| !d.is_empty()))
             .collect();
