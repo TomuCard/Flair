@@ -14,8 +14,10 @@
 
 pub mod catalog;
 pub mod check;
+pub mod code;
 pub mod engine;
 pub mod keys;
+pub mod lexer;
 pub mod store;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};

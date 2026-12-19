@@ -84,13 +84,27 @@ impl MacroHotkeys {
         refused
     }
 
+    /// Whether the system gives `hotkey` to the macro `id`: kept when it
+    /// already has it, else asked for a moment. Wayland says yes (its
+    /// shortcuts come later).
+    pub(in crate::ui) fn probe(&self, id: &str, hotkey: &Hotkey) -> Result<(), HotkeyError> {
+        if self.registered(id) == Some(hotkey) {
+            return Ok(());
+        }
+        let mut set = HotkeySet::new();
+        match set.add("probe", hotkey, Arc::new(|| {})) {
+            Ok(()) | Err(HotkeyError::Unsupported) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
     fn refused_ids(&self) -> Vec<String> {
         self.refused.keys().cloned().collect()
     }
 }
 
 /// The kind of a refusal, for the logs (the error quotes the shortcut).
-fn kind(e: &HotkeyError) -> &'static str {
+pub(in crate::ui) fn kind(e: &HotkeyError) -> &'static str {
     match e {
         HotkeyError::Unsupported => "unsupported",
         HotkeyError::Taken(_) => "taken",
@@ -209,6 +223,17 @@ impl Flair {
     pub(super) fn macro_hotkey_pressed(&mut self, id: &str) -> Task<Message> {
         if self.running.is_some() {
             tracing::info!(%id, "macro shortcut ignored: a macro is running");
+            return Task::none();
+        }
+        // Pressed in the shortcut field of the editor: what it records.
+        if self.visible
+            && self
+                .editor
+                .as_deref()
+                .is_some_and(|e| e.is_macro() && e.has_focus(super::editor::HOTKEY_ID))
+        {
+            let hotkey = self.macro_hotkeys.asked.get(id).cloned();
+            self.set_macro_hotkey(hotkey);
             return Task::none();
         }
         tracing::info!(%id, "macro shortcut pressed");

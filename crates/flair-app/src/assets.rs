@@ -10,9 +10,18 @@ pub const INTER_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Inter-Reg
 pub const INTER_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/Inter-Medium.ttf");
 pub const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");
 pub const JETBRAINS_MONO: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
+/// The functions of Flair in the macro editor.
+pub const JETBRAINS_MONO_SEMIBOLD: &[u8] =
+    include_bytes!("../../../assets/fonts/JetBrainsMono-SemiBold.ttf");
 
-pub fn fonts() -> [&'static [u8]; 4] {
-    [INTER_REGULAR, INTER_MEDIUM, INTER_SEMIBOLD, JETBRAINS_MONO]
+pub fn fonts() -> [&'static [u8]; 5] {
+    [
+        INTER_REGULAR,
+        INTER_MEDIUM,
+        INTER_SEMIBOLD,
+        JETBRAINS_MONO,
+        JETBRAINS_MONO_SEMIBOLD,
+    ]
 }
 
 /// Fixed color of the application icon (executable, Start menu, `.desktop`).

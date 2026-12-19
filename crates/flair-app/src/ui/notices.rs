@@ -117,7 +117,7 @@ impl Waiting {
         }
     }
 
-    fn put(&mut self, notice: Notice) -> u64 {
+    pub(super) fn put(&mut self, notice: Notice) -> u64 {
         self.next += 1;
         self.notice = Some((self.next, notice));
         self.next
@@ -200,17 +200,9 @@ impl Flair {
                 self.info_rows.clear();
                 self.resize()
             }
-            // Its row, until the macro editor exists (milestone 3).
-            NoticeTarget::Macro { id, .. } => {
-                let name = self
-                    .macros
-                    .store()
-                    .and_then(|mut store| store.get(&id).map(|m| m.name.clone()));
-                match name {
-                    Some(name) => self.fill(name),
-                    None => self.resize(),
-                }
-            }
+            // Its editor, on the line; a draft being edited is kept.
+            NoticeTarget::Macro { .. } if self.editor.is_some() => self.resize(),
+            NoticeTarget::Macro { id, line } => self.edit_macro_at(&id, line),
         };
         Task::batch([show, open])
     }

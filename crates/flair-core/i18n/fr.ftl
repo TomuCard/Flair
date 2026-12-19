@@ -607,11 +607,23 @@ help-cat-macros = Macros
 cmd-macros = Macros
 cmd-macros-desc = Toutes les macros, filtrées par nom, mot-clé ou #tag
 cmd-macros-example = #travail
-macros-none = Aucune macro pour l'instant
-macros-none-desc = Elles se lisent dans macros.json, dans le dossier de données ; l'éditeur arrive bientôt
 macros-no-match = Aucune macro ne correspond
 macro-error-line = Erreur ligne { $line }
 macro-already-running = Une macro est déjà en cours
+macro-new = Créer une macro
+macro-new-desc = Nom, script, icône, mot-clé, raccourci et tags
+macro-editor-create = Créer une macro
+macro-editor-edit = Modifier la macro
+macro-editor-name-placeholder = Nom de la macro
+macro-editor-keyword-placeholder = Mot-clé
+macro-editor-hotkey-placeholder = Raccourci
+macro-editor-code-placeholder = Script de la macro, par exemple key("ctrl+t");
+macro-editor-arguments = { $count ->
+    [one] 1 argument : { $names }
+   *[other] { $count } arguments : { $names }
+}
+macro-saved = Enregistrée
+macro-hotkey-refused = { $hotkey } est déjà pris par une autre application
 macro-hotkey-unavailable-row = Raccourci indisponible
 macro-hotkey-unavailable = Raccourci { $hotkey } indisponible
 macro-hotkey-unavailable-desc = Pris par une autre application : « { $name } » ne peut pas être lancée par ce raccourci

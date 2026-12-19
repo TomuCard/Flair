@@ -598,11 +598,23 @@ help-cat-macros = Macros
 cmd-macros = Macros
 cmd-macros-desc = All macros, filtered by name, keyword or #tag
 cmd-macros-example = #work
-macros-none = No macros yet
-macros-none-desc = They are read from macros.json, in the data folder; the editor comes soon
 macros-no-match = No matching macro
 macro-error-line = Error on line { $line }
 macro-already-running = A macro is already running
+macro-new = Create a macro
+macro-new-desc = Name, script, icon, keyword, shortcut and tags
+macro-editor-create = Create a macro
+macro-editor-edit = Edit the macro
+macro-editor-name-placeholder = Macro name
+macro-editor-keyword-placeholder = Keyword
+macro-editor-hotkey-placeholder = Shortcut
+macro-editor-code-placeholder = Script of the macro, for example key("ctrl+t");
+macro-editor-arguments = { $count ->
+    [one] 1 argument: { $names }
+   *[other] { $count } arguments: { $names }
+}
+macro-saved = Saved
+macro-hotkey-refused = { $hotkey } is already used by another application
 macro-hotkey-unavailable-row = Shortcut unavailable
 macro-hotkey-unavailable = Shortcut { $hotkey } unavailable
 macro-hotkey-unavailable-desc = Used by another application: “{ $name }” cannot be run with this shortcut

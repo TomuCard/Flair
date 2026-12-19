@@ -7,7 +7,7 @@ use std::sync::Arc;
 use flair_core::result::BuiltinIcon;
 use flair_core::snippets::markup::Style;
 use iced::keyboard::Key;
-use iced::keyboard::key::Named;
+use iced::keyboard::key::{Code, Named, Physical};
 use iced::widget::text::Wrapping;
 use iced::widget::text_editor::{Binding, KeyPress};
 use iced::widget::{
@@ -77,6 +77,41 @@ fn binding(press: KeyPress, picker_open: bool) -> Option<Binding<Message>> {
     }
 }
 
+/// Keys of the code of a macro: indentation, comments, the line of the
+/// problem, undo; no formatting. `Ctrl+Enter`, `Ctrl+Tab` and `Escape` are
+/// left to the window.
+pub(super) fn code_binding(press: KeyPress) -> Option<Binding<Message>> {
+    let m = press.modifiers;
+    let custom = |m: Msg| Some(Binding::Custom(msg(m)));
+    if m.command() {
+        // `Ctrl+/`: where `/` is printed, or the key of `/` on a US layout.
+        let slash = matches!(press.key.as_ref(), Key::Character("/"))
+            || matches!(press.modified_key.as_ref(), Key::Character("/"))
+            || press.physical_key == Physical::Code(Code::Slash);
+        if slash {
+            return custom(Msg::Comment);
+        }
+        return match press.key.as_ref() {
+            Key::Character(c) => match c.to_lowercase().as_str() {
+                "z" if m.shift() => custom(Msg::Redo),
+                "z" => custom(Msg::Undo),
+                "y" => custom(Msg::Redo),
+                "g" => custom(Msg::GoToProblem),
+                // Formatting shortcuts of the snippets do nothing here.
+                "b" | "i" | "u" | "k" | "p" => None,
+                _ => Binding::from_key_press(press),
+            },
+            Key::Named(Named::Enter | Named::Tab | Named::Space) => None,
+            _ => Binding::from_key_press(press),
+        };
+    }
+    match press.key.as_ref() {
+        Key::Named(Named::Tab) => custom(Msg::Indent(m.shift())),
+        Key::Named(Named::Escape) => None,
+        _ => Binding::from_key_press(press),
+    }
+}
+
 /// Vertical padding of a one-line field, for its height.
 fn field_padding_y() -> f32 {
     ((design::EDITOR_FIELD_HEIGHT - design::EDITOR_TEXT_SIZE * 1.3) / 2.0).max(0.0)
@@ -94,12 +129,17 @@ impl Flair {
                 .height(design::SEPARATOR_HEIGHT)
                 .style(move |_| p.separator())
         };
-        let body = row![self.editor_text(e, p), self.editor_fields(e, p)]
-            .spacing(design::EDITOR_COLUMN_GAP)
-            .padding(design::EDITOR_PADDING)
-            .height(Fill);
+        let body: Element<'a, Message> = if e.is_macro() {
+            self.macro_body(e, p)
+        } else {
+            row![self.editor_text(e, p), self.editor_fields(e, p)]
+                .spacing(design::EDITOR_COLUMN_GAP)
+                .padding(design::EDITOR_PADDING)
+                .height(Fill)
+                .into()
+        };
         column![
-            self.editor_header(p),
+            self.editor_header(e, p),
             separator(),
             body,
             separator(),
@@ -108,7 +148,7 @@ impl Flair {
         .into()
     }
 
-    fn editor_header(&self, p: Palette) -> Element<'_, Message> {
+    fn editor_header<'a>(&'a self, e: &'a Editor, p: Palette) -> Element<'a, Message> {
         let back = svg(assets::editor(EditorIcon::Back))
             .width(design::EDITOR_HEADER_ICON)
             .height(design::EDITOR_HEADER_ICON)
@@ -131,7 +171,12 @@ impl Flair {
         let guide = mouse_area(rich_text([label]))
             .on_press(msg(Msg::Guide))
             .interaction(mouse::Interaction::Pointer);
-        container(row![back, space::horizontal(), guide].align_y(alignment::Vertical::Center))
+        // The guide of the macros comes with milestone 5.
+        let mut line = row![back, space::horizontal()].align_y(alignment::Vertical::Center);
+        if !e.is_macro() {
+            line = line.push(guide);
+        }
+        container(line)
             .padding(
                 Padding::ZERO
                     .left(design::INPUT_PADDING_X)
@@ -396,34 +441,95 @@ impl Flair {
     /// Right column: name and icon, keyword, tags; the icon grid and the tag
     /// list open over it.
     fn editor_fields<'a>(&'a self, e: &'a Editor, p: Palette) -> Element<'a, Message> {
-        let pad_y = field_padding_y();
-        let one_line = |id: &'static str, placeholder: String, value: &str, right: f32| {
-            text_input(&placeholder, value)
-                .id(Id::new(id))
-                .font(INTER)
-                .size(design::EDITOR_TEXT_SIZE)
-                .padding(
-                    Padding::ZERO
-                        .top(pad_y)
-                        .bottom(pad_y)
-                        .left(design::EDITOR_FIELD_PADDING)
-                        .right(right),
-                )
-                .style(move |_, status| p.field_input(status))
-        };
+        let name_field = self.name_field(e, p, "snippet-editor-name-placeholder");
 
-        // Name, and the icon with its chevron inside the same frame.
+        let keyword = self
+            .one_line(
+                KEYWORD_ID,
+                self.i18n.t("snippet-editor-keyword-placeholder"),
+                &e.keyword,
+                design::EDITOR_FIELD_PADDING,
+                p,
+            )
+            .on_input(|v| msg(Msg::Keyword(v)));
+
+        let group = |label: &str, field: Element<'a, Message>| -> Element<'a, Message> {
+            column![self.label(label, p), field]
+                .spacing(design::EDITOR_LABEL_GAP)
+                .into()
+        };
+        let mut fields = column![
+            group("snippet-editor-name", name_field),
+            group("snippet-editor-keyword", keyword.into()),
+            group(
+                "snippet-editor-tags",
+                self.tags_field(e, p, design::EDITOR_RIGHT_WIDTH)
+            ),
+        ]
+        .spacing(design::EDITOR_GROUP_GAP)
+        .width(design::EDITOR_RIGHT_WIDTH)
+        // The whole height: the lists opened over it are not cut.
+        .height(Fill);
+        if let Some(warning) = &e.warning {
+            fields = fields.push(
+                text(warning.clone())
+                    .size(design::HINT_SIZE)
+                    .font(INTER)
+                    .color(p.text_secondary),
+            );
+        }
+
+        let mut layers = stack![fields];
+        if e.icons.is_some() {
+            layers = layers.push(self.icon_grid(e, p, design::editor_group_top(1)));
+        }
+        if !e.tag_list.is_empty() {
+            layers = layers.push(self.tag_list(e, p, design::editor_group_top(3)));
+        }
+        container(layers)
+            .width(design::EDITOR_RIGHT_WIDTH)
+            .height(Fill)
+            .into()
+    }
+
+    /// A one-line field of the editor.
+    pub(super) fn one_line<'a>(
+        &self,
+        id: &'static str,
+        placeholder: String,
+        value: &str,
+        right: f32,
+        p: Palette,
+    ) -> iced::widget::TextInput<'a, Message> {
+        let pad_y = field_padding_y();
+        text_input(&placeholder, value)
+            .id(Id::new(id))
+            .font(INTER)
+            .size(design::EDITOR_TEXT_SIZE)
+            .padding(
+                Padding::ZERO
+                    .top(pad_y)
+                    .bottom(pad_y)
+                    .left(design::EDITOR_FIELD_PADDING)
+                    .right(right),
+            )
+            .style(move |_, status| p.field_input(status))
+    }
+
+    /// The name, and the icon with its chevron inside the same frame.
+    pub(super) fn name_field<'a>(
+        &'a self,
+        e: &'a Editor,
+        p: Palette,
+        placeholder: &str,
+    ) -> Element<'a, Message> {
         let icon_room = design::EDITOR_ICON_SIZE
             + design::EDITOR_SMALL_GAP
             + design::EDITOR_TOOL_ICON
             + 2.0 * design::EDITOR_FIELD_PADDING;
-        let name = one_line(
-            NAME_ID,
-            self.i18n.t("snippet-editor-name-placeholder"),
-            &e.name,
-            icon_room,
-        )
-        .on_input(|v| msg(Msg::Name(v)));
+        let name = self
+            .one_line(NAME_ID, self.i18n.t(placeholder), &e.name, icon_room, p)
+            .on_input(|v| msg(Msg::Name(v)));
         let chosen = svg(assets::builtin(BuiltinIcon::Snippet(e.icon)))
             .width(design::EDITOR_ICON_SIZE)
             .height(design::EDITOR_ICON_SIZE)
@@ -445,68 +551,31 @@ impl Flair {
         )
         .on_press(msg(Msg::ToggleIcons))
         .interaction(mouse::Interaction::Pointer);
-        let name_field = stack![
+        stack![
             name,
             container(row![space::horizontal(), picker])
                 .padding(Padding::ZERO.right(design::EDITOR_FIELD_PADDING))
                 .height(design::EDITOR_FIELD_HEIGHT)
                 .center_y(design::EDITOR_FIELD_HEIGHT),
-        ];
-
-        let keyword = one_line(
-            KEYWORD_ID,
-            self.i18n.t("snippet-editor-keyword-placeholder"),
-            &e.keyword,
-            design::EDITOR_FIELD_PADDING,
-        )
-        .on_input(|v| msg(Msg::Keyword(v)));
-
-        let group = |label: &str, field: Element<'a, Message>| -> Element<'a, Message> {
-            column![self.label(label, p), field]
-                .spacing(design::EDITOR_LABEL_GAP)
-                .into()
-        };
-        let mut fields = column![
-            group("snippet-editor-name", name_field.into()),
-            group("snippet-editor-keyword", keyword.into()),
-            group("snippet-editor-tags", self.tags_field(e, p)),
         ]
-        .spacing(design::EDITOR_GROUP_GAP)
-        .width(design::EDITOR_RIGHT_WIDTH)
-        // The whole height: the lists opened over it are not cut.
-        .height(Fill);
-        if let Some(warning) = &e.warning {
-            fields = fields.push(
-                text(warning.clone())
-                    .size(design::HINT_SIZE)
-                    .font(INTER)
-                    .color(p.text_secondary),
-            );
-        }
-
-        let mut layers = stack![fields];
-        if e.icons.is_some() {
-            layers = layers.push(self.icon_grid(e, p));
-        }
-        if !e.tag_list.is_empty() {
-            layers = layers.push(self.tag_list(e, p));
-        }
-        container(layers)
-            .width(design::EDITOR_RIGHT_WIDTH)
-            .height(Fill)
-            .into()
+        .into()
     }
 
     /// Chosen tags as chips, then the field to type a new one; `+2` when
     /// they do not all fit.
-    fn tags_field<'a>(&'a self, e: &'a Editor, p: Palette) -> Element<'a, Message> {
+    pub(super) fn tags_field<'a>(
+        &'a self,
+        e: &'a Editor,
+        p: Palette,
+        width: f32,
+    ) -> Element<'a, Message> {
         // Rough width of a chip (12 px text): enough to keep room to type.
         let chip_width = |tag: &str| {
             #[allow(clippy::cast_precision_loss)]
             let chars = tag.chars().count() as f32;
             chars * 7.0 + 2.0 * design::EDITOR_CHIP_PADDING + design::EDITOR_SMALL_GAP
         };
-        let room = design::EDITOR_RIGHT_WIDTH - 2.0 * design::EDITOR_FIELD_PADDING - 64.0;
+        let room = width - 2.0 * design::EDITOR_FIELD_PADDING - 64.0;
         let mut used = 0.0;
         let mut shown = 0;
         for tag in &e.tags {
@@ -569,7 +638,13 @@ impl Flair {
     }
 
     /// The icon grid, under the name field, over the column.
-    fn icon_grid<'a>(&'a self, e: &'a Editor, p: Palette) -> Element<'a, Message> {
+    /// `top`: where the field under which it opens begins.
+    pub(super) fn icon_grid<'a>(
+        &'a self,
+        e: &'a Editor,
+        p: Palette,
+        top: f32,
+    ) -> Element<'a, Message> {
         let choices = e.icon_choices(&self.i18n);
         let selected = e
             .icons
@@ -627,16 +702,19 @@ impl Flair {
             .width(Fill)
             .style(move |_| p.popup());
         column![
-            space().height(
-                design::editor_group_top(1) - design::EDITOR_GROUP_GAP + design::EDITOR_SMALL_GAP
-            ),
+            space().height(top - design::EDITOR_GROUP_GAP + design::EDITOR_SMALL_GAP),
             opaque(popup)
         ]
         .into()
     }
 
-    /// The tag list, under the tags field.
-    fn tag_list<'a>(&'a self, e: &'a Editor, p: Palette) -> Element<'a, Message> {
+    /// The tag list, under the tags field (`top`: where it begins).
+    pub(super) fn tag_list<'a>(
+        &'a self,
+        e: &'a Editor,
+        p: Palette,
+        top: f32,
+    ) -> Element<'a, Message> {
         let rows = e.tag_list.iter().enumerate().map(|(i, choice)| {
             let label = match choice {
                 TagChoice::Existing(tag) => tag.clone(),
@@ -666,12 +744,24 @@ impl Flair {
             .width(Fill)
             .style(move |_| p.popup());
         column![
-            space().height(
-                design::editor_group_top(3) - design::EDITOR_GROUP_GAP + design::EDITOR_SMALL_GAP
-            ),
+            space().height(top - design::EDITOR_GROUP_GAP + design::EDITOR_SMALL_GAP),
             opaque(popup)
         ]
         .into()
+    }
+
+    /// A key drawn in a small frame (`Ctrl`, `↵`).
+    pub(super) fn keycap<'a>(key: String, p: Palette) -> Element<'a, Message> {
+        container(text(key).size(design::HINT_SIZE).font(INTER))
+            .padding(
+                Padding::ZERO
+                    .left(design::EDITOR_SMALL_GAP + 2.0)
+                    .right(design::EDITOR_SMALL_GAP + 2.0),
+            )
+            .height(design::EDITOR_KEYCAP_HEIGHT)
+            .center_y(design::EDITOR_KEYCAP_HEIGHT)
+            .style(move |_| p.keycap())
+            .into()
     }
 
     /// Footer: what the editor does (or its message), and « Save Ctrl ↵ ».
@@ -683,10 +773,11 @@ impl Flair {
                 .color(p.accent)
                 .into(),
             None => {
-                let id = if e.original.is_some() {
-                    "snippet-editor-edit"
-                } else {
-                    "snippet-editor-create"
+                let id = match &e.macro_part {
+                    Some(m) if m.original.is_some() => "macro-editor-edit",
+                    Some(_) => "macro-editor-create",
+                    None if e.original.is_some() => "snippet-editor-edit",
+                    None => "snippet-editor-create",
                 };
                 row![
                     svg(assets::builtin(BuiltinIcon::Snippet(e.icon)))
@@ -703,17 +794,7 @@ impl Flair {
                 .into()
             }
         };
-        let keycap = |key: String| {
-            container(text(key).size(design::HINT_SIZE).font(INTER))
-                .padding(
-                    Padding::ZERO
-                        .left(design::EDITOR_SMALL_GAP + 2.0)
-                        .right(design::EDITOR_SMALL_GAP + 2.0),
-                )
-                .height(design::EDITOR_KEYCAP_HEIGHT)
-                .center_y(design::EDITOR_KEYCAP_HEIGHT)
-                .style(move |_| p.keycap())
-        };
+        let keycap = |key: String| Self::keycap(key, p);
         let save = mouse_area(
             row![
                 text(self.i18n.t("snippet-editor-save"))

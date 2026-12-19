@@ -2,6 +2,11 @@
 //! with its formatting bar, name and icon, keyword and tags on the right.
 //! It replaces the search field and the list, in the same window.
 //!
+//! It edits macros too (macros spec, section 4), with what [`MacroPart`]
+//! adds: the fields in one line above the code, the global shortcut, the
+//! check of the script under it. Header, footer, fields, icon grid, tags,
+//! undo, `Escape` and the draft are shared.
+//!
 //! The text is edited as its source (no WYSIWYG), highlighted. The text
 //! widget of Iced has no undo: [`Undo`] keeps the states. The draft lives
 //! as long as Flair: hiding the window keeps it, saving or abandoning it
@@ -9,18 +14,22 @@
 
 mod flow;
 pub mod highlight;
+mod macro_flow;
+mod macro_view;
 pub mod view;
 
 use std::sync::Arc;
 
 use flair_core::i18n::I18n;
+use flair_core::macros::{Macro, code};
 use flair_core::rank::{Prepared, Ranker, fold_text};
+use flair_core::settings::Hotkey;
 use flair_core::snippets::catalog;
 use flair_core::snippets::editing::{self, Change, Snapshot, Undo};
 use flair_core::snippets::markup::Style;
 use flair_core::snippets::{MAX_TEXT_CHARS, Snippet, SnippetIcon};
 use iced::widget::Id;
-use iced::widget::text_editor::{Action, Content, Cursor, Edit, Position};
+use iced::widget::text_editor::{Action, Content, Cursor, Edit, Motion, Position};
 
 use crate::design;
 
@@ -30,6 +39,8 @@ pub const NAME_ID: &str = "snippet-name";
 pub const KEYWORD_ID: &str = "snippet-keyword";
 pub const TAGS_ID: &str = "snippet-tags";
 pub const ICON_FILTER_ID: &str = "snippet-icon-filter";
+/// The global shortcut of a macro.
+pub const HOTKEY_ID: &str = "macro-hotkey";
 
 #[derive(Debug, Clone)]
 pub enum Msg {
@@ -55,6 +66,35 @@ pub enum Msg {
     PickPlaceholder(usize),
     /// Opens the guide of the placeholders.
     Guide,
+    /// Macros: `Tab` (`false`) or `Shift+Tab` (`true`) in the code.
+    Indent(bool),
+    /// Macros: `Ctrl+/`.
+    Comment,
+    /// Macros: `Ctrl+G`, or a click on the line under the code.
+    GoToProblem,
+    /// Macros: what is typed in the shortcut field (it records keys).
+    HotkeyTyped,
+}
+
+/// What a macro editor adds to the shared one.
+#[derive(Debug, Clone, Default)]
+pub struct MacroPart {
+    /// The macro modified; `None` for a new one.
+    pub original: Option<Macro>,
+    pub hotkey: Option<Hotkey>,
+    /// The line under the code.
+    pub status: Option<Status>,
+}
+
+/// The line under the code: the first error, else the first warning, else
+/// the arguments found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    pub text: String,
+    /// An error: in accent.
+    pub error: bool,
+    /// Where `Ctrl+G` goes (1-based).
+    pub line: Option<usize>,
 }
 
 /// A button of the formatting bar.
@@ -106,6 +146,7 @@ struct Draft {
     icon: SnippetIcon,
     keyword: String,
     tags: Vec<String>,
+    hotkey: Option<Hotkey>,
 }
 
 pub struct Editor {
@@ -143,6 +184,8 @@ pub struct Editor {
     /// Where to go back: the query and the selected row.
     pub back_input: String,
     pub back_row: Option<String>,
+    /// Editing a macro.
+    pub macro_part: Option<Box<MacroPart>>,
     initial: Draft,
 }
 
@@ -196,17 +239,140 @@ impl Editor {
             lines: Arc::default(),
             back_input,
             back_row,
+            macro_part: None,
             initial: Draft {
                 name: String::new(),
                 text: String::new(),
                 icon: SnippetIcon::default(),
                 keyword: String::new(),
                 tags: Vec::new(),
+                hotkey: None,
             },
         };
         editor.initial = editor.draft();
         editor.highlight(&text);
         editor
+    }
+
+    /// An editor on the macro `start`; `original` is the macro it modifies.
+    pub fn for_macro(
+        original: Option<Macro>,
+        start: &Macro,
+        back_input: String,
+        back_row: Option<String>,
+    ) -> Self {
+        let fields = Snippet {
+            icon: start.icon,
+            keyword: start.keyword.clone(),
+            tags: start.tags.clone(),
+            ..Snippet::new(&start.name, &start.script)
+        };
+        let mut editor = Self::new(None, &fields, back_input, back_row);
+        editor.macro_part = Some(Box::new(MacroPart {
+            original,
+            hotkey: start.hotkey.clone(),
+            status: None,
+        }));
+        editor.initial = editor.draft();
+        let text = editor.text();
+        editor.highlight(&text);
+        editor
+    }
+
+    pub fn is_macro(&self) -> bool {
+        self.macro_part.is_some()
+    }
+
+    /// The shortcut chosen for the macro.
+    pub fn hotkey(&self) -> Option<&Hotkey> {
+        self.macro_part.as_ref().and_then(|m| m.hotkey.as_ref())
+    }
+
+    /// The macro to save.
+    pub fn macro_candidate(&self) -> Macro {
+        let original = self.macro_part.as_ref().and_then(|m| m.original.clone());
+        let mut m = original.unwrap_or_else(|| Macro {
+            // No id: the store gives one.
+            id: String::new(),
+            ..Macro::new("", "")
+        });
+        m.name.clone_from(&self.name);
+        m.script = self.text();
+        m.icon = self.icon;
+        m.keyword = Some(self.keyword.trim().to_owned()).filter(|k| !k.is_empty());
+        m.tags.clone_from(&self.tags);
+        m.hotkey = self.hotkey().cloned();
+        m
+    }
+
+    /// Puts the cursor at the start of a line (1-based) of the code.
+    pub fn go_to_line(&mut self, line: usize) {
+        let text = self.text();
+        let row = line.saturating_sub(1);
+        let indent = text
+            .split('\n')
+            .nth(row)
+            .map_or(0, |l| l.len() - l.trim_start().len());
+        self.undo.cut();
+        self.content.move_to(Cursor {
+            position: Position {
+                line: row,
+                column: indent,
+            },
+            selection: None,
+        });
+        self.focus = Some(Id::new(TEXT_ID));
+    }
+
+    /// An edit of the code computed on its text and selection (indent,
+    /// comment), recorded for undo.
+    pub fn edit_code(&mut self, edit: impl FnOnce(&Snapshot) -> Snapshot) {
+        let before = self.snapshot();
+        let after = edit(&before);
+        if after != before {
+            self.undo.record(&before, Change::Other);
+            self.restore(&after);
+        }
+    }
+
+    /// `Enter` in the code: the line break keeps the indentation. Done with
+    /// the actions of the widget, which keep its scroll.
+    fn code_line_break(&mut self) {
+        let before = self.snapshot();
+        let (first, second) = code::line_break(&before);
+        self.content
+            .perform(Action::Edit(Edit::Paste(Arc::new(first))));
+        if let Some(second) = second {
+            self.content
+                .perform(Action::Edit(Edit::Paste(Arc::new(second))));
+            self.content.perform(Action::Move(Motion::Up));
+            self.content.perform(Action::Move(Motion::End));
+        }
+        self.edited(&before, Change::Other);
+    }
+
+    /// A `}` typed after the spaces of a line only: one level less.
+    fn code_closing(&mut self, c: char) -> bool {
+        let before = self.snapshot();
+        let Some(removed) = code::closing_spaces(&before, c) else {
+            return false;
+        };
+        for _ in 0..removed {
+            self.content.perform(Action::Edit(Edit::Backspace));
+        }
+        self.content.perform(Action::Edit(Edit::Insert(c)));
+        self.edited(&before, Change::Other);
+        true
+    }
+
+    /// After an edit: recorded for undo, highlighted.
+    fn edited(&mut self, before: &Snapshot, change: Change) {
+        let text = self.text();
+        if text != before.text {
+            self.undo.record(before, change);
+            self.highlight(&text);
+            self.touched();
+        }
     }
 
     /// The text, line breaks as `\n`.
@@ -221,6 +387,7 @@ impl Editor {
             icon: self.icon,
             keyword: self.keyword.clone(),
             tags: self.tags.clone(),
+            hotkey: self.hotkey().cloned(),
         }
     }
 
@@ -236,7 +403,11 @@ impl Editor {
 
     fn highlight(&mut self, text: &str) {
         self.generation += 1;
-        self.lines = Arc::new(highlight::spans(text));
+        self.lines = Arc::new(if self.is_macro() {
+            highlight::code_spans(text)
+        } else {
+            highlight::spans(text)
+        });
     }
 
     /// Something changed: the footer and a pending `Escape` no longer apply.
@@ -281,6 +452,13 @@ impl Editor {
             self.content.perform(action);
             return;
         };
+        if self.is_macro() {
+            match edit {
+                Edit::Enter => return self.code_line_break(),
+                Edit::Insert(c) if self.code_closing(*c) => return,
+                _ => {}
+            }
+        }
         let change = match edit {
             Edit::Insert(c) => Change::Insert(*c),
             Edit::Enter => Change::Insert('\n'),
@@ -295,12 +473,7 @@ impl Editor {
             Change::Other
         };
         self.content.perform(action);
-        let text = self.text();
-        if text != before.text {
-            self.undo.record(&before, change);
-            self.highlight(&text);
-            self.touched();
-        }
+        self.edited(&before, change);
     }
 
     /// A button or shortcut of the formatting bar.
@@ -519,7 +692,6 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iced::widget::text_editor::Motion;
 
     fn editor(text: &str) -> Editor {
         let mut s = Snippet::new("Adresse", text);

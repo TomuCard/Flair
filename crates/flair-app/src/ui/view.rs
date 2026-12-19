@@ -70,7 +70,7 @@ const INTER_SEMIBOLD: Font = Font {
     weight: Weight::Semibold,
     ..INTER
 };
-const MONO: Font = Font::with_name("JetBrains Mono");
+pub const MONO: Font = Font::with_name("JetBrains Mono");
 
 /// Height of the row showing `item`.
 pub fn row_height(item: &ResultItem) -> f32 {

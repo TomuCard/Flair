@@ -117,6 +117,15 @@ pub const EDITOR_POPUP_ROW_HEIGHT: f32 = 32.0;
 pub const EDITOR_POPUP_ROWS: usize = 3;
 pub const EDITOR_POPUP_PADDING: f32 = 8.0;
 
+/// Macro editor: the fields in one line above the code (680 − 2 × 16 =
+/// 648 px: name and icon, keyword, shortcut, then the tags take the rest).
+pub const MACRO_FIELD_GAP: f32 = 8.0;
+pub const MACRO_NAME_WIDTH: f32 = 200.0;
+pub const MACRO_KEYWORD_WIDTH: f32 = 120.0;
+pub const MACRO_HOTKEY_WIDTH: f32 = 136.0;
+/// The code, in JetBrains Mono.
+pub const MACRO_CODE_SIZE: f32 = 13.0;
+
 #[cfg(test)]
 /// Height of the editor body, between the header and the footer, inside
 /// the window border (the window is as tall as it can be).
@@ -296,6 +305,10 @@ mod tests {
             EDITOR_KEYCAP_HEIGHT,
             EDITOR_CHIP_HEIGHT,
             EDITOR_CHIP_PADDING,
+            MACRO_FIELD_GAP,
+            MACRO_NAME_WIDTH,
+            MACRO_KEYWORD_WIDTH,
+            MACRO_HOTKEY_WIDTH,
             EDITOR_ICON_CELL,
             EDITOR_ICON_SIZE,
             EDITOR_POPUP_ROW_HEIGHT,

@@ -385,6 +385,7 @@ impl Flair {
             }
             "notifications:test" => self.test_notice(),
             "snippet:new" => self.new_snippet(),
+            "macro:new" => self.new_macro(),
             "export" => self.set_screen(Some(Screen::Export)),
             "export:all" => self.pick_export(false),
             "export:settings" => self.pick_export(true),

@@ -2974,6 +2974,179 @@ pub(super) mod tests {
         );
     }
 
+    /// Types in the code of the editor; `\n` is `Enter`.
+    fn type_code(app: &mut Flair, code: &str) {
+        use iced::widget::text_editor::{Action, Edit};
+        for c in code.chars() {
+            let edit = if c == '\n' {
+                Edit::Enter
+            } else {
+                Edit::Insert(c)
+            };
+            let _ = app.update(Message::Editor(editor::Msg::Text(Action::Edit(edit))));
+        }
+    }
+
+    fn status(app: &Flair) -> Option<editor::Status> {
+        app.editor
+            .as_deref()
+            .and_then(|e| e.macro_part.as_ref())
+            .and_then(|m| m.status.clone())
+    }
+
+    #[test]
+    fn a_new_macro_is_written_checked_and_saved() {
+        let mut app = app();
+        let _ = app.new_macro();
+        let _ = app.update(Message::Editor(editor::Msg::Name("Ticket".into())));
+        // Indentation follows the braces.
+        type_code(&mut app, "for i in 0..2 {\nkey(\"tab\");\n}");
+        let e = app.editor.as_deref().expect("editor");
+        assert_eq!(e.text(), "for i in 0..2 {\n    key(\"tab\");\n}");
+        assert_eq!(status(&app), None);
+        type_code(&mut app, "\nlet c = arg(\"client\");");
+        assert_eq!(
+            status(&app).map(|s| (s.text, s.error)),
+            Some(("1 argument : client".to_owned(), false))
+        );
+        let _ = app.update(Message::Editor(editor::Msg::Keyword("!t".into())));
+
+        // The shortcut field records the keys; `Backspace` empties it.
+        let _ = app.update(Message::Editor(editor::Msg::Focused(
+            iced::widget::Id::new(editor::HOTKEY_ID),
+        )));
+        let ctrl_alt = Modifiers::CTRL | Modifiers::ALT;
+        press(&mut app, Key::Character("t".into()), Code::KeyT, ctrl_alt);
+        assert_eq!(
+            editor(&app).hotkey().map(ToString::to_string).as_deref(),
+            Some("Ctrl+Alt+T")
+        );
+        named(&mut app, Named::Backspace, Code::Backspace);
+        assert_eq!(editor(&app).hotkey(), None);
+        // Flair's shortcut: said at once.
+        press(
+            &mut app,
+            Key::Named(Named::Space),
+            Code::Space,
+            Modifiers::ALT,
+        );
+        assert_eq!(
+            status(&app).map(|s| (s.text, s.error)),
+            Some(("C'est le raccourci de Flair".to_owned(), true))
+        );
+        press(&mut app, Key::Character("t".into()), Code::KeyT, ctrl_alt);
+        // `Tab` keeps its role in this field.
+        named(&mut app, Named::Tab, Code::Tab);
+        assert!(editor(&app).hotkey().is_some());
+
+        save(&mut app);
+        assert!(app.editor.is_none());
+        let saved = app.macros.store().expect("store").items()[0].clone();
+        assert_eq!(saved.name, "Ticket");
+        assert_eq!(saved.keyword.as_deref(), Some("!t"));
+        assert_eq!(
+            saved.hotkey.map(|h| h.to_string()).as_deref(),
+            Some("Ctrl+Alt+T")
+        );
+        assert!(saved.script.ends_with("let c = arg(\"client\");"));
+    }
+
+    #[test]
+    fn the_macro_editor_refuses_errors_and_goes_to_them() {
+        let mut app = app();
+        let _ = app.new_macro();
+        let _ = app.update(Message::Editor(editor::Msg::Name("Copie".into())));
+        type_code(&mut app, "key(\"ctrl+c\");\nkey(\"ctlr+v\");");
+        let problem = status(&app).expect("status");
+        assert!(problem.error);
+        assert_eq!(problem.line, Some(2));
+        assert!(problem.text.starts_with("Ligne 2 : "), "{}", problem.text);
+        // Elsewhere, then saved: refused, the cursor on the line.
+        let _ = app.update(Message::Editor(editor::Msg::Text(
+            iced::widget::text_editor::Action::Move(
+                iced::widget::text_editor::Motion::DocumentStart,
+            ),
+        )));
+        save(&mut app);
+        let e = editor(&app);
+        assert_eq!(e.footer.as_deref(), Some(problem.text.as_str()));
+        assert_eq!(e.content.cursor().position.line, 1);
+        assert!(app.macros.store().expect("store").items().is_empty());
+
+        // A name already taken: said under the code too.
+        add_macro(&app, "Autre", "key(\"tab\");", None);
+        let _ = app.update(Message::Editor(editor::Msg::Name("autre".into())));
+        let _ = app.update(Message::Editor(editor::Msg::Text(
+            iced::widget::text_editor::Action::SelectAll,
+        )));
+        type_code(&mut app, "key(\"ctrl+v\");");
+        assert_eq!(
+            status(&app).map(|s| s.text),
+            Some("Une macro s'appelle déjà « Autre »".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_code_is_indented_and_commented_by_lines() {
+        let mut app = app();
+        let _ = app.new_macro();
+        type_code(&mut app, "key(\"a\");\nkey(\"b\");");
+        let _ = app.update(Message::Editor(editor::Msg::Text(
+            iced::widget::text_editor::Action::SelectAll,
+        )));
+        edit(&mut app, editor::Msg::Indent(false));
+        assert_eq!(editor(&app).text(), "    key(\"a\");\n    key(\"b\");");
+        edit(&mut app, editor::Msg::Comment);
+        assert_eq!(
+            editor(&app).text(),
+            "    // key(\"a\");\n    // key(\"b\");"
+        );
+        edit(&mut app, editor::Msg::Indent(true));
+        assert_eq!(editor(&app).text(), "// key(\"a\");\n// key(\"b\");");
+        edit(&mut app, editor::Msg::Undo);
+        edit(&mut app, editor::Msg::Undo);
+        assert_eq!(editor(&app).text(), "    key(\"a\");\n    key(\"b\");");
+        // `Tab` in the code stays there (the field indents).
+        named(&mut app, Named::Tab, Code::Tab);
+        assert!(editor(&app).has_focus(editor::TEXT_ID));
+    }
+
+    #[test]
+    fn a_macro_is_edited_from_its_row_or_its_notice() {
+        let mut app = app();
+        let id = add_macro(
+            &app,
+            "Ticket",
+            "key(\"tab\");\nkey(\"ctrl+v\");\nstop();",
+            None,
+        );
+        list_macros(&mut app);
+        ctrl(&mut app, "e", Code::KeyE);
+        assert_eq!(
+            editor(&app).text(),
+            "key(\"tab\");\nkey(\"ctrl+v\");\nstop();"
+        );
+        assert!(
+            editor(&app)
+                .macro_part
+                .as_ref()
+                .is_some_and(|m| m.original.is_some())
+        );
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(app.editor.is_none());
+
+        // The notice of an error: its editor on the line.
+        let _ = app.hide();
+        let n = app.waiting.put(flair_core::notice::Notice {
+            kind: flair_core::notice::NoticeKind::MacroFailed,
+            title: "Macro « Ticket » arrêtée ligne 3".into(),
+            body: None,
+            target: Some(flair_core::notice::NoticeTarget::Macro { id, line: Some(3) }),
+        });
+        let _ = app.notice_clicked(n);
+        assert_eq!(editor(&app).content.cursor().position.line, 2);
+    }
+
     #[test]
     fn a_macro_is_pinned_then_deleted_and_restored() {
         let mut app = app();
