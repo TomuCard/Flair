@@ -23,6 +23,12 @@ pub enum NoticeKind {
     ConfigInvalid,
     /// The last update did not start: the previous version is back.
     UpdateRolledBack,
+    /// A macro stopped on an error, or could not start.
+    MacroFailed,
+    /// A macro ended with `stop("message")`.
+    MacroMessage,
+    /// A macro stopped by Flair's global shortcut (said in Flair, shown).
+    MacroStopped,
 }
 
 impl NoticeKind {
@@ -40,6 +46,9 @@ pub enum NoticeTarget {
     Query(String),
     /// The rows of the configuration errors (empty field).
     ConfigIssues,
+    /// A macro, at a line of its script (its editor; its row until the
+    /// editor exists).
+    Macro { id: String, line: Option<usize> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

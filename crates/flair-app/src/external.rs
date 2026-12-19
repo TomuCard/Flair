@@ -33,6 +33,8 @@ pub enum External {
     NoticeUnsent(u64),
     /// Time to send the trial notice (`> notifications test`).
     NoticeTest,
+    /// The macro played has ended.
+    MacroDone(Box<crate::ui::MacroDone>),
 }
 
 struct Channel {

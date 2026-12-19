@@ -85,6 +85,17 @@ stats-notifications-value = { $count ->
     [one] { $count } envoyée
    *[other] { $count } envoyées
 }
+stats-macros = Macros
+stats-macros-value = { $run ->
+    [one] { $run } jouée
+   *[other] { $run } jouées
+}, { $stopped ->
+    [one] { $stopped } arrêtée
+   *[other] { $stopped } arrêtées
+}, { $failed ->
+    [one] { $failed } erreur
+   *[other] { $failed } erreurs
+}
 stats-last-show = Dernier affichage
 stats-renderer = Moteur de rendu
 stats-hotkey = Raccourci global
@@ -599,12 +610,20 @@ macros-none = Aucune macro pour l'instant
 macros-none-desc = Elles se lisent dans macros.json, dans le dossier de données ; l'éditeur arrive bientôt
 macros-no-match = Aucune macro ne correspond
 macro-error-line = Erreur ligne { $line }
-macro-not-yet = Cette version de Flair ne joue pas encore les macros
-macro-valid = Aucune erreur dans le script
-macro-arguments = { $count ->
-    [one] 1 argument : { $names }
-   *[other] { $count } arguments : { $names }
-}
+macro-already-running = Une macro est déjà en cours
+macro-not-played = Macro « { $name } » non jouée
+macro-stopped = Macro « { $name } » arrêtée
+macro-stopped-line = Macro « { $name } » arrêtée ligne { $line }
+macro-err-keys-unavailable = Flair ne peut pas envoyer de touches dans cette session
+macro-err-elevated = La fenêtre active est lancée en administrateur, Windows bloque les touches simulées
+macro-err-flair-active = La fenêtre active est Flair : aucune touche n'a été envoyée
+macro-err-keys-refused = Le système a refusé les touches simulées
+macro-err-no-such-key = Cette touche n'existe pas sur ce clavier
+macro-err-clipboard = Le presse-papier est indisponible
+macro-err-not-opened = Impossible de l'ouvrir
+macro-err-no-window = Aucune fenêtre de { $app } après { $seconds } s
+macro-err-launch-time = Une attente de { $seconds } s n'est pas possible (0 à 3600 s)
+macro-err-endless-loop = Boucle sans fin ?
 macro-delete-again = Ctrl+Suppr à nouveau pour supprimer cette macro
 macro-restored = Macro « { $name } » restaurée
 import-contents-macros = { $count } macro(s)

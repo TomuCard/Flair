@@ -10,9 +10,11 @@
 //! memory; nothing is written or logged. In the excluded applications they
 //! are not even kept.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
+use flair_core::settings::Hotkey;
+use flair_core::settings::config::ExpansionMode;
 use flair_core::snippets::keywords::{Matcher, Rules};
 
 use crate::paste::{self, Target};
@@ -31,6 +33,10 @@ static KEYSTROKES: AtomicU64 = AtomicU64::new(0);
 static ACTIVITY: AtomicU64 = AtomicU64::new(0);
 /// Flair is simulating keys.
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
+/// Observers running for the keyword expansion.
+static OBSERVERS: AtomicUsize = AtomicUsize::new(0);
+/// The key that stops the running macro.
+static STOP_KEY: Mutex<Option<StopKey>> = Mutex::new(None);
 
 pub fn keystrokes() -> u64 {
     KEYSTROKES.load(Ordering::Relaxed)
@@ -74,6 +80,12 @@ pub struct Observer {
     settings: Settings,
 }
 
+impl Drop for Observer {
+    fn drop(&mut self) {
+        OBSERVERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 impl Observer {
     pub fn settings(&self) -> &Settings {
         &self.settings
@@ -92,16 +104,105 @@ pub fn start(settings: Settings, on_typed: Callback) -> Option<Observer> {
     }
     let tracker = Tracker::new(&settings, on_typed);
     let imp = imp::Observer::start(tracker)?;
+    OBSERVERS.fetch_add(1, Ordering::SeqCst);
     Some(Observer {
         _imp: imp,
         settings,
     })
 }
 
-/// No key is counted while this lives (Flair types).
-pub(crate) struct Suspension;
+/// Modifiers held with a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Mods {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub super_key: bool,
+}
 
-pub(crate) fn suspend() -> Suspension {
+struct StopKey {
+    /// Virtual key (Windows) or key symbol (X11), as the observer sees it.
+    code: u32,
+    mods: Mods,
+    on_press: Arc<dyn Fn() + Send + Sync>,
+}
+
+/// Watches the stop key of a macro (`macros.stop_key`) until dropped, with
+/// the observer of the expansion (Windows lets a process observe the
+/// keyboard once): the one running, or one of its own. The key still goes
+/// to the active application.
+pub struct StopWatch {
+    _own: Option<imp::Observer>,
+}
+
+impl Drop for StopWatch {
+    fn drop(&mut self) {
+        if let Ok(mut key) = STOP_KEY.lock() {
+            *key = None;
+        }
+    }
+}
+
+/// Starts watching `key`; `None` when it cannot be (Wayland, unknown key).
+/// `on_press` is called from the observing thread.
+pub fn watch_stop_key(key: &Hotkey, on_press: Arc<dyn Fn() + Send + Sync>) -> Option<StopWatch> {
+    if !is_supported() {
+        return None;
+    }
+    let code = imp::key_code(&key.key)?;
+    let stop = StopKey {
+        code,
+        mods: Mods {
+            ctrl: key.ctrl,
+            alt: key.alt,
+            shift: key.shift,
+            super_key: key.super_key,
+        },
+        on_press,
+    };
+    *STOP_KEY.lock().ok()? = Some(stop);
+    let own = if OBSERVERS.load(Ordering::SeqCst) == 0 {
+        let settings = Settings {
+            rules: Rules {
+                keywords: Vec::new(),
+                mode: ExpansionMode::Immediate,
+                within_words: false,
+            },
+            excluded: Vec::new(),
+        };
+        let started = imp::Observer::start(Tracker::new(&settings, Arc::new(|_| {})));
+        if started.is_none() {
+            if let Ok(mut key) = STOP_KEY.lock() {
+                *key = None;
+            }
+            return None;
+        }
+        started
+    } else {
+        None
+    };
+    Some(StopWatch { _own: own })
+}
+
+/// A key pressed by the user (never one Flair simulates).
+pub(crate) fn key_down(code: u32, mods: Mods) {
+    if SUSPENDED.load(Ordering::SeqCst) {
+        return;
+    }
+    let on_press = STOP_KEY.lock().ok().and_then(|key| {
+        key.as_ref()
+            .filter(|k| k.code == code && k.mods == mods)
+            .map(|k| Arc::clone(&k.on_press))
+    });
+    if let Some(on_press) = on_press {
+        on_press();
+    }
+}
+
+/// No key is counted while this lives (Flair types).
+pub struct Suspension;
+
+pub fn suspend() -> Suspension {
     SUSPENDED.store(true, Ordering::SeqCst);
     Suspension
 }
@@ -274,7 +375,6 @@ fn combining(spacing: char) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flair_core::settings::config::ExpansionMode;
     use std::sync::Mutex;
 
     /// One test: the counters are shared by the whole process.

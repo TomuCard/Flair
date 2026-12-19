@@ -5,6 +5,8 @@
 //! Scripts are checked once after each change, not at each key: the row of
 //! a macro that cannot run says the line of its error.
 
+pub mod runtime;
+
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use flair_core::frecency::Frecency;

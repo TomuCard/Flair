@@ -1375,6 +1375,7 @@ dependencies = [
  "notify",
  "notify-debouncer-full",
  "proptest",
+ "rhai",
  "rkyv",
  "serde",
  "serde_json",

@@ -21,6 +21,10 @@ static EXPANSIONS: AtomicU64 = AtomicU64::new(0);
 static EXPANSION: AtomicBool = AtomicBool::new(false);
 /// Notifications accepted by the system.
 static NOTIFICATIONS: AtomicU64 = AtomicU64::new(0);
+/// Macros played, stopped (stop key, Flair's shortcut) and failed.
+static MACROS_RUN: AtomicU64 = AtomicU64::new(0);
+static MACROS_STOPPED: AtomicU64 = AtomicU64::new(0);
+static MACROS_FAILED: AtomicU64 = AtomicU64::new(0);
 static VISIBLE: AtomicBool = AtomicBool::new(false);
 static TRAY: AtomicBool = AtomicBool::new(false);
 static HOTKEY: Mutex<String> = Mutex::new(String::new());
@@ -53,6 +57,17 @@ pub fn record_show(duration: std::time::Duration) {
 
 pub fn count_expansion() {
     EXPANSIONS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The end of a macro.
+pub fn count_macro(stopped: bool, failed: bool) {
+    MACROS_RUN.fetch_add(1, Ordering::Relaxed);
+    if stopped {
+        MACROS_STOPPED.fetch_add(1, Ordering::Relaxed);
+    }
+    if failed {
+        MACROS_FAILED.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 pub fn count_notification() {
@@ -101,6 +116,9 @@ pub struct Snapshot {
     pub expansions: u64,
     /// Notifications sent.
     pub notifications: u64,
+    pub macros_run: u64,
+    pub macros_stopped: u64,
+    pub macros_failed: u64,
 }
 
 pub fn snapshot() -> Snapshot {
@@ -129,6 +147,9 @@ pub fn snapshot() -> Snapshot {
             .then(flair_platform::expansion::keystrokes),
         expansions: EXPANSIONS.load(Ordering::Relaxed),
         notifications: NOTIFICATIONS.load(Ordering::Relaxed),
+        macros_run: MACROS_RUN.load(Ordering::Relaxed),
+        macros_stopped: MACROS_STOPPED.load(Ordering::Relaxed),
+        macros_failed: MACROS_FAILED.load(Ordering::Relaxed),
     }
 }
 
@@ -192,6 +213,17 @@ pub fn lines(s: &Snapshot, i18n: &I18n) -> Vec<(String, String)> {
             i18n.t_args(
                 "stats-notifications-value",
                 &[("count", &s.notifications.to_string())],
+            ),
+        ),
+        (
+            i18n.t("stats-macros"),
+            i18n.t_args(
+                "stats-macros-value",
+                &[
+                    ("run", &s.macros_run.to_string()),
+                    ("stopped", &s.macros_stopped.to_string()),
+                    ("failed", &s.macros_failed.to_string()),
+                ],
             ),
         ),
         (

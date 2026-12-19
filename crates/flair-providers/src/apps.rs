@@ -110,6 +110,56 @@ impl AppsProvider {
             })
     }
 
+    /// The application with this id, or this name in one of its languages
+    /// (case and accents ignored): a macro stays valid from one computer to
+    /// another.
+    pub fn find(&self, name: &str) -> Option<App> {
+        let (Ok(texts), Ok(index)) = (self.shared.texts.read(), self.shared.index.read()) else {
+            return None;
+        };
+        let titled = |e: &&Entry| {
+            std::iter::once(e.app.title(&texts.lang))
+                .chain(std::iter::once(e.app.name.as_str()))
+                .chain(e.app.localized.iter().map(|(_, n)| n.as_str()))
+                .any(|n| flair_core::snippets::same_name(n, name))
+        };
+        let other = |e: &&Entry| {
+            e.alternatives
+                .iter()
+                .any(|n| flair_core::snippets::same_name(n, name))
+        };
+        let entries = &index.entries;
+        entries
+            .iter()
+            .find(|e| e.app.id == name)
+            .or_else(|| entries.iter().find(titled))
+            .or_else(|| entries.iter().find(other))
+            .map(|e| e.app.clone())
+    }
+
+    /// The name shown for the application of a window, from what tells it
+    /// (`flair_platform::focus::ActiveWindow::names`): an executable or a
+    /// window class among the names of an application, or its file.
+    pub fn name_of(&self, names: &[String]) -> Option<String> {
+        let (Ok(texts), Ok(index)) = (self.shared.texts.read(), self.shared.index.read()) else {
+            return None;
+        };
+        let wanted = |n: &str| names.iter().any(|w| w.eq_ignore_ascii_case(n));
+        index
+            .entries
+            .iter()
+            .find(|e| {
+                let file = e
+                    .app
+                    .id
+                    .rsplit(['/', ':'])
+                    .next()
+                    .map(|f| f.trim_end_matches(".desktop").trim_end_matches(".lnk"));
+                file.is_some_and(wanted) || e.alternatives.iter().any(|a| wanted(a))
+            })
+            .map(|e| e.app.title(&texts.lang).to_owned())
+    }
+
     /// Time since the last completed scan, if any.
     pub fn age(&self) -> Option<Duration> {
         self.shared

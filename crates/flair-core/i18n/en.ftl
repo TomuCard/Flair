@@ -85,6 +85,8 @@ stats-notifications-value = { $count ->
     [one] { $count } sent
    *[other] { $count } sent
 }
+stats-macros = Macros
+stats-macros-value = { $run } run, { $stopped } stopped, { $failed } failed
 stats-last-show = Last show
 stats-renderer = Renderer
 stats-hotkey = Global shortcut
@@ -599,12 +601,20 @@ macros-none = No macros yet
 macros-none-desc = They are read from macros.json, in the data folder; the editor comes soon
 macros-no-match = No matching macro
 macro-error-line = Error on line { $line }
-macro-not-yet = This version of Flair does not run macros yet
-macro-valid = No error in the script
-macro-arguments = { $count ->
-    [one] 1 argument: { $names }
-   *[other] { $count } arguments: { $names }
-}
+macro-already-running = A macro is already running
+macro-not-played = Macro “{ $name }” not run
+macro-stopped = Macro “{ $name }” stopped
+macro-stopped-line = Macro “{ $name }” stopped on line { $line }
+macro-err-keys-unavailable = Flair cannot send keys in this session
+macro-err-elevated = The active window runs as administrator: Windows blocks simulated keys
+macro-err-flair-active = The active window is Flair: no key was sent
+macro-err-keys-refused = The system refused the simulated keys
+macro-err-no-such-key = This key is not on this keyboard
+macro-err-clipboard = The clipboard is unavailable
+macro-err-not-opened = It cannot be opened
+macro-err-no-window = No window of { $app } after { $seconds } s
+macro-err-launch-time = A wait of { $seconds } s is not possible (0 to 3600 s)
+macro-err-endless-loop = Endless loop?
 macro-delete-again = Ctrl+Delete again to delete this macro
 macro-restored = Macro “{ $name }” restored
 import-contents-macros = { $count } macro(s)

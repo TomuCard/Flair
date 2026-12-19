@@ -17,6 +17,7 @@ use iced::widget::{
 };
 use iced::{Element, Fill, Length, Padding, Task, alignment};
 
+use flair_core::macros::check::{Argument as MacroArgument, ArgumentKey as MacroArgumentKey};
 use flair_core::result::{BuiltinIcon, SnippetMode};
 use flair_core::snippets::SnippetIcon;
 use flair_core::snippets::placeholder::ArgumentKey;
@@ -123,6 +124,9 @@ pub struct Args {
     missing: Option<usize>,
     preview: String,
     generation: u64,
+    /// A macro asks them: the keys of its arguments, in the order of the
+    /// fields; the preview is the start of its script.
+    for_macro: Option<Vec<MacroArgumentKey>>,
 }
 
 // The values and the preview may be private: never printed.
@@ -318,12 +322,64 @@ impl Flair {
             missing: None,
             preview: String::new(),
             generation: 0,
+            for_macro: None,
         }));
         Task::batch([
             operation::focus(Id::new(FIELD_IDS[0])),
             self.refresh_preview(),
             self.resize(),
         ])
+    }
+
+    /// The arguments of a macro, asked before it is played: the field row
+    /// shows the macro, the list below the start of its script.
+    pub(super) fn ask_macro_arguments(
+        &mut self,
+        id: &str,
+        name: &str,
+        icon: SnippetIcon,
+        script: &str,
+        arguments: Vec<MacroArgument>,
+    ) -> Task<Message> {
+        let keys: Vec<MacroArgumentKey> = arguments.iter().map(|a| a.key.clone()).collect();
+        let questions: Vec<Argument> = arguments
+            .into_iter()
+            .enumerate()
+            .map(|(i, a)| Argument {
+                key: ArgumentKey::Unnamed(i + 1),
+                name: Some(match a.key {
+                    MacroArgumentKey::Named(name) => name,
+                    MacroArgumentKey::Unnamed { snippet, index } => format!("{snippet} {index}"),
+                }),
+                default: a.default,
+                choices: a.choices,
+            })
+            .collect();
+        let preview: Vec<&str> = script
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .take(design::ARGS_PREVIEW_LINES)
+            .collect();
+        self.args = Some(Box::new(Args {
+            id: id.to_owned(),
+            row: format!("{}{id}", flair_providers::macros::ID_PREFIX),
+            mode: SnippetMode::Paste,
+            typed: None,
+            name: name.to_owned(),
+            icon,
+            source: String::new(),
+            library: Arc::new(Vec::new()),
+            clipboard: None,
+            values: vec![String::new(); questions.len()],
+            questions,
+            focus: 0,
+            choice: 0,
+            missing: None,
+            preview: preview.join("\n"),
+            generation: 0,
+            for_macro: Some(keys),
+        }));
+        Task::batch([operation::focus(Id::new(FIELD_IDS[0])), self.resize()])
     }
 
     /// Expands off the interface thread; [`Message::SnippetReady`] pastes.
@@ -387,6 +443,10 @@ impl Flair {
         let Some(args) = self.args.as_deref_mut() else {
             return Task::none();
         };
+        // A macro shows its script, not computed.
+        if args.for_macro.is_some() {
+            return Task::none();
+        }
         args.generation += 1;
         let generation = args.generation;
         let job = Job {
@@ -527,6 +587,17 @@ impl Flair {
         if let Some(i) = empty {
             args.missing = Some(i);
             return self.focus_argument(i);
+        }
+        if let Some(keys) = &args.for_macro {
+            // An argument left empty takes its default (`arg(name, default)`).
+            let values: HashMap<MacroArgumentKey, String> = keys
+                .iter()
+                .cloned()
+                .zip(args.values.iter().cloned())
+                .collect();
+            let id = args.id.clone();
+            self.args = None;
+            return self.start_macro(&id, values);
         }
         let job = Job {
             source: args.source.clone(),

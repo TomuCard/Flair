@@ -26,6 +26,12 @@ enum Request {
     },
     KeepReplaced,
     RestoreReplaced,
+    Write {
+        plain: String,
+        html: Option<String>,
+        done: Sender<Option<u64>>,
+    },
+    Mark(Sender<Option<u64>>),
 }
 
 /// The text replaced by a snippet being pasted.
@@ -39,6 +45,23 @@ struct Replaced {
 #[cfg(windows)]
 #[derive(PartialEq)]
 struct Mark(u32);
+
+#[cfg(windows)]
+impl Mark {
+    fn value(&self) -> u64 {
+        u64::from(self.0)
+    }
+}
+
+#[cfg(not(windows))]
+impl Mark {
+    fn value(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.0.hash(&mut hasher);
+        hasher.finish()
+    }
+}
 
 #[cfg(windows)]
 impl Mark {
@@ -133,6 +156,22 @@ fn start() -> Option<Sender<Request>> {
                         replaced = None;
                         Ok(())
                     }
+                    Request::Write { plain, html, done } => {
+                        let written = match html {
+                            Some(html) => clipboard.set_html(html, Some(plain)),
+                            None => clipboard.set_text(plain),
+                        };
+                        let mark = written
+                            .is_ok()
+                            .then(|| Mark::new(&mut clipboard).map(|m| m.value()))
+                            .flatten();
+                        let _ = done.send(mark);
+                        written
+                    }
+                    Request::Mark(reply) => {
+                        let _ = reply.send(Mark::new(&mut clipboard).map(|m| m.value()));
+                        Ok(())
+                    }
                     Request::RestoreReplaced => match replaced.take() {
                         // Something else was copied meanwhile: left alone.
                         Some(r) if Mark::new(&mut clipboard).as_ref() == Some(&r.mark) => {
@@ -203,4 +242,20 @@ pub(crate) fn keep_replaced() {
 /// the snippet.
 pub(crate) fn restore_replaced() {
     send(Request::RestoreReplaced);
+}
+
+/// Writes the clipboard and waits until it is written. Returns what tells
+/// this content ([`mark`]); `None` when it could not be written.
+pub fn write(plain: String, html: Option<String>) -> Option<u64> {
+    let (done, answer) = channel();
+    send(Request::Write { plain, html, done });
+    answer.recv().ok().flatten()
+}
+
+/// Tells the content of the clipboard: the same as [`write`] returned as
+/// long as nothing else was copied since.
+pub fn mark() -> Option<u64> {
+    let (reply, answer) = channel();
+    send(Request::Mark(reply));
+    answer.recv().ok().flatten()
 }

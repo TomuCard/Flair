@@ -15,6 +15,7 @@ mod snippet_expand;
 mod snippet_paste;
 mod view;
 
+pub use macro_run::MacroDone;
 pub use notices::{BrokenFile, broken_files};
 pub use screens::{bytes, should_offer_install};
 
@@ -119,6 +120,10 @@ pub struct Flair {
     /// Window that had the focus when Flair was shown (`None`: nowhere to
     /// paste).
     paste_target: Option<flair_platform::paste::Target>,
+    /// The same for a macro: the desktop and the taskbar count.
+    macro_target: Option<flair_platform::focus::Target>,
+    /// The macro being played.
+    running: Option<macro_run::Running>,
     /// Observes the keywords typed elsewhere (`snippets.expansion`).
     observer: Option<flair_platform::expansion::Observer>,
     /// The snippet being used is copied, not pasted: say why.
@@ -351,6 +356,8 @@ impl Flair {
             editor: None,
             args: None,
             paste_target: None,
+            macro_target: None,
+            running: None,
             observer: None,
             explain_copy: false,
             snippets: init.sources.as_ref().map_or_else(
@@ -653,6 +660,13 @@ impl Flair {
         tracing::info!(?event, visible = self.visible, "external event");
         match event {
             External::Show => self.show(),
+            // Flair's shortcut stops the macro being played and shows Flair,
+            // which says where it stopped.
+            External::Toggle if self.running.is_some() => {
+                self.stop_macro(flair_providers::macros::runtime::StopCause::FlairHotkey);
+                self.held_key = key_guard::shortcut_key(&self.config.hotkey);
+                self.show()
+            }
             External::Toggle => {
                 if self.visible {
                     self.hide()
@@ -684,6 +698,7 @@ impl Flair {
             External::NoticeClicked(n) => self.notice_clicked(n),
             External::NoticeUnsent(n) => self.notice_unsent(n),
             External::NoticeTest => self.notify(self.trial_notice()),
+            External::MacroDone(done) => self.macro_done(*done),
             External::SystemTheme(dark) => {
                 tracing::info!(dark, "system theme changed");
                 crate::themes::set_system_dark(Some(dark));
@@ -2757,11 +2772,11 @@ pub(super) mod tests {
         assert_eq!(
             titles,
             [
+                "Macro « Ticket » non jouée",
                 "Ligne 2 : « alt+space » est le raccourci de Flair, il arrêterait la macro",
-                "Ligne 3 : keys() n'existe pas, voulez-vous dire key() ?"
             ]
         );
-        // Without an error: not run yet, its arguments are told.
+        // Without an error: its argument is asked, then it is played.
         let mut item = app
             .macros
             .store()
@@ -2769,15 +2784,91 @@ pub(super) mod tests {
             .get(&id)
             .cloned()
             .expect("macro");
-        item.script = "paste(arg(\"client\"));".into();
+        item.script = "// Ticket\npaste(arg(\"client\"));".into();
         let saved = app.macros.store().expect("store").update(item, |_, _, _| 0);
         assert_eq!(saved, Ok(Some(0)));
         let _ = app.run_macro(&id);
-        assert_eq!(app.rows()[0].title, app.i18n.t("macro-not-yet"));
-        assert_eq!(
-            app.rows()[0].subtitle.as_deref(),
-            Some("1 argument : client")
+        assert_eq!(snippet_args_values(&app), [""]);
+        let _ = app.update(Message::Args(snippet_args::ArgsMsg::Input(
+            0,
+            "ACME".into(),
+        )));
+        press(
+            &mut app,
+            Key::Named(Named::Enter),
+            Code::Enter,
+            Modifiers::empty(),
         );
+        // Played (not in UI tests, which never type): Flair hides.
+        assert!(app.args.is_none());
+        assert!(!app.visible);
+    }
+
+    fn snippet_args_values(app: &Flair) -> Vec<String> {
+        app.args.as_deref().expect("arguments").values().to_vec()
+    }
+
+    #[test]
+    fn the_end_of_a_macro_is_told_when_needed() {
+        use flair_providers::macros::runtime::{Outcome, RunError, StopCause};
+        let mut app = app();
+        let id = add_macro(&app, "Ticket", "key(\"tab\");", None);
+        // Played while Flair is hidden.
+        let _ = app.hide();
+        let done = |outcome| MacroDone {
+            id: id.clone(),
+            name: "Ticket".into(),
+            outcome,
+        };
+        // Silent: finished, stop() without a message, the stop key.
+        for outcome in [
+            Outcome::Finished,
+            Outcome::Halted {
+                message: None,
+                line: Some(2),
+            },
+            Outcome::Stopped {
+                cause: StopCause::StopKey,
+                line: Some(1),
+            },
+        ] {
+            let _ = app.macro_done(done(outcome));
+            assert!(app.waiting.notice.is_none());
+        }
+        let _ = app.macro_done(done(Outcome::Failed {
+            error: RunError::AppNotFound("Firefox".into()),
+            line: Some(3),
+            function: Some("launch"),
+        }));
+        let (_, notice) = app.waiting.notice.clone().expect("notice");
+        assert_eq!(notice.title, "Macro « Ticket » arrêtée ligne 3");
+        assert_eq!(
+            notice.body.as_deref(),
+            Some("« Firefox » est introuvable sur ce PC")
+        );
+        assert_eq!(
+            notice.target,
+            Some(flair_core::notice::NoticeTarget::Macro {
+                id: id.clone(),
+                line: Some(3)
+            })
+        );
+        let _ = app.macro_done(done(Outcome::Halted {
+            message: Some("Rien à coller".into()),
+            line: Some(1),
+        }));
+        let (_, notice) = app.waiting.notice.clone().expect("notice");
+        assert_eq!(
+            (notice.title.as_str(), notice.body.as_deref()),
+            ("Ticket", Some("Rien à coller"))
+        );
+        // Stopped by Flair's shortcut: Flair is shown and says it.
+        let _ = app.update(Message::External(External::Show));
+        let _ = app.macro_done(done(Outcome::Stopped {
+            cause: StopCause::FlairHotkey,
+            line: Some(7),
+        }));
+        assert_eq!(app.rows()[0].title, "Macro « Ticket » arrêtée ligne 7");
     }
 
     #[test]

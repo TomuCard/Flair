@@ -114,7 +114,7 @@ Après |, sur tous les placeholders, appliqués de gauche à droite.
 
 ## Macros
 
-Des petits scripts qui pressent des touches, collent, lancent des applications. **En cours de développement** : cette version les lit, les trouve et les vérifie, mais ne les joue pas encore ; `Entrée` montre ce que la vérification a trouvé. Cahier des charges : [`PROMPT-MACRO.md`](PROMPT-MACRO.md).
+Des petits scripts qui pressent des touches, collent, lancent des applications. `Entrée` sur une macro la vérifie, demande ses arguments s'il y en a, cache Flair, rend le focus à la fenêtre d'avant et la joue. L'éditeur et les raccourcis globaux des macros arrivent dans les versions suivantes. Cahier des charges : [`PROMPT-MACRO.md`](PROMPT-MACRO.md).
 
 On les trouve comme les snippets : nom, mot-clé (`!ticket`), tag (`#travail`, qui garde les snippets et les macros) ou mot de la description, la première ligne de commentaire du script. `> macros` les liste toutes ; `Ctrl+F` épingle, `Ctrl+Suppr` deux fois supprime, `> annuler` restaure. Une macro dont le script a une erreur le dit dans sa ligne (« Erreur ligne 4 »).
 
@@ -132,7 +132,13 @@ key("enter");
 - **Vérification** (`flair-core/src/macros/check.rs`) : sans rien lancer, elle donne la ligne et un message traduit. Erreurs : syntaxe, variable non déclarée, mauvais nombre ou type de valeurs, touche inconnue, raccourci de Flair, plus de 3 arguments (ceux des snippets collés compris). Avertissements : fonction, application ou snippet introuvable. Les scripts sont vérifiés une fois après chaque changement, pas à chaque touche.
 - **Vitesse** : 1 ms au plus pour 2 000 macros, 15 ms pour la première recherche après un changement (`cargo bench -p flair-providers -- macros_2000`).
 - **`.flair`** : `data/macros.json` fait partie de l'export **Tout**, pas de « Réglages seulement ». « Ajouter » fusionne avec les règles des snippets et retire un raccourci déjà pris. Une macro est un script, importé sans vérification particulière : n'importez que des fichiers dont vous connaissez l'origine.
-- **Vie privée** : ni script, ni nom, ni mot-clé dans les logs, seulement des identifiants, des lignes et des nombres.
+- **Exécution** : un fil `macro`, une seule macro à la fois. `Échap` (`macros.stop_key`) l'arrête, sauf si c'est la macro qui envoie la touche ; le raccourci de Flair aussi, et Flair dit alors à quelle ligne. Une erreur arrête la macro et le notifie (« Macro « Ticket » arrêtée ligne 4 », et la raison) ; `stop("message")` notifie le message ; une fin normale, `stop()` ou `Échap` ne disent rien. Une boucle qui tourne sans rien envoyer s'arrête seule (« Boucle sans fin ? »).
+- **Garde-fous** : jamais de touche quand la fenêtre active est Flair, ni vers une fenêtre lancée en administrateur sous Windows (Windows les bloquerait sans le dire). Les touches de la macro ne déclenchent pas les mots-clés des snippets. Les modificateurs encore tenus (`Ctrl` de `Ctrl+Entrée`) sont relâchés au début, et tout ce que la macro a pressé l'est à la fin, même sur une erreur.
+- **Presse-papier** : `paste()` et `paste_snippet()` le remettent comme avant 500 ms après, sauf si quelque chose a été copié entre-temps (`macros.restore_clipboard`). Les terminaux Linux reçoivent `Ctrl+Maj+V`, xterm le texte tapé.
+- **Applications** : `launch()` lance comme la ligne d'une application (jamais en administrateur), attend sa fenêtre et la ramène devant si elle était déjà ouverte. Sous Wayland, Flair ne voit pas les fenêtres : `launch()` attend `macros.launch_blind_wait`, `focus()` et `wait_window()` répondent `false`, et les touches simulées ne sont pas possibles (la macro s'arrête avec une explication).
+- **Linux** : touches par XTEST ; un caractère absent de la disposition (`—`, `€` sur un clavier US) emprunte un code de touche libre le temps du texte. `env -u WAYLAND_DISPLAY cargo test -p flair-platform --test x11_input -- --ignored` le vérifie.
+- **Statistiques** : `flair --stats` compte les macros jouées, arrêtées et en erreur.
+- **Vie privée** : ni script, ni nom, ni mot-clé, ni texte tapé ou collé, ni titre de fenêtre, ni message dans les logs, seulement des identifiants, des lignes, des noms de fonctions et des durées.
 
 Fonctions (tableau généré depuis `flair-core/src/macros/catalog.rs`) :
 

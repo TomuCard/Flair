@@ -25,6 +25,7 @@ impl Flair {
             return;
         };
         self.paste_target = paste::target();
+        self.macro_target = flair_platform::focus::note();
         let can_paste = matches!(self.paste_target, Some(Target::Window(_)));
         sources.can_paste.store(can_paste, Ordering::Relaxed);
         tracing::debug!(

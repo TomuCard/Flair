@@ -98,7 +98,7 @@ const TEST_DELAY: Duration = Duration::from_secs(1);
 /// The notice waiting to be read, and the numbers given to notices.
 pub(super) struct Waiting {
     next: u64,
-    notice: Option<(u64, Notice)>,
+    pub(super) notice: Option<(u64, Notice)>,
     /// The notice of a hidden startup: the window shows if it is not sent.
     startup: Option<u64>,
 }
@@ -199,6 +199,17 @@ impl Flair {
             NoticeTarget::ConfigIssues => {
                 self.info_rows.clear();
                 self.resize()
+            }
+            // Its row, until the macro editor exists (milestone 3).
+            NoticeTarget::Macro { id, .. } => {
+                let name = self
+                    .macros
+                    .store()
+                    .and_then(|mut store| store.get(&id).map(|m| m.name.clone()));
+                match name {
+                    Some(name) => self.fill(name),
+                    None => self.resize(),
+                }
             }
         };
         Task::batch([show, open])

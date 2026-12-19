@@ -98,6 +98,11 @@ impl Keymap {
     }
 }
 
+/// Key symbol of a canonical key name (`flair_core::settings::Hotkey`).
+pub fn key_code(key: &str) -> Option<u32> {
+    crate::hotkey::x11::keysym(key)
+}
+
 /// The combining accent of a `dead_*` symbol.
 fn dead(symbol: u32) -> Option<char> {
     Some(match symbol {
@@ -256,6 +261,16 @@ fn observe(data: &RustConnection, context: record::Context, shared: &Mutex<Share
             rest = next;
             match event.response_type & 0x7f {
                 KEY_PRESS_EVENT => {
+                    let state = u16::from(event.state);
+                    super::key_down(
+                        shared.keymap.symbol(event.detail, 0),
+                        super::Mods {
+                            ctrl: state & CONTROL != 0,
+                            alt: state & ALT != 0,
+                            shift: state & SHIFT != 0,
+                            super_key: state & SUPER != 0,
+                        },
+                    );
                     let key = shared.keymap.translate(event.detail, event.state.into());
                     shared.tracker.key(key);
                 }

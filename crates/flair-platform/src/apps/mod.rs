@@ -16,7 +16,7 @@ pub mod desktop_entry;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 #[cfg(target_os = "linux")]
 use linux as imp;

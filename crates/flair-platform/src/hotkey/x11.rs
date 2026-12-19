@@ -51,7 +51,7 @@ impl Drop for Registration {
 }
 
 /// X11 keysym of a canonical key name (see `flair_core::settings::Hotkey`).
-fn keysym(key: &str) -> Option<u32> {
+pub(crate) fn keysym(key: &str) -> Option<u32> {
     let b = key.as_bytes();
     if b.len() == 1 && b[0].is_ascii_uppercase() {
         return Some(u32::from(b[0].to_ascii_lowercase()));
@@ -79,6 +79,7 @@ fn keysym(key: &str) -> Option<u32> {
         "Up" => 0xff52,
         "Right" => 0xff53,
         "Down" => 0xff54,
+        "Pause" => 0xff13,
         _ => return None,
     })
 }

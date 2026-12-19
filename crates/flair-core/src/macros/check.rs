@@ -115,7 +115,7 @@ pub struct Argument {
     pub choices: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ArgumentKey {
     Named(String),
     /// An unnamed `{argument}` of a pasted snippet.
