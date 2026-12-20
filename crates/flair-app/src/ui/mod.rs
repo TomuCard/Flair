@@ -665,6 +665,7 @@ impl Flair {
                 self.dev.shot_pending = self.dev.screenshot.is_some();
                 task
             }
+            Message::MousePressed if self.args.is_some() => self.args_clicked(),
             Message::MousePressed => self.editor_clicked(),
         }
     }
@@ -3782,14 +3783,23 @@ pub(super) mod tests {
         let row = format!("snippet:{id}");
         let _ = app.use_snippet(&row, &id, SnippetMode::Copy);
         assert!(app.args.is_some());
-        // The preview under the field, as tall as its lines.
+        // One row per argument, the preview under them, as tall as its lines.
         let _ = app.update(Message::Args(snippet_args::ArgsMsg::Preview(
             1,
             "Bonjour ,\n\nligne".into(),
         )));
-        assert_eq!(app.frame_height(), design::args_preview_window_height(3));
+        let single = design::ROW_HEIGHT_SINGLE;
+        assert_eq!(
+            app.frame_height(),
+            design::args_window_height([single, single], Some(3))
+        );
         // A required argument left empty: the screen stays, on it.
-        named(&mut app, Named::Enter, Code::Enter);
+        press(
+            &mut app,
+            Key::Named(Named::Enter),
+            Code::Enter,
+            Modifiers::CTRL,
+        );
         assert!(app.args.is_some());
         assert_eq!(args(&app).missing(), Some(0));
         let _ = app.update(Message::Args(snippet_args::ArgsMsg::Input(
@@ -3797,14 +3807,30 @@ pub(super) mod tests {
             "Durand".into(),
         )));
         assert_eq!(args(&app).missing(), None);
-        // The second one has choices: listed under the field.
-        named(&mut app, Named::Tab, Code::Tab);
+        // `Enter` goes on to the second one: its choices under it.
+        named(&mut app, Named::Enter, Code::Enter);
+        assert!(app.args.is_some());
         assert_eq!(args(&app).focus(), 1);
+        let choice = design::ARGS_CHOICE_HEIGHT;
         assert_eq!(
             app.frame_height(),
-            design::window_height(std::iter::repeat_n(design::ROW_HEIGHT_SINGLE, 2))
+            design::args_window_height([single, single, choice, choice], Some(3))
         );
+        // The arrows go through the choices, then stop at the last row.
+        for _ in 0..3 {
+            named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        }
+        assert_eq!(args(&app).choice(), Some(1));
+        named(&mut app, Named::ArrowUp, Code::ArrowUp);
+        named(&mut app, Named::ArrowUp, Code::ArrowUp);
+        assert_eq!(args(&app).choice(), None);
+        named(&mut app, Named::ArrowUp, Code::ArrowUp);
+        assert_eq!(args(&app).focus(), 0);
         named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        assert_eq!((args(&app).focus(), args(&app).choice()), (1, Some(1)));
+        // `Enter` on the last argument picks and uses.
         named(&mut app, Named::Enter, Code::Enter);
         assert_eq!(args(&app).values(), ["Durand", "neutre"]);
         assert_eq!(args(&app).missing(), None);
@@ -3816,6 +3842,48 @@ pub(super) mod tests {
             mode: SnippetMode::Copy,
             typed: None,
         })));
+        assert!(app.args.is_none());
+        assert!(!app.visible);
+    }
+
+    #[test]
+    fn a_macro_asks_any_number_of_arguments_one_per_row() {
+        let mut app = app();
+        let id = add_macro(
+            &app,
+            "Fiche",
+            "for n in [arg(\"a\"), arg(\"b\"), arg(\"c\"), arg(\"d\"), arg(\"e\", \"5\")] { paste(n); }",
+            None,
+        );
+        let _ = app.run_macro(&id);
+        assert_eq!(snippet_args_values(&app).len(), 5);
+        // No preview for a macro.
+        assert_eq!(
+            app.frame_height(),
+            design::args_window_height([design::ROW_HEIGHT_SINGLE; 5], None)
+        );
+        // `Tab` and the arrows move between them; `Enter` goes on.
+        named(&mut app, Named::Tab, Code::Tab);
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        assert_eq!(args(&app).focus(), 2);
+        named(&mut app, Named::ArrowUp, Code::ArrowUp);
+        assert_eq!(args(&app).focus(), 1);
+        for (i, value) in ["A", "B", "C", "D"].into_iter().enumerate() {
+            let _ = app.update(Message::Args(snippet_args::ArgsMsg::Input(i, value.into())));
+            named(&mut app, Named::Enter, Code::Enter);
+        }
+        assert_eq!(args(&app).focus(), 4);
+        // A click on the row of an argument focuses it.
+        let _ = app.update(Message::Args(snippet_args::ArgsMsg::Hover(Some(0))));
+        let _ = app.update(Message::MousePressed);
+        assert_eq!(args(&app).focus(), 0);
+        // The last one has a default: `Ctrl+Enter` plays from anywhere.
+        press(
+            &mut app,
+            Key::Named(Named::Enter),
+            Code::Enter,
+            Modifiers::CTRL,
+        );
         assert!(app.args.is_none());
         assert!(!app.visible);
     }

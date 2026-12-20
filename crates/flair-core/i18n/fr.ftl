@@ -575,6 +575,8 @@ snippet-invalid-tag-long = Tag trop long ({ $len } / { $max } caractères)
 snippet-invalid-tag-char = Pas de # ni de virgule dans un tag
 snippet-invalid-tags = { $max } tags au plus
 snippet-args-argument = Argument
+snippet-args-next = Suivant
+snippet-args-pick = Choisir
 
 ## Placeholders of snippets (catalog: flair-core/src/snippets/catalog.rs)
 placeholder-clipboard = Le dernier texte copié
@@ -593,7 +595,7 @@ placeholder-day = Le jour de la semaine
 placeholder-day-help = Options : offset (+1d pour demain), format, locale.
 placeholder-day-example = {"{"}day offset=+1d{"}"}
 placeholder-argument = Une valeur demandée avant la copie
-placeholder-argument-help = name partage la valeur entre plusieurs placeholders, default la rend facultative, options="a, b" propose une liste. 3 arguments au plus.
+placeholder-argument-help = name partage la valeur entre plusieurs placeholders, default la rend facultative, options="a, b" propose une liste.
 placeholder-argument-example = {"{"}argument name="prénom" default="Camille"{"}"}
 placeholder-cursor = La place du curseur après le collage
 placeholder-cursor-help = Un seul par snippet : les suivants sont ignorés. Retiré sans effet pour une copie.
@@ -746,7 +748,6 @@ macro-check-wait = une attente dure de 10 ms à 5 min
 macro-check-argument-name = le nom d'un argument s'écrit entre guillemets
 macro-check-argument-value = la valeur par défaut et les choix d'un argument s'écrivent entre guillemets : ils sont demandés avant de jouer la macro
 macro-check-argument-conflict = l'argument « { $name } » a deux valeurs par défaut ou listes différentes
-macro-check-arguments = { $max } arguments au plus, ceux des snippets collés compris
 macro-check-function = { $name }() n'existe pas
 macro-check-function-suggestion = { $name }() n'existe pas, voulez-vous dire { $suggestion }() ?
 macro-check-app = « { $name } » est introuvable sur ce PC
@@ -849,5 +850,5 @@ macro-fn-expand = Évalue les placeholders de snippet d'un texte
 macro-fn-expand-example = paste(expand("{"{"}date format=\"d MMMM\"{"}"}"));
 macro-fn-url_encode = Encode un texte pour une adresse web
 macro-fn-url_encode-example = open(`https://exemple.fr/?q=${"{"}url_encode(clipboard()){"}"}`);
-macro-fn-arg = Une valeur demandée avant de jouer la macro, avec une valeur par défaut ou une liste de choix ; 3 au plus
+macro-fn-arg = Une valeur demandée avant de jouer la macro, avec une valeur par défaut ou une liste de choix
 macro-fn-arg-example = paste(arg("ton", ["poli", "neutre"]));

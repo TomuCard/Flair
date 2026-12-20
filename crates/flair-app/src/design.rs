@@ -52,11 +52,15 @@ pub const MAX_VISIBLE_ROWS: usize = 8;
 /// Rows of the placeholder picker shown at once (40 px each).
 pub const EDITOR_PICKER_ROWS: usize = 5;
 
-/// Arguments screen of a snippet: width of an argument field; the preview
-/// under the field is as tall as its lines once wrapped (at most
-/// `ARGS_PREVIEW_LINES`, the rest cut),
-/// with its padding.
-pub const ARGS_FIELD_WIDTH: f32 = 140.0;
+/// Arguments screen (a snippet or a macro): one row per argument, its name
+/// in a column of `ARGS_LABEL_WIDTH`, then its field; the choices of the
+/// focused argument under it, shorter and aligned on the fields. Up to
+/// `ARGS_VISIBLE_ROWS` rows, the rest scrolls. A snippet adds its preview
+/// under the list, as tall as its lines once wrapped (at most
+/// `ARGS_PREVIEW_LINES`, the rest scrolls), with its padding.
+pub const ARGS_LABEL_WIDTH: f32 = 160.0;
+pub const ARGS_CHOICE_HEIGHT: f32 = 32.0;
+pub const ARGS_VISIBLE_ROWS: usize = 6;
 pub const ARGS_PREVIEW_LINES: usize = 6;
 pub const ARGS_PREVIEW_LINE_HEIGHT: f32 = 20.0;
 pub const ARGS_PREVIEW_PADDING: f32 = 12.0;
@@ -66,15 +70,25 @@ pub fn args_preview_width() -> f32 {
     WINDOW_WIDTH - 2.0 * BORDER_WIDTH - 2.0 * INPUT_PADDING_X
 }
 
-/// Window height of the arguments screen with a preview of `lines` lines.
-pub fn args_preview_window_height(lines: usize) -> f32 {
+/// Left padding of a choice: its text under the fields.
+pub fn args_choice_indent() -> f32 {
+    ROW_PADDING + ARGS_LABEL_WIDTH + ROW_GAP
+}
+
+/// Height of the list of the arguments screen, its padding included.
+pub fn args_list_height(rows: impl IntoIterator<Item = f32>) -> f32 {
+    rows.into_iter().take(ARGS_VISIBLE_ROWS).sum::<f32>() + 2.0 * LIST_PADDING
+}
+
+/// Window height of the arguments screen: the list, and a preview of
+/// `preview` lines for a snippet.
+pub fn args_window_height(rows: impl IntoIterator<Item = f32>, preview: Option<usize>) -> f32 {
+    let list = INPUT_HEIGHT + 2.0 * BORDER_WIDTH + SEPARATOR_HEIGHT + args_list_height(rows);
     #[allow(clippy::cast_precision_loss)]
-    let lines = lines.clamp(1, ARGS_PREVIEW_LINES) as f32;
-    INPUT_HEIGHT
-        + 2.0 * BORDER_WIDTH
-        + SEPARATOR_HEIGHT
-        + 2.0 * ARGS_PREVIEW_PADDING
-        + lines * ARGS_PREVIEW_LINE_HEIGHT
+    preview.map_or(list, |lines| {
+        let lines = lines.clamp(1, ARGS_PREVIEW_LINES) as f32;
+        list + SEPARATOR_HEIGHT + 2.0 * ARGS_PREVIEW_PADDING + lines * ARGS_PREVIEW_LINE_HEIGHT
+    })
 }
 
 /// Vertical position of the window: fraction of the screen height.
@@ -318,7 +332,8 @@ mod tests {
             MACRO_MARK_GAP,
             EDITOR_BANG_SIZE,
             EDITOR_TOOLTIP_WIDTH,
-            ARGS_FIELD_WIDTH,
+            ARGS_LABEL_WIDTH,
+            ARGS_CHOICE_HEIGHT,
             ARGS_PREVIEW_LINE_HEIGHT,
             ARGS_PREVIEW_PADDING,
             EDITOR_FIELD_RADIUS,

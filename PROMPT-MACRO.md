@@ -364,7 +364,7 @@ flair-app/src/
 
 ### 5.4 Arguments
 
-- Les `arg("…")` du script (et les `{argument}` des snippets collés par un `paste_snippet` littéral) forment une seule liste, trouvée par la vérification (section 3) : **3 au plus** ; un même nom = une seule question.
+- Les `arg("…")` du script (et les `{argument}` des snippets collés par un `paste_snippet` littéral) forment une seule liste, trouvée par la vérification (section 3), sans limite de nombre ; un même nom = une seule question. Ils sont demandés sur l'écran des arguments des snippets (une ligne par argument), sans aperçu.
 - Ils sont demandés **avant** de jouer, avec l'écran des arguments des snippets (`ui/snippet_args.rs`, à généraliser) : la ligne du champ montre l'icône et le nom de la macro et jusqu'à 3 petits champs ; la liste dessous montre le début du script. `arg(name, default)` est facultatif, `arg(name, ["a", "b"])` propose une liste. `Entrée` joue, `Échap` revient sans rien jouer.
 - Dans le script, `arg("client")` renvoie la valeur saisie.
 

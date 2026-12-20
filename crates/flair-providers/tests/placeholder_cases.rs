@@ -213,6 +213,7 @@ fn arguments_are_listed_in_order_of_the_text() {
             ArgumentKey::Named("client".into()),
             ArgumentKey::Unnamed(1),
             ArgumentKey::Named("HT".into()),
+            ArgumentKey::Named("d".into()),
         ]
     );
     assert_eq!(args[1].choices, ["poli", "neutre"]);

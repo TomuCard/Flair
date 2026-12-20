@@ -336,11 +336,11 @@ Chaînés de gauche à droite avec `|`, sur tous les placeholders : `{clipboard 
 
 ### 6.4 Arguments
 
-- Chaque `{argument}` demande une valeur avant le collage. **3 arguments distincts au plus** par snippet (comme Raycast) : au-delà, les suivants sont invalides.
+- Chaque `{argument}` demande une valeur avant le collage. Pas de limite au nombre d'arguments distincts : l'écran de saisie en fait une liste qui défile.
 - `name` partage la valeur entre plusieurs placeholders (`{argument name="client"}` deux fois = une seule question). Sans `name`, chaque `{argument}` est une question à part (« Argument 1 », « Argument 2 »).
 - `default` rend l'argument facultatif. Sans `default`, il est obligatoire.
 - `options="poli, neutre, familier"` : choix dans une liste fermée (virgules, espaces autour retirés).
-- **Écran de saisie** (`ui/snippet_args.rs`) : quand on active un snippet qui a des arguments, la ligne du champ de recherche montre l'icône et le nom du snippet, puis **jusqu'à 3 petits champs** côte à côte (texte d'exemple = nom de l'argument, ou sa valeur par défaut en `texte discret`). La liste dessous montre l'**aperçu en direct** du texte développé (texte brut, premières lignes). `Tab` / `Maj+Tab` changent de champ ; un argument à `options` affiche ses choix dans la liste (flèches, ou en tapant pour filtrer). `Entrée` colle (ou copie, selon l'action qui a ouvert l'écran) ; un argument obligatoire vide garde l'écran ouvert, met le focus dessus et l'indique en `accent`. `Échap` revient à la recherche.
+- **Écran de saisie** (`ui/snippet_args.rs`) : quand on active un snippet qui a des arguments, il se présente comme la recherche : l'en-tête (à la place du champ) montre l'icône et le nom du snippet, et `Ctrl+↵` avec l'action ; la liste a **une ligne par argument** (son nom à gauche, son champ à droite, la valeur par défaut en `texte discret`), au-delà de 6 lignes elle défile. Les choix d'un argument à `options` s'affichent en lignes plus basses sous lui quand il a le focus (en tapant, on les filtre). Sous la liste, l'**aperçu en direct** du texte développé (texte brut, premières lignes). `↑` / `↓` passent d'une ligne à l'autre, choix compris ; `Tab` / `Maj+Tab` d'un argument à l'autre. `Entrée` prend le choix sélectionné et passe à l'argument suivant ; sur le dernier, il colle (ou copie, selon l'action qui a ouvert l'écran). `Ctrl+Entrée` colle depuis n'importe quelle ligne. Un argument obligatoire vide garde l'écran ouvert, met le focus dessus et l'indique en `accent`. `Échap` revient à la recherche.
 - Les arguments sont évalués **en premier**, puis les autres placeholders, puis le texte est rendu.
 
 ### 6.5 Ordre d'évaluation et sécurité

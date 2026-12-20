@@ -364,18 +364,18 @@ mod tests {
     fn a_change_of_a_macro_or_a_snippet_checks_again() {
         let p = provider(vec![item(
             "Relance",
-            "paste_snippet(\"Mail\");\narg(\"a\"); arg(\"b\"); arg(\"c\");",
+            "paste_snippet(\"Mail\");\narg(\"a\", \"x\");",
             None,
             &[],
         )]);
         let subtitle = || p.list("")[0].subtitle.clone().unwrap_or_default();
         assert!(!subtitle().starts_with("Erreur"), "{}", subtitle());
-        // Its argument is the fourth one.
+        // Its argument `a` has another default.
         let id = p
             .snippets
             .store()
             .expect("store")
-            .add(Snippet::new("Mail", "{argument name=\"d\"}"))
+            .add(Snippet::new("Mail", "{argument name=\"a\" default=\"y\"}"))
             .expect("valid");
         assert!(subtitle().starts_with("Erreur ligne 2"), "{}", subtitle());
         p.snippets.store().expect("store").remove(&id);

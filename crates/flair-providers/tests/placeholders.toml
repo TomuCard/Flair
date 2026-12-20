@@ -690,9 +690,9 @@ unnamed = ["1", "2"]
 expect = "1 + 2"
 
 [[case]]
-input = "{argument name=a}{argument name=b}{argument name=c}{argument name=d}"
-args = { a = "A", b = "B", c = "C", d = "D" }
-expect = "ABC{argument name=d}"
+input = "{argument name=a}{argument name=b}{argument name=c}{argument name=d}{argument name=e}"
+args = { a = "A", b = "B", c = "C", d = "D", e = "E" }
+expect = "ABCDE"
 
 [[case]]
 input = "{argument name=a}{argument name=b}{argument name=c}{argument name=a}"

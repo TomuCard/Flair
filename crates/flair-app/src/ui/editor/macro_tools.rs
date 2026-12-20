@@ -546,7 +546,7 @@ impl Flair {
         if report.arguments.is_empty() {
             return self.start_macro(TRIAL_ID, HashMap::new());
         }
-        self.ask_macro_arguments(TRIAL_ID, &name, icon, &script, report.arguments)
+        self.ask_macro_arguments(TRIAL_ID, &name, icon, report.arguments)
     }
 
     /// The name of the draft, for the arguments screen and the notices.
