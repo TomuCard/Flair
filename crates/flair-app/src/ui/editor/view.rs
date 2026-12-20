@@ -205,12 +205,15 @@ impl Flair {
         let back = mouse_area(back)
             .on_press(msg(Msg::Back))
             .interaction(mouse::Interaction::Pointer);
-        let label: iced::widget::text::Span<'_, (), Font> =
-            span(self.i18n.t("snippet-editor-guide"))
-                .underline(true)
-                .color(p.text_secondary)
-                .size(design::HINT_SIZE)
-                .font(INTER);
+        let label: iced::widget::text::Span<'_, (), Font> = span(self.i18n.t(if e.is_macro() {
+            "macro-editor-guide"
+        } else {
+            "snippet-editor-guide"
+        }))
+        .underline(true)
+        .color(p.text_secondary)
+        .size(design::HINT_SIZE)
+        .font(INTER);
         let guide = mouse_area(rich_text([label]))
             .on_press(msg(Msg::Guide))
             .interaction(mouse::Interaction::Pointer);
@@ -232,13 +235,9 @@ impl Flair {
         ]
         .spacing(design::INPUT_GAP)
         .align_y(alignment::Vertical::Center);
-        // The guide of the macros comes with milestone 5.
-        let mut line = row![back, title, space::horizontal()]
+        let line = row![back, title, space::horizontal(), guide]
             .spacing(design::EDITOR_COLUMN_GAP)
             .align_y(alignment::Vertical::Center);
-        if !e.is_macro() {
-            line = line.push(guide);
-        }
         container(line)
             .padding(
                 Padding::ZERO

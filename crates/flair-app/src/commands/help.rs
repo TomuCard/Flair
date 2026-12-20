@@ -55,7 +55,7 @@ fn available<'a>(cx: &'a Context<'_>) -> impl Iterator<Item = &'static Command> 
 }
 
 /// `> help` and `> help <word>`; `> help snippets` is the guide of the
-/// placeholders.
+/// placeholders, `> help macros` the guide of the macros.
 pub fn rows(rest: &str, cx: &Context<'_>) -> Vec<Row> {
     if rest.trim().is_empty() {
         return available(cx).map(|c| help_row(c, cx)).collect();
@@ -63,7 +63,215 @@ pub fn rows(rest: &str, cx: &Context<'_>) -> Vec<Row> {
     if is_guide(rest) {
         return guide(cx);
     }
+    if is_macro_guide(rest) {
+        return macro_guide(cx);
+    }
     search(rest, cx)
+}
+
+fn is_macro_guide(rest: &str) -> bool {
+    matches!(
+        flair_core::rank::fold_text(rest.trim()).as_str(),
+        "macro" | "macros" | "script" | "scripts"
+    )
+}
+
+const MACRO_ICON: BuiltinIcon = BuiltinIcon::Snippet(flair_core::snippets::SnippetIcon::Zap);
+
+/// A row of the macro guide: `Enter` shows its details.
+fn macro_row(id: &str, title: String, subtitle: String, icon: BuiltinIcon) -> Row {
+    Row {
+        item: item(
+            format!("help:macro:{id}"),
+            title,
+            Some(subtitle),
+            icon,
+            Some(Action::Internal {
+                command: format!("help:macro:{id}"),
+            }),
+        ),
+        completion: None,
+    }
+}
+
+/// The guide of the macros: the bases of the language, a row per function,
+/// the key names, stopping a macro, the examples and the book of Rhai.
+pub fn macro_guide(cx: &Context<'_>) -> Vec<Row> {
+    use flair_core::macros::{catalog, guide};
+    let lang = cx.i18n.lang();
+    let category = |id: &str, text: String| format!("{} · {text}", cx.t(id));
+    let mut rows: Vec<Row> = guide::BASICS
+        .iter()
+        .map(|b| {
+            macro_row(
+                &format!("basic:{}", b.id),
+                cx.t(&format!("macro-guide-{}", b.id)),
+                category(
+                    "macro-guide-cat-language",
+                    cx.t(&format!("macro-guide-{}-desc", b.id)),
+                ),
+                MACRO_ICON,
+            )
+        })
+        .collect();
+    rows.extend(catalog::FUNCTIONS.iter().map(|f| {
+        macro_row(
+            &format!("fn:{}", f.name),
+            f.signatures().join(", "),
+            category(
+                "macro-guide-cat-function",
+                cx.t(&format!("macro-fn-{}", f.name)),
+            ),
+            MACRO_ICON,
+        )
+    }));
+    rows.push(macro_row(
+        "keys",
+        cx.t("macro-guide-keys"),
+        cx.t("macro-guide-keys-desc"),
+        BuiltinIcon::Keyboard,
+    ));
+    rows.push(macro_row(
+        "stop",
+        cx.t("macro-guide-stop"),
+        cx.t("macro-guide-stop-desc"),
+        BuiltinIcon::Keyboard,
+    ));
+    rows.extend(guide::EXAMPLES.iter().map(|e| {
+        macro_row(
+            &format!("example:{}", e.id),
+            e.title(lang).to_owned(),
+            category("macro-guide-cat-example", cx.t("macro-guide-copy")),
+            MACRO_ICON,
+        )
+    }));
+    rows.push(Row {
+        item: item(
+            "help:macro:rhai".into(),
+            cx.t("macro-guide-rhai"),
+            Some(cx.t("macro-guide-rhai-desc")),
+            BuiltinIcon::Web,
+            Some(Action::OpenUrl {
+                url: guide::RHAI_BOOK.to_owned(),
+            }),
+        ),
+        completion: None,
+    });
+    rows
+}
+
+/// One row per line of code; `Enter` copies the whole code.
+fn code_rows(id: &str, code: &str) -> Vec<ResultItem> {
+    code.lines()
+        .enumerate()
+        .map(|(n, line)| {
+            item(
+                format!("code:{id}:{n}"),
+                if line.is_empty() {
+                    " ".into()
+                } else {
+                    line.to_owned()
+                },
+                None,
+                MACRO_ICON,
+                Some(Action::CopyToClipboard {
+                    text: code.to_owned(),
+                }),
+            )
+        })
+        .collect()
+}
+
+/// Details of a row of the macro guide.
+fn macro_detail(id: &str, cx: &Context<'_>) -> Vec<ResultItem> {
+    use flair_core::macros::{catalog, guide, keys};
+    let lang = cx.i18n.lang();
+    if let Some(name) = id.strip_prefix("basic:") {
+        let Some(basic) = guide::basic(name) else {
+            return Vec::new();
+        };
+        let mut rows = vec![info(
+            cx.t(&format!("macro-guide-{name}")),
+            Some(cx.t(&format!("macro-guide-{name}-desc"))),
+        )];
+        rows.extend(code_rows(id, basic.text(lang)));
+        return rows;
+    }
+    if let Some(name) = id.strip_prefix("example:") {
+        let Some(example) = guide::example(name) else {
+            return Vec::new();
+        };
+        let mut rows = vec![info(
+            example.title(lang).to_owned(),
+            Some(cx.t("macro-guide-copy")),
+        )];
+        rows.extend(code_rows(id, example.text(lang)));
+        return rows;
+    }
+    if let Some(name) = id.strip_prefix("fn:") {
+        let Some(f) = catalog::get(name) else {
+            return Vec::new();
+        };
+        let example = cx.t(&format!("macro-fn-{name}-example"));
+        let mut rows = vec![info(
+            f.signatures().join(", "),
+            Some(cx.t(&format!("macro-fn-{name}"))),
+        )];
+        let mut example_row = item(
+            format!("code:{id}"),
+            example.clone(),
+            Some(cx.t("macro-guide-copy")),
+            MACRO_ICON,
+            Some(Action::CopyToClipboard { text: example }),
+        );
+        example_row.subtitle = Some(cx.t("macro-guide-copy"));
+        rows.push(example_row);
+        return rows;
+    }
+    match id {
+        "keys" => {
+            let modifiers: Vec<&str> = keys::names()
+                .take_while(|n| !keys::Named::ALL.iter().any(|k| k.name() == *n))
+                .collect();
+            let named: Vec<&str> = keys::Named::ALL.iter().map(|k| k.name()).collect();
+            let punctuation: Vec<String> = keys::PUNCTUATION.iter().map(char::to_string).collect();
+            vec![
+                info(
+                    cx.t("macro-guide-keys"),
+                    Some(cx.t("macro-guide-keys-desc")),
+                ),
+                info(
+                    cx.ta(
+                        "macro-guide-keys-modifiers",
+                        &[("list", &modifiers.join(", "))],
+                    ),
+                    None,
+                ),
+                info(
+                    cx.ta("macro-guide-keys-named", &[("list", &named.join(", "))]),
+                    None,
+                ),
+                info(
+                    cx.ta(
+                        "macro-guide-keys-chars",
+                        &[("list", &punctuation.join(" "))],
+                    ),
+                    None,
+                ),
+                info(cx.t("macro-guide-keys-function"), None),
+            ]
+        }
+        "stop" => [
+            "macro-guide-stop-key",
+            "macro-guide-stop-hotkey",
+            "macro-guide-stop-script",
+            "macro-guide-stop-wayland",
+        ]
+        .into_iter()
+        .map(|id| info(cx.t(id), None))
+        .collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn is_guide(rest: &str) -> bool {
@@ -219,6 +427,9 @@ pub fn detail(id: &str, cx: &Context<'_>) -> Vec<ResultItem> {
     if let Some(name) = id.strip_prefix("placeholder:") {
         return placeholder_detail(name, cx);
     }
+    if let Some(rest) = id.strip_prefix("macro:") {
+        return macro_detail(rest, cx);
+    }
     let Some(c) = super::find(id) else {
         return Vec::new();
     };
@@ -304,6 +515,52 @@ mod tests {
                     .any(|r| r.title.starts_with("Exemple : {date offset=+1d}"))
             );
             assert!(detail("placeholder:modifiers", cx).len() > MODIFIERS.len());
+        });
+    }
+
+    #[test]
+    fn the_macro_guide_covers_the_language_the_functions_and_examples() {
+        use flair_core::macros::{catalog, guide};
+        with(&["fr", "en"], Lang::Fr, |cx| {
+            let rows = rows("macros", cx);
+            assert_eq!(
+                rows.len(),
+                guide::BASICS.len() + catalog::FUNCTIONS.len() + 2 + guide::EXAMPLES.len() + 1
+            );
+            assert_eq!(rows[0].item.title, "Variables");
+            assert!(
+                rows.iter()
+                    .any(|r| r.item.title == "key(combo), key(combo, n)")
+            );
+            assert!(
+                rows.iter()
+                    .any(|r| r.item.title == "Salutation selon l'heure, puis la signature")
+            );
+            // Every row has details.
+            for row in &rows[..rows.len() - 1] {
+                let id = row.item.id.strip_prefix("help:").expect("help row");
+                assert!(!detail(id, cx).is_empty(), "{id}");
+            }
+            let example = detail("macro:example:spotify", cx);
+            assert_eq!(example[2].title, "if !focus(\"Spotify\") {");
+            assert!(matches!(
+                &example[2].actions[0],
+                Action::CopyToClipboard { text } if text.ends_with("key(\"media_play_pause\");")
+            ));
+            let keys = detail("macro:keys", cx);
+            assert!(keys.iter().any(|r| r.title.contains("media_play_pause")));
+            assert!(keys[1].title.starts_with("Modificateurs : ctrl, alt"));
+            let strings = detail("macro:basic:strings", cx);
+            assert!(
+                strings[0]
+                    .subtitle
+                    .as_deref()
+                    .is_some_and(|s| s.contains("${…}"))
+            );
+        });
+        with(&["fr", "en"], Lang::En, |cx| {
+            let rows = rows("macros", cx);
+            assert!(rows.iter().any(|r| r.item.title == "Key names"));
         });
     }
 }

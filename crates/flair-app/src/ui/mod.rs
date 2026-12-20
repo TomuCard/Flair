@@ -113,6 +113,9 @@ pub struct Flair {
     pending_confirm: Option<String>,
     /// Id of the snippet or macro row waiting for a second `Ctrl+Delete`.
     pending_delete: Option<String>,
+    /// The search a screen of rows was opened from (`Enter` on a row of the
+    /// guide): still shown in the field, `←` or `Escape` comes back to it.
+    back: Option<Back>,
     /// The snippet editor, replacing the field and the list. Kept when the
     /// window hides (the draft is not lost).
     editor: Option<Box<editor::Editor>>,
@@ -356,6 +359,7 @@ impl Flair {
             completions: Vec::new(),
             pending_confirm: None,
             pending_delete: None,
+            back: None,
             editor: None,
             args: None,
             paste_target: None,
@@ -464,7 +468,9 @@ impl Flair {
     /// Rows currently displayed: results, or screen / information / notices
     /// when the field is empty.
     fn rows(&self) -> &[ResultItem] {
-        if !self.input.trim().is_empty() {
+        if self.back.is_some() && !self.screen_rows.is_empty() {
+            &self.screen_rows
+        } else if !self.input.trim().is_empty() {
             &self.results
         } else if !self.screen_rows.is_empty() {
             &self.screen_rows
@@ -932,6 +938,7 @@ impl Flair {
             self.screen = None;
             self.screen_rows.clear();
         }
+        self.back = None;
         self.input = value;
         self.pending_confirm = None;
         self.pending_delete = None;
@@ -998,12 +1005,20 @@ impl Flair {
         if self.args.is_some() {
             return self.args_key(key, modifiers);
         }
+        let back_key = matches!(key.as_ref(), Key::Named(Named::Escape | Named::ArrowLeft))
+            && !modifiers.control()
+            && !modifiers.shift()
+            && !modifiers.alt();
+        if back_key && self.back.is_some() {
+            return self.go_back();
+        }
         if let Some(e) = self.editor.as_deref() {
             if !e.guide {
                 return self.editor_key(key, physical, modifiers);
             }
-            // The guide, opened from the editor: `Escape` goes back to it.
-            if matches!(key, Key::Named(Named::Escape)) {
+            // The guide, opened from the editor: `Escape` or `←` goes back
+            // to it.
+            if back_key {
                 return self.close_guide();
             }
         }
@@ -1056,6 +1071,22 @@ impl Flair {
             },
             _ => Task::none(),
         }
+    }
+
+    /// Back to the search a screen was opened from, on the same row.
+    fn go_back(&mut self) -> Task<Message> {
+        // A download is not left half-way.
+        if matches!(self.screen, Some(Screen::Downloading { .. })) {
+            return Task::none();
+        }
+        let Some(back) = self.back.take() else {
+            return Task::none();
+        };
+        self.screen = None;
+        self.screen_rows.clear();
+        let searched = self.search(back.query);
+        let selected = self.select(back.selected);
+        Task::batch([searched, selected, operation::focus(Id::new(INPUT_ID))])
     }
 
     fn select(&mut self, index: usize) -> Task<Message> {
@@ -1562,6 +1593,7 @@ impl Flair {
             self.screen = None;
             self.screen_rows.clear();
         }
+        self.back = None;
         self.hovered = None;
         self.ctrl_held = false;
         self.held_key = None;
@@ -1771,6 +1803,13 @@ fn after(delay: std::time::Duration, message: Message) -> Task<Message> {
             Task::none()
         }
     }
+}
+
+/// A search to come back to (see `Flair::back`).
+#[derive(Debug, Clone)]
+struct Back {
+    query: String,
+    selected: usize,
 }
 
 /// Which action `Enter` runs: `Ctrl` the secondary one, `Alt` the raw value.
@@ -3918,5 +3957,58 @@ pub(super) mod tests {
         named(&mut app, Named::Escape, Code::Escape);
         assert!(!editor(&app).guide);
         assert_eq!(editor(&app).text(), "brouillon");
+    }
+
+    #[test]
+    fn left_or_escape_comes_back_from_the_details_to_the_search() {
+        let mut app = app();
+        let _ = app.update(Message::InputChanged("> aide macros".into()));
+        let list = app.rows().len();
+        assert!(list > 10);
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        named(&mut app, Named::Enter, Code::Enter);
+        // The details, the search still in the field.
+        assert_eq!(app.input, "> aide macros");
+        assert_eq!(app.rows()[0].title, "Conditions");
+        named(&mut app, Named::ArrowLeft, Code::ArrowLeft);
+        assert_eq!(app.rows().len(), list);
+        assert_eq!(app.selected, 1);
+        // Escape too; then it clears the search as before.
+        named(&mut app, Named::Enter, Code::Enter);
+        named(&mut app, Named::Escape, Code::Escape);
+        assert_eq!(app.rows().len(), list);
+        assert_eq!(app.input, "> aide macros");
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(app.input.is_empty());
+    }
+
+    #[test]
+    fn the_macro_guide_comes_back_to_the_draft_step_by_step() {
+        let mut app = app();
+        let _ = app.new_macro();
+        type_code(&mut app, "key(\"enter\");");
+        edit(&mut app, editor::Msg::Guide);
+        assert_eq!(app.input, "> aide macros");
+        named(&mut app, Named::Enter, Code::Enter);
+        assert_eq!(app.rows()[0].title, "Variables");
+        named(&mut app, Named::ArrowLeft, Code::ArrowLeft);
+        assert!(editor(&app).guide);
+        assert!(app.rows().len() > 10);
+        named(&mut app, Named::ArrowLeft, Code::ArrowLeft);
+        assert!(!editor(&app).guide);
+        assert_eq!(editor(&app).text(), "key(\"enter\");");
+    }
+
+    #[test]
+    fn a_menu_opened_from_a_command_comes_back_to_it() {
+        let mut app = app();
+        let _ = app.update(Message::InputChanged("> exporter".into()));
+        named(&mut app, Named::Enter, Code::Enter);
+        assert!(matches!(app.screen, Some(Screen::Export)));
+        assert_eq!(app.input, "> exporter");
+        named(&mut app, Named::ArrowLeft, Code::ArrowLeft);
+        assert!(app.screen.is_none());
+        assert_eq!(app.input, "> exporter");
+        assert!(!app.rows().is_empty());
     }
 }

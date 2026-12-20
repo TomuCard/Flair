@@ -351,12 +351,13 @@ impl Flair {
         let Some(e) = self.editor.as_deref_mut() else {
             return Task::none();
         };
+        let topic = if e.is_macro() { "macros" } else { "snippets" };
         e.guide = true;
         e.picker = None;
         e.icons = None;
         e.tag_list.clear();
         let words = self.words.shown("help").unwrap_or("help").to_owned();
-        let query = format!("> {words} snippets");
+        let query = format!("> {words} {topic}");
         Task::batch([
             self.search(query),
             operation::focus(Id::new(crate::ui::INPUT_ID)),

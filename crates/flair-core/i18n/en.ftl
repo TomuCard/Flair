@@ -254,7 +254,7 @@ cmd-empty_trash = Empty trash
 cmd-empty_trash-desc = Delete the content of the trash for good (confirmed)
 cmd-empty_trash-example = {""}
 cmd-help = Help
-cmd-help-desc = Every command, by category
+cmd-help-desc = Every command, by category; > help snippets and > help macros are the guides
 cmd-help-example = files
 cmd-shortcuts = Keyboard shortcuts
 cmd-shortcuts-desc = Every keyboard shortcut and search prefix
@@ -466,6 +466,36 @@ keys-snippet-clear = Ctrl+Space
 keys-snippet-clear-desc = In the editor: remove the formatting of the selection
 keys-snippet-undo = Ctrl+Z, Ctrl+Y
 keys-snippet-undo-desc = In the editor: undo, redo
+keys-group-macros = Macros
+keys-macro-run = Enter
+keys-macro-run-desc = Run the chosen macro in the previous window (its arguments first)
+keys-macro-edit = Ctrl+E
+keys-macro-edit-desc = Edit the chosen macro
+keys-macro-duplicate = Ctrl+D
+keys-macro-duplicate-desc = Duplicate the macro (a copy without keyword or shortcut, in the editor)
+keys-macro-delete = Ctrl+Delete ×2
+keys-macro-delete-desc = Delete the macro (> undo restores it)
+keys-macro-pin = Ctrl+F
+keys-macro-pin-desc = Pin a macro at the top of > macros, or unpin it
+keys-macro-stop-desc = During a macro: stop it (macros.stop_key; Flair's shortcut too)
+keys-macro-complete = Ctrl+Space
+keys-macro-complete-desc = In the editor: completion (functions, keys, applications, snippets)
+keys-macro-record = Ctrl+Shift+K
+keys-macro-record-desc = In the editor: record the combination pressed next, written key("…");
+keys-macro-app = Ctrl+Shift+L
+keys-macro-app-desc = In the editor: choose an application, written launch("…");
+keys-macro-comment = Ctrl+/
+keys-macro-comment-desc = In the editor: comment or uncomment the lines
+keys-macro-problem = Ctrl+G
+keys-macro-problem-desc = In the editor: go to the line of the error
+keys-macro-try = Ctrl+Shift+Enter
+keys-macro-try-desc = In the editor: try the macro without saving it
+keys-macro-console = Ctrl+Shift+O
+keys-macro-console-desc = In the editor: open or close the console of the trial (print)
+keys-macro-save = Ctrl+Enter
+keys-macro-save-desc = In the editor: save (refused while there is an error)
+keys-macro-guide = > help macros
+keys-macro-guide-desc = The macro guide: language, functions, keys, examples
 snippet-new = Create a snippet
 snippet-new-desc = Name, formatted text, icon, keyword and tags
 snippet-editor-text = Snippet
@@ -722,6 +752,41 @@ macro-type-char = a character (single quotes)
 macro-type-list = a list
 macro-type-map = an object
 macro-type-nothing = an empty value
+
+## Guide of the macros (flair-core/src/macros/guide.rs)
+
+macro-editor-guide = Macro guide
+macro-guide-cat-language = Language
+macro-guide-cat-function = Function
+macro-guide-cat-example = Example
+macro-guide-cat-keys = Keys
+macro-guide-variables = Variables
+macro-guide-variables-desc = let makes a variable; = gives it a new value
+macro-guide-if = Conditions
+macro-guide-if-desc = if, else if, else; compare with ==, !=, <, >, and combine with &&, ||, !
+macro-guide-loops = Loops
+macro-guide-loops-desc = for … in over a list or a range (1..=3), while as long as a condition holds; break and continue
+macro-guide-functions = Functions
+macro-guide-functions-desc = fn names a piece of script to use again, with its parameters
+macro-guide-try = Errors
+macro-guide-try-desc = try … catch takes over when a function fails (launch without a window, say) instead of stopping the macro
+macro-guide-strings = Texts
+macro-guide-strings-desc = Between `…`, ${"${"}…{"}"} inserts a value; to_upper() returns a new text, but trim() changes the variable itself, on a line of its own
+macro-guide-keys = Key names
+macro-guide-keys-desc = In English, joined by +: key("ctrl+shift+t"), key("enter"), key("f5")
+macro-guide-keys-modifiers = Modifiers: { $list }
+macro-guide-keys-named = Keys: { $list }
+macro-guide-keys-chars = Letters, digits and punctuation: a to z, 0 to 9, { $list } (the key where the sign is printed)
+macro-guide-keys-function = Function keys: f1 to f24
+macro-guide-stop = Stopping a macro
+macro-guide-stop-desc = Escape (macros.stop_key) or Flair's shortcut
+macro-guide-stop-key = The stop key (macros.stop_key, Escape by default) stops the macro, unless the macro sends it itself
+macro-guide-stop-hotkey = Flair's shortcut stops it too, and Flair tells at which line
+macro-guide-stop-script = In the script, stop() ends it; stop("message") also shows the message
+macro-guide-stop-wayland = On Wayland, the stop key goes through Flair's GNOME extension; without it, only Flair's shortcut stops a macro, and Flair does not see the windows
+macro-guide-rhai = The rest of the language
+macro-guide-rhai-desc = The Rhai book: texts, arrays, maps, numbers (Enter: open it)
+macro-guide-copy = Enter: copy the code
 
 ## Functions of the macros (catalog: flair-core/src/macros/catalog.rs)
 

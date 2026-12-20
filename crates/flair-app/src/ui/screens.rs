@@ -112,10 +112,19 @@ impl Flair {
         std::env::current_exe().ok()
     }
 
+    /// Shows a screen, or none. A screen that follows another one (the
+    /// result of an export, an update found) keeps the search the first one
+    /// was opened from ([`Self::open_from_search`]).
     pub(super) fn set_screen(&mut self, screen: Option<Screen>) -> Task<Message> {
+        if screen.is_none() {
+            self.back = None;
+        }
         self.screen = screen;
         self.screen_rows = self.compute_screen_rows();
         self.input.clear();
+        if let Some(back) = &self.back {
+            self.input = back.query.clone();
+        }
         self.results.clear();
         self.selected = 0;
         Task::batch([self.resize(), self.scroll_to(0.0)])
@@ -123,6 +132,23 @@ impl Flair {
 
     pub(super) fn message(&mut self, rows: Vec<ResultItem>) -> Task<Message> {
         self.set_screen(Some(Screen::Rows(rows)))
+    }
+
+    /// A screen opened from the search (`Enter` on a row): the search stays
+    /// in the field, and `←` or `Escape` comes back to it.
+    pub(super) fn open_from_search(&mut self, screen: Screen) -> Task<Message> {
+        if self.back.is_none() && !self.input.trim().is_empty() {
+            self.back = Some(super::Back {
+                query: self.input.clone(),
+                selected: self.selected,
+            });
+        }
+        self.set_screen(Some(screen))
+    }
+
+    /// Rows opened from the search (details of a row).
+    pub(super) fn message_from_search(&mut self, rows: Vec<ResultItem>) -> Task<Message> {
+        self.open_from_search(Screen::Rows(rows))
     }
 
     pub(super) fn say(&mut self, text: String) -> Task<Message> {
@@ -390,10 +416,10 @@ impl Flair {
                 flair_platform::input::allow();
                 self.say(self.i18n.t("macro-allowed"))
             }
-            "export" => self.set_screen(Some(Screen::Export)),
+            "export" => self.open_from_search(Screen::Export),
             "export:all" => self.pick_export(false),
             "export:settings" => self.pick_export(true),
-            "import" => self.set_screen(Some(Screen::Import)),
+            "import" => self.open_from_search(Screen::Import),
             "import:pick" => self.pick_import(),
             "import:replace" => self.apply_import(ImportMode::ReplaceAll),
             "import:merge" => self.apply_import(ImportMode::AddThemesAndLexicons),
@@ -455,7 +481,7 @@ impl Flair {
                 self.reload_config();
                 self.say(self.i18n.t("config-reloaded"))
             }
-            "install" => self.set_screen(Some(Screen::Install { autostart: true })),
+            "install" => self.open_from_search(Screen::Install { autostart: true }),
             "install:autostart" => {
                 if let Some(Screen::Install { autostart }) = self.screen {
                     return self.set_screen(Some(Screen::Install {
@@ -474,7 +500,7 @@ impl Flair {
                 }
                 self.set_screen(None)
             }
-            "uninstall" => self.set_screen(Some(Screen::Uninstall)),
+            "uninstall" => self.open_from_search(Screen::Uninstall),
             "uninstall:keep" => self.uninstall(false),
             "uninstall:all" => self.uninstall(true),
             "quit" => iced::exit(),
@@ -496,7 +522,7 @@ impl Flair {
                 }
                 if let Some(id) = other.strip_prefix("help:") {
                     let rows = self.with_command_context(|cx| commands::help::detail(id, cx));
-                    return self.message(rows);
+                    return self.message_from_search(rows);
                 }
                 if let Some(path) = other.strip_prefix("import:file:") {
                     return self.read_import(PathBuf::from(path));
@@ -639,7 +665,7 @@ impl Flair {
                 BuiltinIcon::Command,
             ));
         }
-        self.message(rows)
+        self.message_from_search(rows)
     }
 
     /// Uses a theme: it goes to the light or dark slot depending on its
@@ -782,7 +808,7 @@ impl Flair {
             },
             Done::Checked,
         );
-        Task::batch([self.set_screen(Some(Screen::Checking)), task])
+        Task::batch([self.open_from_search(Screen::Checking), task])
     }
 
     /// Automatic check: at most once a day, only when Flair is shown.
