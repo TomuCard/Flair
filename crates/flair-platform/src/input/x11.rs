@@ -246,7 +246,10 @@ impl Layout {
     }
 
     /// The modifiers and the key of a combination (X key codes).
-    pub(super) fn combo(&self, combo: &KeyCombo) -> Result<(Vec<Keycode>, Option<Keycode>), InputError> {
+    pub(super) fn combo(
+        &self,
+        combo: &KeyCombo,
+    ) -> Result<(Vec<Keycode>, Option<Keycode>), InputError> {
         self.0.combo_codes(combo)
     }
 

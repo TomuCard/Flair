@@ -14,8 +14,11 @@ use crate::hotkey::x11::keycode_for;
 
 /// Terminals where `Ctrl+V` is not "paste" but `Ctrl+Shift+V` is. Parts of
 /// `WM_CLASS`, in lowercase.
-const TERMINALS: [&str; 16] = [
+const TERMINALS: [&str; 18] = [
     "gnome-terminal",
+    // Application ids on Wayland (GNOME extension).
+    "org.gnome.terminal",
+    "org.gnome.console",
     "kgx",
     "ptyxis",
     "konsole",

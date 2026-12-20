@@ -2,7 +2,7 @@
 
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use flair_core::LaunchTarget;
@@ -17,11 +17,15 @@ use x11rb::rust_connection::RustConnection;
 use super::{ActiveWindow, AppMatch, LAUNCHERS, Target, Waited};
 use crate::apps::desktop_entry::DesktopEntry;
 
+type Waiter = Box<dyn Fn() -> bool + Send>;
+
 /// Wakes a wait up from another thread: a pipe watched with the X
-/// connection.
+/// connection, and the waits on the GNOME Shell extension, told directly.
 #[derive(Clone)]
 pub struct Interrupt {
     pipe: Option<Arc<(OwnedFd, OwnedFd)>>,
+    /// Each returns false once its wait is over.
+    waiters: Arc<Mutex<Vec<Waiter>>>,
 }
 
 impl Default for Interrupt {
@@ -39,11 +43,17 @@ impl Interrupt {
             // SAFETY: two descriptors just created, owned from here on.
             unsafe { Arc::new((OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]))) }
         });
-        Self { pipe }
+        Self {
+            pipe,
+            waiters: Arc::default(),
+        }
     }
 
     /// Every wait, now and later, returns at once.
     pub fn trigger(&self) {
+        if let Ok(mut waiters) = self.waiters.lock() {
+            waiters.retain(|w| w());
+        }
         if let Some(pipe) = &self.pipe {
             // SAFETY: a live descriptor and a one-byte buffer.
             let _ = unsafe { libc::write(pipe.1.as_raw_fd(), [1_u8].as_ptr().cast(), 1) };
@@ -54,7 +64,14 @@ impl Interrupt {
         self.pipe.as_ref().map(|p| p.0.as_raw_fd())
     }
 
-    fn is_triggered(&self) -> bool {
+    /// Told when triggered (a wait that is not on the X connection).
+    pub(super) fn subscribe(&self, waiter: Waiter) {
+        if let Ok(mut waiters) = self.waiters.lock() {
+            waiters.push(waiter);
+        }
+    }
+
+    pub(super) fn is_triggered(&self) -> bool {
         let Some(fd) = self.fd() else { return false };
         let mut poll = libc::pollfd {
             fd,

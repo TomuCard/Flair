@@ -241,6 +241,12 @@ pub fn forget_macro_shortcuts() {
     }
 }
 
+/// `hotkey` as GNOME writes it (`<Control><Alt>k`).
+#[cfg(target_os = "linux")]
+pub(crate) fn gnome_accelerator(hotkey: &Hotkey) -> String {
+    gnome::accelerator(hotkey)
+}
+
 /// True when the session is Wayland, even when the window goes through
 /// XWayland: applications cannot grab keys globally there.
 pub fn is_wayland() -> bool {

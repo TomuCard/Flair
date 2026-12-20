@@ -75,6 +75,8 @@ freedesktop-icons = "0.4.0"
 # tray: already in the build through ksni.
 futures-lite = "2.6.1"
 zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
+# Calls to the GNOME Shell extension (`gnome_shell.rs`).
+serde.workspace = true
 libc = "0.2.191"
 ksni.workspace = true
 rfd.workspace = true

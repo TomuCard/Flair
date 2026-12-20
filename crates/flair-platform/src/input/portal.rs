@@ -407,7 +407,11 @@ async fn start(
     tracing::debug!(code, devices, "remote desktop: started");
     if code != 0 || devices & KEYBOARD == 0 {
         portal::close_session(&connection, &session).await;
-        return Err(if code == 0 { Opening::Refused } else { answer(code) });
+        return Err(if code == 0 {
+            Opening::Refused
+        } else {
+            answer(code)
+        });
     }
     let next = results
         .get("restore_token")

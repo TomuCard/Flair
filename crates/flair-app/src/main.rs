@@ -270,6 +270,8 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
 
     let _log_guard = logging::init(&paths.log_dir(), config.log_level.as_str());
     flair_platform::input::set_data_dir(paths.data_dir.clone());
+    #[cfg(target_os = "linux")]
+    flair_platform::gnome_shell::set_version(build_info::VERSION);
     stats::mark_started(started);
     tracing::info!(
         version = build_info::VERSION,

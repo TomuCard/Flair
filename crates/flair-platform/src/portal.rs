@@ -210,9 +210,15 @@ mod tests {
 
     #[test]
     fn app_ids_come_from_scopes() {
-        assert_eq!(app_id_of("app-gnome-flair-2207.scope").as_deref(), Some("flair"));
+        assert_eq!(
+            app_id_of("app-gnome-flair-2207.scope").as_deref(),
+            Some("flair")
+        );
         assert_eq!(app_id_of("app-flair-4511.scope").as_deref(), Some("flair"));
-        assert_eq!(app_id_of("app-gnome-flair@3.service").as_deref(), Some("flair"));
+        assert_eq!(
+            app_id_of("app-gnome-flair@3.service").as_deref(),
+            Some("flair")
+        );
         assert_eq!(app_id_of("vte-spawn-1b2c.scope"), None);
         assert_eq!(app_id_of("session-2.scope"), None);
     }

@@ -200,6 +200,7 @@ impl Flair {
                     outcome: flair_providers::macros::runtime::Outcome::Finished,
                     took: std::time::Duration::from_millis(3200),
                     console: vec!["client : Dupont".into(), "3 onglets".into()],
+                    needs_new_session: false,
                 })
             } else if part == "end" {
                 self.on_editor(Msg::Text(iced::widget::text_editor::Action::Move(

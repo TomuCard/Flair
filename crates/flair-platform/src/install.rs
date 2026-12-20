@@ -593,7 +593,11 @@ mod imp {
         }
     }
 
-    pub fn register(target: &Path, _version: &str, icon_svg: &str) -> io::Result<()> {
+    pub fn register(target: &Path, version: &str, icon_svg: &str) -> io::Result<()> {
+        // The windows of the macros on Wayland (GNOME only).
+        if let Err(error) = crate::gnome_shell::install(target, version) {
+            tracing::warn!(%error, "GNOME Shell extension not written");
+        }
         let [desktop, icon, mime] = files()?;
         let exec = target.display().to_string().replace('"', "\\\"");
         write(
@@ -620,6 +624,7 @@ mod imp {
     }
 
     pub fn unregister() -> io::Result<()> {
+        crate::gnome_shell::uninstall();
         for file in files()? {
             let _ = fs::remove_file(file);
         }

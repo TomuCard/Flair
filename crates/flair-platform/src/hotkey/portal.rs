@@ -171,7 +171,10 @@ async fn session(
         return Err(zbus::Error::Failure(format!("shortcuts refused ({code})")));
     }
     // Ids only: the triggers are the user's shortcuts.
-    tracing::info!(count = list.len(), "global shortcuts bound through the portal");
+    tracing::info!(
+        count = list.len(),
+        "global shortcuts bound through the portal"
+    );
 
     // 3. Presses (`Activated`) and releases (`Deactivated`), until replaced.
     let mut presses: HashMap<&str, Presses> = list
@@ -402,12 +405,16 @@ pub fn set_macros(macros: Vec<(String, Hotkey, String, Callback)>) {
     }
     change(move |list| {
         list.retain(|s| s.id == TOGGLE_ID);
-        list.extend(macros.into_iter().map(|(id, hotkey, description, on_press)| Shortcut {
-            id: macro_id(&id),
-            hotkey,
-            description,
-            on_press,
-        }));
+        list.extend(
+            macros
+                .into_iter()
+                .map(|(id, hotkey, description, on_press)| Shortcut {
+                    id: macro_id(&id),
+                    hotkey,
+                    description,
+                    on_press,
+                }),
+        );
     });
 }
 

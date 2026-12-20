@@ -33,6 +33,8 @@ pub enum NoticeKind {
     MacroHotkeyUnavailable,
     /// Wayland: the user refused the keyboard to the macros.
     KeyboardNotAllowed,
+    /// Wayland on GNOME: Flair's extension waits for the next session.
+    ShellExtensionPending,
 }
 
 impl NoticeKind {

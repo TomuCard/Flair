@@ -21,7 +21,8 @@ const CUSTOM: &str = "org.gnome.settings-daemon.plugins.media-keys.custom-keybin
 /// Flair's custom shortcut (the same path as the manual instructions).
 const FLAIR_PATH: &str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/flair/";
 /// The custom shortcuts of the macros: this, the macro's id, `/`.
-const MACRO_PATH: &str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/flair-macro-";
+const MACRO_PATH: &str =
+    "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/flair-macro-";
 /// Schemas holding GNOME's own shortcuts.
 const SCHEMAS: &[&str] = &[
     "org.gnome.desktop.wm.keybindings",
@@ -119,7 +120,12 @@ pub fn register(hotkey: &Hotkey) -> Result<Registration, HotkeyError> {
 pub fn register_macro(id: &str, hotkey: &Hotkey, name: &str) -> Result<(), HotkeyError> {
     let id = clean_id(id);
     let path = format!("{MACRO_PATH}{id}/");
-    bind(&path, &format!("Flair – {name}"), hotkey, &command(&["--macro", &id]))
+    bind(
+        &path,
+        &format!("Flair – {name}"),
+        hotkey,
+        &command(&["--macro", &id]),
+    )
 }
 
 /// Removes the custom shortcuts of the macros not in `kept` (ids).
@@ -144,7 +150,11 @@ pub fn keep_macros(kept: &[String]) {
         .filter(|p| !gone.contains(p))
         .map(|p| quote(p))
         .collect();
-    match set(MEDIA_KEYS, "custom-keybindings", &format!("[{}]", left.join(", "))) {
+    match set(
+        MEDIA_KEYS,
+        "custom-keybindings",
+        &format!("[{}]", left.join(", ")),
+    ) {
         Ok(()) => tracing::info!(count = gone.len(), "GNOME macro shortcuts removed"),
         Err(e) => tracing::warn!("cannot remove GNOME macro shortcuts: {e}"),
     }

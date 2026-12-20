@@ -10,8 +10,9 @@
 //! - X11: `PropertyNotify` on `_NET_ACTIVE_WINDOW` and `_NET_CLIENT_LIST` of
 //!   the root window, on a connection opened for the wait, with `poll`.
 //!
-//! Wayland lets no application see the windows of the others (milestone 4:
-//! a GNOME Shell extension): there is never an active window there.
+//! - Wayland on GNOME: Flair's GNOME Shell extension, by its signals
+//!   (`gnome.rs`). Wayland lets no ordinary application see the windows of
+//!   the others: without the extension there is never an active window.
 //!
 //! Privacy: titles are never logged.
 
@@ -19,6 +20,8 @@ use std::time::Duration;
 
 use flair_core::LaunchTarget;
 
+#[cfg(target_os = "linux")]
+mod gnome;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod imp;
@@ -101,15 +104,49 @@ pub enum Waited {
     Interrupted,
 }
 
-/// Whether windows can be seen in this session.
-pub fn is_supported() -> bool {
-    !crate::window::is_wayland_session()
+/// Through Flair's GNOME Shell extension (Wayland).
+fn through_shell() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        crate::window::is_wayland_session() && crate::gnome_shell::present()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
 }
 
-/// The active window, `None` when unknown (Wayland, nothing active).
+/// Wayland on GNOME: Flair's extension is installed but GNOME has not
+/// loaded it yet (loaded at the next session).
+pub fn needs_new_session() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        crate::window::is_wayland_session()
+            && crate::gnome_shell::is_gnome()
+            && crate::gnome_shell::is_installed()
+            && !crate::gnome_shell::present()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Whether windows can be seen in this session.
+pub fn is_supported() -> bool {
+    !crate::window::is_wayland_session() || through_shell()
+}
+
+/// The active window, `None` when unknown (Wayland without the extension,
+/// nothing active).
 pub fn active() -> Option<ActiveWindow> {
-    if !is_supported() {
-        return None;
+    #[cfg(target_os = "linux")]
+    if crate::window::is_wayland_session() {
+        return if through_shell() {
+            gnome::active()
+        } else {
+            None
+        };
     }
     imp::active()
 }
@@ -124,14 +161,19 @@ pub fn note() -> Option<Target> {
 /// Gives the focus to `target`. On Windows, only the process in the
 /// foreground may do it: call it before hiding Flair's window.
 pub fn give_back(target: &Target) {
-    if is_supported() {
+    // Wayland: GNOME gives the focus back itself when Flair's window hides.
+    if !crate::window::is_wayland_session() {
         imp::give_back(target);
     }
 }
 
 /// Brings a window of the application to the front; false when it has none.
 pub fn raise(app: &AppMatch) -> bool {
-    is_supported() && imp::raise(app)
+    #[cfg(target_os = "linux")]
+    if crate::window::is_wayland_session() {
+        return through_shell() && gnome::raise(app);
+    }
+    imp::raise(app)
 }
 
 /// Waits until `done` accepts the active window, at most `timeout`. With
@@ -144,8 +186,13 @@ pub fn wait(
     raise: Option<&AppMatch>,
     done: &mut dyn FnMut(&ActiveWindow) -> bool,
 ) -> Waited {
-    if !is_supported() {
-        return Waited::TimedOut;
+    #[cfg(target_os = "linux")]
+    if crate::window::is_wayland_session() {
+        return if through_shell() {
+            gnome::wait(timeout, interrupt, raise, done)
+        } else {
+            Waited::TimedOut
+        };
     }
     imp::wait(timeout, interrupt, raise, done)
 }

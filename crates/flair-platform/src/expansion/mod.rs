@@ -131,8 +131,13 @@ struct StopKey {
 /// the observer of the expansion (Windows lets a process observe the
 /// keyboard once): the one running, or one of its own. The key still goes
 /// to the active application.
+///
+/// Wayland on GNOME: Flair's GNOME Shell extension holds the key instead,
+/// which then does not reach the application ([`let_stop_key_through`]).
 pub struct StopWatch {
     _own: Option<imp::Observer>,
+    #[cfg(target_os = "linux")]
+    _grab: Option<crate::gnome_shell::StopGrab>,
 }
 
 impl Drop for StopWatch {
@@ -143,9 +148,31 @@ impl Drop for StopWatch {
     }
 }
 
+/// Lets the stop key held on GNOME (Wayland) reach the application while the
+/// result lives: the macro sends that key itself. Elsewhere, nothing.
+pub fn let_stop_key_through() -> Option<impl Drop> {
+    #[cfg(target_os = "linux")]
+    {
+        crate::gnome_shell::lift_stop()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None::<Suspension>
+    }
+}
+
 /// Starts watching `key`; `None` when it cannot be (Wayland, unknown key).
 /// `on_press` is called from the observing thread.
 pub fn watch_stop_key(key: &Hotkey, on_press: Arc<dyn Fn() + Send + Sync>) -> Option<StopWatch> {
+    #[cfg(target_os = "linux")]
+    if crate::window::is_wayland_session() {
+        let accelerator = crate::hotkey::gnome_accelerator(key);
+        let grab = crate::gnome_shell::grab_stop(&accelerator, Box::new(move || on_press()))?;
+        return Some(StopWatch {
+            _own: None,
+            _grab: Some(grab),
+        });
+    }
     if !is_supported() {
         return None;
     }
@@ -181,7 +208,11 @@ pub fn watch_stop_key(key: &Hotkey, on_press: Arc<dyn Fn() + Send + Sync>) -> Op
     } else {
         None
     };
-    Some(StopWatch { _own: own })
+    Some(StopWatch {
+        _own: own,
+        #[cfg(target_os = "linux")]
+        _grab: None,
+    })
 }
 
 /// A key pressed by the user (never one Flair simulates).

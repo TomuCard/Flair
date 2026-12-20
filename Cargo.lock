@@ -1353,6 +1353,7 @@ dependencies = [
  "png 0.18.1",
  "resvg 0.50.0",
  "rfd",
+ "serde",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

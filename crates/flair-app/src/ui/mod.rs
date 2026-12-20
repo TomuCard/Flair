@@ -2846,6 +2846,7 @@ pub(super) mod tests {
             outcome,
             took: std::time::Duration::from_secs(1),
             console: Vec::new(),
+            needs_new_session: false,
         };
         // Silent: finished, stop() without a message, the stop key.
         for outcome in [
@@ -3401,6 +3402,7 @@ pub(super) mod tests {
             outcome,
             took: std::time::Duration::from_millis(3200),
             console,
+            needs_new_session: false,
         };
         let _ = trial.update(Message::External(External::MacroDone(Box::new(done(
             Outcome::Finished,

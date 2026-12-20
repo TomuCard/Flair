@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -76,6 +77,9 @@ pub struct MacroDone {
     pub took: Duration,
     /// What `print` said, for a trial (never logged).
     pub console: Vec<String>,
+    /// Windows could not be seen: Flair's GNOME Shell extension waits for
+    /// the next session.
+    pub needs_new_session: bool,
 }
 
 impl std::fmt::Debug for MacroDone {
@@ -199,6 +203,7 @@ impl Flair {
             interrupt,
             apps: sources.apps.clone(),
             blind_wait: Duration::from_millis(u64::from(config.launch_blind_wait)),
+            stop_key: Hotkey::parse_single(&config.stop_key).ok(),
         });
         let job = Job {
             script,
@@ -232,6 +237,7 @@ impl Flair {
                     outcome: report.outcome,
                     took: report.took,
                     console: report.console,
+                    needs_new_session: focus::needs_new_session(),
                 })));
             });
         match spawned {
@@ -266,10 +272,26 @@ impl Flair {
         } else {
             Task::none()
         };
+        let session = self.session_notice(&done);
         match self.macro_notice(&done) {
-            Some(notice) => Task::batch([trial, self.notify(notice)]),
-            None => trial,
+            Some(notice) => Task::batch([trial, session, self.notify(notice)]),
+            None => Task::batch([trial, session]),
         }
+    }
+
+    /// Once per start: windows wait for a new session (GNOME loads Flair's
+    /// extension at login).
+    fn session_notice(&mut self, done: &MacroDone) -> Task<Message> {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !done.needs_new_session || SAID.swap(true, Ordering::SeqCst) {
+            return Task::none();
+        }
+        self.notify(Notice {
+            kind: NoticeKind::ShellExtensionPending,
+            title: self.i18n.t("macro-shell-pending"),
+            body: Some(self.i18n.t("macro-shell-pending-desc")),
+            target: None,
+        })
     }
 
     /// What is said at the end of a macro: nothing when it ended normally,
@@ -482,6 +504,9 @@ struct SystemHost {
     apps: AppsProvider,
     /// `launch` waits this long when windows cannot be seen.
     blind_wait: Duration,
+    /// `macros.stop_key`: let through when the macro sends it (GNOME holds
+    /// it on Wayland).
+    stop_key: Option<Hotkey>,
 }
 
 impl SystemHost {
@@ -522,8 +547,8 @@ impl SystemHost {
     /// clipboard back if nothing replaced it meanwhile.
     fn paste_missing(&self, text: &str) -> Result<(), HostError> {
         let saved = flair_platform::clipboard::text();
-        let mark = flair_platform::clipboard::write(text.to_owned(), None)
-            .ok_or(HostError::Clipboard)?;
+        let mark =
+            flair_platform::clipboard::write(text.to_owned(), None).ok_or(HostError::Clipboard)?;
         self.send_paste(text)?;
         std::thread::sleep(MISSING_PASTE_SETTLE);
         if let Some(saved) = saved
@@ -613,6 +638,11 @@ impl Host for SystemHost {
     }
 
     fn key(&self, combo: &KeyCombo) -> Result<(), HostError> {
+        let is_stop_key = self.stop_key.is_some()
+            && Hotkey::parse_single(&combo.to_string()).ok() == self.stop_key;
+        let _through = is_stop_key
+            .then(flair_platform::expansion::let_stop_key_through)
+            .flatten();
         self.with_keyboard(|k| k.combo(combo))
     }
 
