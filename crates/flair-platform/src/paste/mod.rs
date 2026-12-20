@@ -14,7 +14,7 @@ use crate::expansion::Typed;
 
 #[cfg(windows)]
 #[path = "windows.rs"]
-mod imp;
+pub(crate) mod imp;
 #[cfg(target_os = "linux")]
 #[path = "x11.rs"]
 mod imp;
@@ -76,7 +76,7 @@ pub struct Job {
 
 /// Keys to press around `Ctrl+V`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Keys {
+pub(crate) struct Keys {
     /// Characters erased first.
     erase: usize,
     /// They are before a delimiter: step over it, and back afterwards.
@@ -106,6 +106,29 @@ pub enum PasteError {
     /// Something was typed after the keyword: it would not be erased right.
     #[error("typing went on after the keyword")]
     TypedOn,
+}
+
+/// How the clipboard is pasted into a window (macros).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasteKeys {
+    CtrlV,
+    /// Terminals.
+    CtrlShiftV,
+    /// No shortcut pastes there (xterm, urxvt): the text is typed.
+    TypeInstead,
+}
+
+/// The keys that paste into `window`.
+pub fn keys_for(window: &crate::focus::ActiveWindow) -> PasteKeys {
+    #[cfg(target_os = "linux")]
+    {
+        imp::keys_for(window.names())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        PasteKeys::CtrlV
+    }
 }
 
 /// The window having the focus; `None` when nothing can be pasted there

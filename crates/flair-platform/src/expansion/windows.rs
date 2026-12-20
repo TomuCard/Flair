@@ -221,6 +221,37 @@ fn keyboard_input(handle: HRAWINPUT) -> Option<(VIRTUAL_KEY, u16)> {
     (keyboard.VKey < 255).then_some((VIRTUAL_KEY(keyboard.VKey), keyboard.Flags))
 }
 
+/// Virtual key of a canonical key name (`flair_core::settings::Hotkey`).
+pub fn key_code(key: &str) -> Option<u32> {
+    let b = key.as_bytes();
+    if b.len() == 1 && (b[0].is_ascii_uppercase() || b[0].is_ascii_digit()) {
+        return Some(u32::from(b[0]));
+    }
+    if let Some(n) = key.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()) {
+        return (1..=24).contains(&n).then_some(0x70 + n - 1);
+    }
+    Some(match key {
+        "Space" => 0x20,
+        "Backquote" => 0xc0,
+        "Enter" => 0x0d,
+        "Tab" => 0x09,
+        "Escape" => 0x1b,
+        "Backspace" => 0x08,
+        "Insert" => 0x2d,
+        "Delete" => 0x2e,
+        "Home" => 0x24,
+        "End" => 0x23,
+        "PageUp" => 0x21,
+        "PageDown" => 0x22,
+        "Left" => 0x25,
+        "Up" => 0x26,
+        "Right" => 0x27,
+        "Down" => 0x28,
+        "Pause" => 0x13,
+        _ => return None,
+    })
+}
+
 fn is_down(vk: VIRTUAL_KEY) -> bool {
     // SAFETY: plain value argument.
     let state = unsafe { GetAsyncKeyState(i32::from(vk.0)) };
@@ -331,6 +362,15 @@ impl State {
         if !down {
             return;
         }
+        super::key_down(
+            u32::from(vk.0),
+            super::Mods {
+                ctrl: self.held(VK_CONTROL),
+                alt: self.held(VK_MENU),
+                shift: self.held(VK_SHIFT),
+                super_key: self.held(VK_LWIN) || self.held(VK_RWIN),
+            },
+        );
         // Clicks are not observed (Flair would wake up at each move of the
         // mouse): Windows tells whether a button was pressed since the last
         // call.

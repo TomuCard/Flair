@@ -7,12 +7,17 @@
 mod editor;
 mod fit;
 mod key_guard;
+mod macro_run;
+mod notices;
 mod screens;
 mod snippet_args;
 mod snippet_expand;
 mod snippet_paste;
 mod view;
 
+pub use macro_run::MacroDone;
+mod macro_hotkeys;
+pub use notices::{BrokenFile, broken_files};
 pub use screens::{bytes, should_offer_install};
 
 pub use view::INTER;
@@ -57,7 +62,7 @@ struct FavoriteFlash {
     /// Result id of the row.
     id: String,
     added: bool,
-    /// A snippet pinned or unpinned (not a favorite app).
+    /// A snippet or macro pinned or unpinned (not a favorite app).
     snippet: bool,
     /// Another confirmation (a snippet saved), in accent.
     message: Option<String>,
@@ -74,6 +79,8 @@ enum Undo {
     Import(PathBuf),
     /// A deleted snippet (kept by the store).
     Snippet,
+    /// A deleted macro (kept by the store).
+    Macro,
 }
 
 pub struct Flair {
@@ -104,8 +111,11 @@ pub struct Flair {
     completions: Vec<Option<String>>,
     /// Id of the row waiting for a second `Enter` (shut down, restart…).
     pending_confirm: Option<String>,
-    /// Id of the snippet row waiting for a second `Ctrl+Delete`.
+    /// Id of the snippet or macro row waiting for a second `Ctrl+Delete`.
     pending_delete: Option<String>,
+    /// The search a screen of rows was opened from (`Enter` on a row of the
+    /// guide): still shown in the field, `←` or `Escape` comes back to it.
+    back: Option<Back>,
     /// The snippet editor, replacing the field and the list. Kept when the
     /// window hides (the draft is not lost).
     editor: Option<Box<editor::Editor>>,
@@ -114,12 +124,20 @@ pub struct Flair {
     /// Window that had the focus when Flair was shown (`None`: nowhere to
     /// paste).
     paste_target: Option<flair_platform::paste::Target>,
+    /// The same for a macro: the desktop and the taskbar count.
+    macro_target: Option<flair_platform::focus::Target>,
+    /// The macro being played.
+    running: Option<macro_run::Running>,
     /// Observes the keywords typed elsewhere (`snippets.expansion`).
     observer: Option<flair_platform::expansion::Observer>,
-    /// The snippet being used is copied, not pasted: say why at the next show.
+    /// The global shortcuts of the macros.
+    macro_hotkeys: macro_hotkeys::MacroHotkeys,
+    /// The snippet being used is copied, not pasted: say why.
     explain_copy: bool,
     /// The snippets (the search's, or in memory in UI tests).
     snippets: flair_providers::snippets::SharedSnippets,
+    /// The macros (idem).
+    macros: flair_providers::macros::SharedMacros,
     /// Row to select once listed (back from the editor).
     select_after: Option<String>,
     /// A setting is previewed (the look differs from the configuration).
@@ -161,8 +179,12 @@ pub struct Flair {
     held_key: Option<Key>,
     /// Configuration and shortcut problems, shown when the field is empty.
     notices: Vec<ResultItem>,
+    /// The configuration problems among them, summed up (see `notices`).
+    problems: Vec<String>,
     /// Information rows (statistics), shown instead of the notices until hidden.
     info_rows: Vec<ResultItem>,
+    /// The notice not read yet (see `notices`).
+    waiting: notices::Waiting,
     /// When the last show was requested, until its first frame is drawn.
     show_requested: Option<Instant>,
 
@@ -270,9 +292,13 @@ pub struct Init {
     pub paths: flair_platform::paths::Paths,
     /// What to show first.
     pub initial: Initial,
-    /// One-off messages (updated, rolled back…), shown at startup.
+    /// One-off messages (updated, installed…), shown at startup.
     pub messages: Vec<String>,
+    /// The last update did not start and was undone.
+    pub rolled_back: Option<updater::RolledBack>,
     pub issues: Vec<ConfigIssue>,
+    /// Themes and language files ignored.
+    pub broken_files: Vec<BrokenFile>,
     pub i18n: Arc<I18n>,
     pub tokens: Tokens,
     pub provider: Arc<dyn Provider>,
@@ -289,11 +315,21 @@ impl Flair {
             .map(|m| crate::commands::info(m.clone(), None))
             .collect();
         // Lasting problems: shown whenever the field is empty, until fixed.
-        let mut notices = notices_for(&init.i18n, &init.issues);
-        notices.extend(hotkey_notice(&init, services.hotkey_error.as_ref()));
-        // Problems and messages must be seen: show the window if there are any.
-        let start_visible = init.start_visible
-            || !notices.is_empty()
+        let problems = notices::problems(&init.i18n, &init.issues, &init.broken_files);
+        let mut notices: Vec<ResultItem> = problems.iter().map(|p| p.row.clone()).collect();
+        let hotkey_row = hotkey_notice(
+            &init.i18n,
+            &init.config,
+            &init.config_path,
+            init.wayland_hint,
+            services.hotkey_error.as_ref(),
+        );
+        // The first start on Wayland: explained in the window.
+        let wayland_help =
+            hotkey_row.is_some() && matches!(services.hotkey_error, Some(HotkeyError::Unsupported));
+        notices.extend(hotkey_row);
+        let asked = init.start_visible
+            || wayland_help
             || !messages.is_empty()
             || init.initial != Initial::Search;
         let update_files = updater::Files::new(&init.paths.data_dir);
@@ -323,10 +359,14 @@ impl Flair {
             completions: Vec::new(),
             pending_confirm: None,
             pending_delete: None,
+            back: None,
             editor: None,
             args: None,
             paste_target: None,
+            macro_target: None,
+            running: None,
             observer: None,
+            macro_hotkeys: macro_hotkeys::MacroHotkeys::default(),
             explain_copy: false,
             snippets: init.sources.as_ref().map_or_else(
                 || {
@@ -335,6 +375,14 @@ impl Flair {
                     )
                 },
                 |s| Arc::clone(&s.snippets),
+            ),
+            macros: init.sources.as_ref().map_or_else(
+                || {
+                    flair_providers::macros::Macros::new(
+                        flair_core::macros::store::MacroStore::in_memory(Vec::new()),
+                    )
+                },
+                |s| Arc::clone(&s.macros),
             ),
             select_after: None,
             previewing: false,
@@ -362,7 +410,9 @@ impl Flair {
             flash_seq: 0,
             held_key: None,
             notices,
+            problems: problems.into_iter().map(|p| p.summary).collect(),
             info_rows: messages,
+            waiting: notices::Waiting::new(),
             show_requested: None,
             query_seq: 0,
             cancel: CancellationToken::new(),
@@ -372,6 +422,9 @@ impl Flair {
             dev: init.dev,
         };
         state.sync_expansion();
+        // Before the notices of the startup, which matter more.
+        let _ = state.sync_macro_hotkeys();
+        let start_visible = asked | state.startup_notice(asked, init.rolled_back.as_ref());
         // Development: the bar is open before the window is created at its size.
         if state.dev.favorites {
             state.refresh_favorites();
@@ -415,7 +468,9 @@ impl Flair {
     /// Rows currently displayed: results, or screen / information / notices
     /// when the field is empty.
     fn rows(&self) -> &[ResultItem] {
-        if !self.input.trim().is_empty() {
+        if self.back.is_some() && !self.screen_rows.is_empty() {
+            &self.screen_rows
+        } else if !self.input.trim().is_empty() {
             &self.results
         } else if !self.screen_rows.is_empty() {
             &self.screen_rows
@@ -472,6 +527,10 @@ impl Flair {
                     dev_editor,
                 ])
             }
+            // Iced's field sends its text on `Delete` even when nothing was
+            // deleted (`Ctrl+Delete` at the end): that is no new search, and
+            // must not cancel a pending deletion.
+            Message::InputChanged(value) if value == self.input => Task::none(),
             Message::InputChanged(value) => self.search(value),
             Message::Results(seq, results) => {
                 tracing::debug!(seq, count = results.len(), "results");
@@ -516,8 +575,9 @@ impl Flair {
             Message::WindowUnfocused => {
                 tracing::debug!("unfocused");
                 // Only after a first focus: some compositors send a spurious
-                // unfocus while the window is being mapped.
-                if self.was_focused && !self.dialog_open {
+                // unfocus while the window is being mapped. A development
+                // screenshot is taken anyway (WSLg moves the focus away).
+                if self.was_focused && !self.dialog_open && self.dev.screenshot.is_none() {
                     self.hide()
                 } else {
                     Task::none()
@@ -592,6 +652,8 @@ impl Flair {
                 Task::none()
             }
             Message::External(event) => self.on_external(event),
+            // `Alt+F4` recorded in the macro editor is not a close.
+            Message::CloseRequested if self.close_while_listening() => Task::none(),
             Message::CloseRequested => self.hide(),
             Message::Done(done) => self.on_done(done),
             Message::Editor(message) => self.on_editor(message),
@@ -613,6 +675,13 @@ impl Flair {
         tracing::info!(?event, visible = self.visible, "external event");
         match event {
             External::Show => self.show(),
+            // Flair's shortcut stops the macro being played and shows Flair,
+            // which says where it stopped.
+            External::Toggle if self.running.is_some() => {
+                self.stop_macro(flair_providers::macros::runtime::StopCause::FlairHotkey);
+                self.held_key = key_guard::shortcut_key(&self.config.hotkey);
+                self.show()
+            }
             External::Toggle => {
                 if self.visible {
                     self.hide()
@@ -641,6 +710,11 @@ impl Flair {
             }
             External::Keyword(typed) => self.keyword_typed(typed),
             External::PasteFailed(error) => self.paste_failed(error),
+            External::NoticeClicked(n) => self.notice_clicked(n),
+            External::NoticeUnsent(n) => self.notice_unsent(n),
+            External::NoticeTest => self.notify(self.trial_notice()),
+            External::MacroDone(done) => self.macro_done(*done),
+            External::MacroHotkey(id) => self.macro_hotkey_pressed(&id),
             External::SystemTheme(dark) => {
                 tracing::info!(dark, "system theme changed");
                 crate::themes::set_system_dark(Some(dark));
@@ -735,6 +809,7 @@ impl Flair {
             self.results.clear();
             self.selected = 0;
         }
+        self.read_notice();
         // The rows kept say "Paste" or "Copy" for the previous window.
         let kept = if keep && self.paste_target != previous_target {
             self.search(self.input.clone())
@@ -786,7 +861,7 @@ impl Flair {
     fn reload_config(&mut self) {
         let text = std::fs::read_to_string(&self.config_path).unwrap_or_default();
         let loaded = flair_core::settings::parse_config(&text);
-        let invalid_themes = crate::themes::reload(&self.paths.themes_dir());
+        let broken = broken_files(&self.paths);
         // A file that cannot be read keeps the last valid configuration.
         let config = if loaded.is_syntax_error() {
             self.config.clone()
@@ -804,26 +879,27 @@ impl Flair {
             sources.reload(&config, &self.i18n);
             self.provider = sources.providers(&self.i18n, &config);
         }
-        self.notices = notices_for(&self.i18n, &loaded.issues);
-        for (file, error) in invalid_themes {
-            let name = file
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            self.notices.push(crate::commands::info(
-                self.i18n.t_args("theme-invalid", &[("file", &name)]),
-                Some(error),
-            ));
-        }
+        let problems = notices::problems(&self.i18n, &loaded.issues, &broken);
+        self.notices = problems.iter().map(|p| p.row.clone()).collect();
         let lexicon_dir = self.paths.lexicon_dir();
         self.words = crate::commands::words(&config, &lexicon_dir, self.i18n.lang());
         self.languages = crate::commands::languages(&lexicon_dir);
         self.config = config;
+        // Still without a shortcut.
+        self.notices.extend(hotkey_notice(
+            &self.i18n,
+            &self.config,
+            &self.config_path,
+            false,
+            self.services.hotkey_error.as_ref(),
+        ));
+        self.config_problems(problems.into_iter().map(|p| p.summary).collect());
         self.apply_look();
         // An import may have replaced the favorites.
         self.favorites.reload();
         self.refresh_favorites();
         self.sync_expansion();
+        let _ = self.sync_macro_hotkeys();
         tracing::info!("configuration reloaded");
     }
 
@@ -862,6 +938,7 @@ impl Flair {
             self.screen = None;
             self.screen_rows.clear();
         }
+        self.back = None;
         self.input = value;
         self.pending_confirm = None;
         self.pending_delete = None;
@@ -883,6 +960,10 @@ impl Flair {
                 .sources
                 .as_ref()
                 .map(|s| s.snippets_provider(&self.config));
+            let macros = self
+                .sources
+                .as_ref()
+                .map(|s| s.macros_provider(&self.i18n, &self.config));
             let cx = crate::commands::Context {
                 i18n: &self.i18n,
                 words: &self.words,
@@ -891,6 +972,7 @@ impl Flair {
                 portable,
                 update_available: self.update_available.as_deref(),
                 snippets: snippets.as_ref(),
+                macros: macros.as_ref(),
                 example: None,
             };
             let rows = crate::commands::rows(&query.text, &cx);
@@ -907,6 +989,7 @@ impl Flair {
             self.results.clear();
             self.last_calc = None;
             self.selected = 0;
+            self.read_notice();
             return self.resize();
         }
         let provider = Arc::clone(&self.provider);
@@ -922,12 +1005,20 @@ impl Flair {
         if self.args.is_some() {
             return self.args_key(key, modifiers);
         }
+        let back_key = matches!(key.as_ref(), Key::Named(Named::Escape | Named::ArrowLeft))
+            && !modifiers.control()
+            && !modifiers.shift()
+            && !modifiers.alt();
+        if back_key && self.back.is_some() {
+            return self.go_back();
+        }
         if let Some(e) = self.editor.as_deref() {
             if !e.guide {
-                return self.editor_key(key, modifiers);
+                return self.editor_key(key, physical, modifiers);
             }
-            // The guide, opened from the editor: `Escape` goes back to it.
-            if matches!(key, Key::Named(Named::Escape)) {
+            // The guide, opened from the editor: `Escape` or `←` goes back
+            // to it.
+            if back_key {
                 return self.close_guide();
             }
         }
@@ -944,7 +1035,7 @@ impl Flair {
             Key::Named(Named::Enter) if len > 0 => self.activate(self.selected, which(modifiers)),
             Key::Character("f" | "F") if ctrl && len > 0 => self.toggle_favorite(self.selected),
             Key::Named(Named::Tab) => self.complete(),
-            Key::Named(Named::Delete) if ctrl && len > 0 => self.delete_snippet(self.selected),
+            Key::Named(Named::Delete) if ctrl && len > 0 => self.delete_saved(self.selected),
             Key::Character("e" | "E") if ctrl && len > 0 => self.edit_snippet(self.selected, false),
             Key::Character("d" | "D") if ctrl && len > 0 => self.edit_snippet(self.selected, true),
             Key::Character("c") if ctrl && len > 0 => {
@@ -980,6 +1071,22 @@ impl Flair {
             },
             _ => Task::none(),
         }
+    }
+
+    /// Back to the search a screen was opened from, on the same row.
+    fn go_back(&mut self) -> Task<Message> {
+        // A download is not left half-way.
+        if matches!(self.screen, Some(Screen::Downloading { .. })) {
+            return Task::none();
+        }
+        let Some(back) = self.back.take() else {
+            return Task::none();
+        };
+        self.screen = None;
+        self.screen_rows.clear();
+        let searched = self.search(back.query);
+        let selected = self.select(back.selected);
+        Task::batch([searched, selected, operation::focus(Id::new(INPUT_ID))])
     }
 
     fn select(&mut self, index: usize) -> Task<Message> {
@@ -1081,10 +1188,17 @@ impl Flair {
 
     /// Renderer handles for the app icons of the results and the bar.
     /// Monochrome icons: no handle, the generic tinted icon is drawn.
-    fn update_icon_handles(&mut self) {
+    pub(super) fn update_icon_handles(&mut self) {
         if self.config.theme.icons == flair_core::settings::config::IconStyle::Color {
+            let apps = self
+                .editor
+                .as_deref()
+                .and_then(|e| e.macro_part.as_ref())
+                .and_then(|m| m.apps.as_ref())
+                .map(|a| a.items.as_slice())
+                .unwrap_or_default();
             self.icon_handles
-                .update(self.results.iter().chain(&self.favorite_items));
+                .update(self.results.iter().chain(&self.favorite_items).chain(apps));
         } else {
             self.icon_handles.update([]);
         }
@@ -1102,7 +1216,7 @@ impl Flair {
         let showing_results = std::ptr::eq(self.rows().as_ptr(), self.results.as_ptr());
         if showing_results
             && let Some(item) = self.rows().get(index)
-            && item.provider == ProviderKind::Snippet
+            && matches!(item.provider, ProviderKind::Snippet | ProviderKind::Macro)
         {
             let id = item.id.clone();
             return self.toggle_pin(id);
@@ -1140,20 +1254,24 @@ impl Flair {
         after(FAVORITE_FLASH, Message::FavoriteFlashEnd(seq))
     }
 
-    /// `Ctrl+F` on a snippet: pins it (first in `> snippets`) or unpins it.
+    /// `Ctrl+F` on a snippet or a macro: pins it (first in `> snippets` or
+    /// `> macros`) or unpins it.
     fn toggle_pin(&mut self, row_id: String) -> Task<Message> {
-        let Some(id) = flair_providers::snippets::snippet_id(&row_id) else {
-            return Task::none();
+        let pinned = if let Some(id) = flair_providers::snippets::snippet_id(&row_id) {
+            self.snippets
+                .store()
+                .and_then(|mut store| store.toggle_pin(id))
+        } else if let Some(id) = flair_providers::macros::macro_id(&row_id) {
+            self.macros
+                .store()
+                .and_then(|mut store| store.toggle_pin(id))
+        } else {
+            None
         };
-        let pinned = self
-            .sources
-            .as_ref()
-            .and_then(|s| s.snippets.store())
-            .and_then(|mut store| store.toggle_pin(id));
         let Some(pinned) = pinned else {
             return Task::none();
         };
-        tracing::info!(%id, pinned, "snippet pin");
+        tracing::info!(id = %row_id, pinned, "pin");
         self.flash_seq += 1;
         let seq = self.flash_seq;
         self.favorite_flash = Some(FavoriteFlash {
@@ -1166,18 +1284,20 @@ impl Flair {
         after(FAVORITE_FLASH, Message::FavoriteFlashEnd(seq))
     }
 
-    /// `Ctrl+Delete` on a snippet, twice: deletes it (`> undo` restores it).
-    fn delete_snippet(&mut self, index: usize) -> Task<Message> {
-        let Some(item) = self
-            .rows()
-            .get(index)
-            .filter(|item| item.provider == ProviderKind::Snippet)
-        else {
+    /// `Ctrl+Delete` on a snippet or a macro, twice: deletes it (`> undo`
+    /// restores it).
+    fn delete_saved(&mut self, index: usize) -> Task<Message> {
+        let Some(item) = self.rows().get(index) else {
             return Task::none();
+        };
+        let hint = match item.provider {
+            ProviderKind::Snippet => "snippet-delete-again",
+            ProviderKind::Macro => "macro-delete-again",
+            _ => return Task::none(),
         };
         let row_id = item.id.clone();
         if self.pending_delete.as_deref() != Some(row_id.as_str()) {
-            let hint = self.i18n.t("snippet-delete-again");
+            let hint = self.i18n.t(hint);
             if let Some(row) = self.results.iter_mut().find(|r| r.id == row_id) {
                 row.subtitle = Some(hint);
             }
@@ -1185,18 +1305,21 @@ impl Flair {
             return Task::none();
         }
         self.pending_delete = None;
-        let Some(id) = flair_providers::snippets::snippet_id(&row_id) else {
-            return Task::none();
-        };
-        let removed = self
-            .sources
-            .as_ref()
-            .and_then(|s| s.snippets.store())
-            .and_then(|mut store| store.remove(id));
-        if removed.is_some() {
-            tracing::info!(%id, "snippet deleted");
-            self.record_undo(Undo::Snippet);
-            self.sync_expansion();
+        if let Some(id) = flair_providers::snippets::snippet_id(&row_id) {
+            let removed = self.snippets.store().and_then(|mut store| store.remove(id));
+            if removed.is_some() {
+                tracing::info!(%id, "snippet deleted");
+                self.record_undo(Undo::Snippet);
+                self.sync_expansion();
+            }
+        } else if let Some(id) = flair_providers::macros::macro_id(&row_id) {
+            let removed = self.macros.store().and_then(|mut store| store.remove(id));
+            if removed.is_some() {
+                tracing::info!(%id, "macro deleted");
+                self.record_undo(Undo::Macro);
+                let hotkeys = self.sync_macro_hotkeys();
+                return Task::batch([hotkeys, self.search(self.input.clone())]);
+            }
         }
         // The list again, without it.
         self.search(self.input.clone())
@@ -1206,8 +1329,9 @@ impl Flair {
     /// recent last.
     fn record_undo(&mut self, change: Undo) {
         self.undo.retain(|u| {
-            // Reading the files again forgets the deleted snippet.
-            *u != Undo::Snippet && std::mem::discriminant(u) != std::mem::discriminant(&change)
+            // Reading the files again forgets the deleted snippet or macro.
+            !matches!(u, Undo::Snippet | Undo::Macro)
+                && std::mem::discriminant(u) != std::mem::discriminant(&change)
         });
         self.undo.push(change);
     }
@@ -1215,12 +1339,25 @@ impl Flair {
     /// `> undo` after deleting a snippet.
     fn undo_delete_snippet(&mut self) -> Option<String> {
         let name = {
-            let mut store = self.sources.as_ref()?.snippets.store()?;
+            let mut store = self.snippets.store()?;
             let id = store.undo_remove()?;
             tracing::info!(%id, "snippet restored");
             store.get(&id)?.name.clone()
         };
         self.sync_expansion();
+        Some(name)
+    }
+
+    /// `> undo` after deleting a macro.
+    fn undo_delete_macro(&mut self) -> Option<String> {
+        let name = {
+            let mut store = self.macros.store()?;
+            let id = store.undo_remove()?;
+            tracing::info!(%id, "macro restored");
+            store.get(&id)?.name.clone()
+        };
+        // A refusal is said by its row and notified.
+        let _ = self.sync_macro_hotkeys();
         Some(name)
     }
 
@@ -1295,11 +1432,13 @@ impl Flair {
             (ProviderKind::File, _) => file_completion(&item.copy_text(), &self.input),
             // Commands keep their `>` prefix: `> ver` + Tab gives `> version`.
             // `> snippets #tr` + Tab completes the tag.
-            (ProviderKind::Command | ProviderKind::System | ProviderKind::Snippet, _)
-                if command_completion.is_some() =>
-            {
-                command_completion.unwrap_or_default()
-            }
+            (
+                ProviderKind::Command
+                | ProviderKind::System
+                | ProviderKind::Snippet
+                | ProviderKind::Macro,
+                _,
+            ) if command_completion.is_some() => command_completion.unwrap_or_default(),
             // Information rows (notices, statistics) cannot be completed.
             (ProviderKind::Command, None) => return Task::none(),
             _ => item.title.clone(),
@@ -1391,6 +1530,7 @@ impl Flair {
                 self.explain_copy = self.explains_copy(which);
                 self.use_snippet(&item.id, &id, mode)
             }
+            Action::Macro { id } => self.run_macro(&id),
             Action::Launch { target } => {
                 launch(target, false);
                 self.hide()
@@ -1453,6 +1593,7 @@ impl Flair {
             self.screen = None;
             self.screen_rows.clear();
         }
+        self.back = None;
         self.hovered = None;
         self.ctrl_held = false;
         self.held_key = None;
@@ -1664,6 +1805,13 @@ fn after(delay: std::time::Duration, message: Message) -> Task<Message> {
     }
 }
 
+/// A search to come back to (see `Flair::back`).
+#[derive(Debug, Clone)]
+struct Back {
+    query: String,
+    selected: usize,
+}
+
 /// Which action `Enter` runs: `Ctrl` the secondary one, `Alt` the raw value.
 fn which(modifiers: Modifiers) -> Which {
     if modifiers.control() {
@@ -1702,7 +1850,16 @@ fn notices_for(i18n: &I18n, issues: &[ConfigIssue]) -> Vec<ResultItem> {
         .map(|(i, issue)| {
             let detail = match issue {
                 ConfigIssue::Io(e) => i18n.t_args("config-error-io", &[("error", e)]),
-                ConfigIssue::Syntax(e) => i18n.t_args("config-error-syntax", &[("error", e)]),
+                ConfigIssue::Syntax {
+                    line: Some(line),
+                    message,
+                } => i18n.t_args(
+                    "config-error-syntax-line",
+                    &[("line", &line.to_string()), ("error", message)],
+                ),
+                ConfigIssue::Syntax { message, .. } => {
+                    i18n.t_args("config-error-syntax", &[("error", message)])
+                }
                 ConfigIssue::InvalidValue { key, error } => i18n.t_args(
                     "config-error-invalid",
                     &[("key", key), ("error", &i18n.value_error(error))],
@@ -1786,11 +1943,16 @@ fn position_under_mouse() -> Option<Point> {
 }
 
 /// Row explaining why the global shortcut is not available, if needed.
-fn hotkey_notice(init: &Init, error: Option<&HotkeyError>) -> Option<ResultItem> {
-    let i18n = &init.i18n;
-    let hotkey = init.config.hotkey.as_str();
+fn hotkey_notice(
+    i18n: &I18n,
+    config: &Config,
+    config_path: &std::path::Path,
+    wayland_hint: bool,
+    error: Option<&HotkeyError>,
+) -> Option<ResultItem> {
+    let hotkey = config.hotkey.as_str();
     let open_config = Action::Open {
-        path: init.config_path.clone(),
+        path: config_path.to_owned(),
     };
     let (title, subtitle, action) = match error? {
         HotkeyError::Taken(_) => (
@@ -1806,7 +1968,7 @@ fn hotkey_notice(init: &Init, error: Option<&HotkeyError>) -> Option<ResultItem>
         HotkeyError::DesktopConflict { hotkey, owner } => {
             return Some(desktop_conflict_row(i18n, hotkey, owner));
         }
-        HotkeyError::Unsupported if init.wayland_hint => (
+        HotkeyError::Unsupported if wayland_hint => (
             i18n.t("hotkey-wayland-title"),
             i18n.t("hotkey-wayland-detail"),
             Action::CopyToClipboard {
@@ -1898,15 +2060,15 @@ fn window_settings(height: f32) -> window::Settings {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::mock::MockProvider;
     use flair_core::i18n::Lang;
     use flair_core::theme::builtin;
 
-    fn app() -> Flair {
+    pub fn init() -> Init {
         let i18n = Arc::new(I18n::new(Lang::Fr));
-        let init = Init {
+        Init {
             dev: Dev::default(),
             config: Config::default(),
             config_path: PathBuf::from("config.toml"),
@@ -1917,14 +2079,19 @@ mod tests {
             ),
             initial: Initial::Search,
             messages: vec![],
+            rolled_back: None,
             issues: vec![],
+            broken_files: vec![],
             i18n: Arc::clone(&i18n),
             tokens: builtin::dark().tokens(),
             provider: Arc::new(MockProvider::new(i18n, 8)),
             sources: None,
             started: Instant::now(),
-        };
-        let app = Flair::new(init, Services::none()).0;
+        }
+    }
+
+    pub fn app() -> Flair {
+        let app = Flair::new(init(), Services::none()).0;
         assert!(app.visible);
         app
     }
@@ -2438,7 +2605,9 @@ mod tests {
             ),
             initial: Initial::Search,
             messages: vec!["Flair is installed".into()],
+            rolled_back: None,
             issues: vec![],
+            broken_files: vec![],
             i18n: Arc::clone(&i18n),
             tokens: builtin::dark().tokens(),
             provider: Arc::new(MockProvider::new(i18n, 8)),
@@ -2558,7 +2727,7 @@ mod tests {
     }
 
     #[test]
-    fn hotkey_problems_become_notices_and_show_the_window() {
+    fn hotkey_problems_become_notices() {
         let i18n = Arc::new(I18n::new(Lang::Fr));
         let init = Init {
             dev: Dev::default(),
@@ -2571,7 +2740,9 @@ mod tests {
             ),
             initial: Initial::Search,
             messages: vec![],
+            rolled_back: None,
             issues: vec![],
+            broken_files: vec![],
             i18n: Arc::clone(&i18n),
             tokens: builtin::dark().tokens(),
             provider: Arc::new(MockProvider::new(i18n, 8)),
@@ -2581,7 +2752,7 @@ mod tests {
         let mut services = Services::none();
         services.hotkey_error = Some(HotkeyError::Taken("Alt+Space".into()));
         let app = Flair::new(init.clone(), services).0;
-        assert!(app.visible, "a problem to read opens the window");
+        assert!(!app.visible, "told by a notification");
         assert_eq!(app.notices.len(), 1);
         assert_eq!(app.notices[0].title, "Raccourci Alt+Space indisponible");
         assert!(matches!(app.notices[0].actions[0], Action::Open { .. }));
@@ -2600,7 +2771,6 @@ mod tests {
             owner: "Activate the window menu".into(),
         });
         let app = Flair::new(init, services).0;
-        assert!(app.visible);
         assert_eq!(app.notices[0].title, "Alt+Space est utilisé par GNOME");
         assert!(matches!(
             &app.notices[0].actions[0],
@@ -2621,6 +2791,796 @@ mod tests {
         );
         app.input = "> snippets".into();
         app.results = provider.list("");
+    }
+
+    fn add_macro(app: &Flair, name: &str, script: &str, keyword: Option<&str>) -> String {
+        let item = flair_core::macros::Macro {
+            keyword: keyword.map(str::to_owned),
+            ..flair_core::macros::Macro::new(name, script)
+        };
+        app.macros.store().expect("store").add(item).expect("valid")
+    }
+
+    /// Lists the macros of the app as `> macros` would.
+    fn list_macros(app: &mut Flair) {
+        let provider = flair_providers::macros::MacrosProvider::new(
+            Arc::clone(&app.macros),
+            Arc::clone(&app.snippets),
+            Arc::new(std::sync::Mutex::new(
+                flair_core::frecency::Frecency::in_memory(),
+            )),
+            crate::sources::flair_combo(&app.config),
+            flair_providers::macros::Texts::new(&app.i18n),
+        );
+        app.input = "> macros".into();
+        app.results = provider.list("");
+    }
+
+    #[test]
+    fn enter_on_a_macro_says_what_is_wrong_in_it() {
+        let mut app = app();
+        let id = add_macro(
+            &app,
+            "Ticket",
+            "let c = arg(\"client\");\nkey(\"alt+space\");\nkeys(\"tab\");",
+            None,
+        );
+        list_macros(&mut app);
+        press(
+            &mut app,
+            Key::Named(Named::Enter),
+            Code::Enter,
+            Modifiers::empty(),
+        );
+        let titles: Vec<&str> = app.rows().iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Macro « Ticket » non jouée",
+                "Ligne 2 : « alt+space » est le raccourci de Flair, il arrêterait la macro",
+            ]
+        );
+        // Without an error: its argument is asked, then it is played.
+        let mut item = app
+            .macros
+            .store()
+            .expect("store")
+            .get(&id)
+            .cloned()
+            .expect("macro");
+        item.script = "// Ticket\npaste(arg(\"client\"));".into();
+        let saved = app.macros.store().expect("store").update(item, |_, _, _| 0);
+        assert_eq!(saved, Ok(Some(0)));
+        let _ = app.run_macro(&id);
+        assert_eq!(snippet_args_values(&app), [""]);
+        let _ = app.update(Message::Args(snippet_args::ArgsMsg::Input(
+            0,
+            "ACME".into(),
+        )));
+        press(
+            &mut app,
+            Key::Named(Named::Enter),
+            Code::Enter,
+            Modifiers::empty(),
+        );
+        // Played (not in UI tests, which never type): Flair hides.
+        assert!(app.args.is_none());
+        assert!(!app.visible);
+    }
+
+    fn snippet_args_values(app: &Flair) -> Vec<String> {
+        app.args.as_deref().expect("arguments").values().to_vec()
+    }
+
+    #[test]
+    fn the_end_of_a_macro_is_told_when_needed() {
+        use flair_providers::macros::runtime::{Outcome, RunError, StopCause};
+        let mut app = app();
+        let id = add_macro(&app, "Ticket", "key(\"tab\");", None);
+        // Played while Flair is hidden.
+        let _ = app.hide();
+        let done = |outcome| MacroDone {
+            id: id.clone(),
+            name: "Ticket".into(),
+            outcome,
+            took: std::time::Duration::from_secs(1),
+            console: Vec::new(),
+            needs_new_session: false,
+        };
+        // Silent: finished, stop() without a message, the stop key.
+        for outcome in [
+            Outcome::Finished,
+            Outcome::Halted {
+                message: None,
+                line: Some(2),
+            },
+            Outcome::Stopped {
+                cause: StopCause::StopKey,
+                line: Some(1),
+            },
+        ] {
+            let _ = app.macro_done(done(outcome));
+            assert!(app.waiting.notice.is_none());
+        }
+        let _ = app.macro_done(done(Outcome::Failed {
+            error: RunError::AppNotFound("Firefox".into()),
+            line: Some(3),
+            function: Some("launch"),
+        }));
+        let (_, notice) = app.waiting.notice.clone().expect("notice");
+        assert_eq!(notice.title, "Macro « Ticket » arrêtée ligne 3");
+        assert_eq!(
+            notice.body.as_deref(),
+            Some("« Firefox » est introuvable sur ce PC")
+        );
+        assert_eq!(
+            notice.target,
+            Some(flair_core::notice::NoticeTarget::Macro {
+                id: id.clone(),
+                line: Some(3)
+            })
+        );
+        let _ = app.macro_done(done(Outcome::Halted {
+            message: Some("Rien à coller".into()),
+            line: Some(1),
+        }));
+        let (_, notice) = app.waiting.notice.clone().expect("notice");
+        assert_eq!(
+            (notice.title.as_str(), notice.body.as_deref()),
+            ("Ticket", Some("Rien à coller"))
+        );
+        // Stopped by Flair's shortcut: Flair is shown and says it.
+        let _ = app.update(Message::External(External::Show));
+        let _ = app.macro_done(done(Outcome::Stopped {
+            cause: StopCause::FlairHotkey,
+            line: Some(7),
+        }));
+        assert_eq!(app.rows()[0].title, "Macro « Ticket » arrêtée ligne 7");
+    }
+
+    #[test]
+    fn a_macro_shortcut_plays_or_says_why_not() {
+        let mut app = app();
+        let broken = add_macro(&app, "Cassée", "key(\"tab\");\nkey(\"ctlr+c\");", None);
+        let asks = add_macro(&app, "Ticket", "paste(arg(\"client\"));", None);
+        let _ = app.hide();
+
+        // An error: not played, notified with its line.
+        let _ = app.update(Message::External(External::MacroHotkey(broken.clone())));
+        let (_, notice) = app.waiting.notice.clone().expect("notice");
+        assert_eq!(notice.title, "Macro « Cassée » non jouée");
+        assert!(
+            notice
+                .body
+                .as_deref()
+                .is_some_and(|b| b.starts_with("Ligne 2 : ")),
+            "{:?}",
+            notice.body
+        );
+        assert_eq!(
+            notice.target,
+            Some(flair_core::notice::NoticeTarget::Macro {
+                id: broken,
+                line: Some(2)
+            })
+        );
+        assert!(!app.visible);
+
+        // Arguments: asked in Flair, shown.
+        let _ = app.update(Message::External(External::MacroHotkey(asks.clone())));
+        assert!(app.visible);
+        assert_eq!(snippet_args_values(&app), [""]);
+
+        // While a macro plays, another shortcut does nothing.
+        app.args = None;
+        let _ = app.hide();
+        app.running = Some(macro_run::Running::for_tests(&asks));
+        let _ = app.update(Message::External(External::MacroHotkey(asks)));
+        assert!(!app.visible);
+        assert!(app.args.is_none());
+    }
+
+    #[test]
+    fn a_refused_macro_shortcut_is_said() {
+        let mut app = app();
+        let id = add_macro(&app, "Ticket", "key(\"tab\");", None);
+        let other = add_macro(&app, "Autre", "key(\"tab\");", None);
+        let hotkey = flair_core::settings::Hotkey::parse("Ctrl+Alt+T").expect("valid");
+        app.macro_hotkeys.asked.insert(id.clone(), hotkey);
+        let taken = flair_platform::hotkey::HotkeyError::Taken("Ctrl+Alt+T".into());
+        let notice = app
+            .hotkey_refused_notice(&[(id.clone(), taken.clone())])
+            .expect("notice");
+        assert_eq!(notice.title, "Raccourci Ctrl+Alt+T indisponible");
+        assert_eq!(
+            notice.body.as_deref(),
+            Some(
+                "Pris par une autre application : « Ticket » ne peut pas être lancée par ce raccourci"
+            )
+        );
+        let notice = app
+            .hotkey_refused_notice(&[(id.clone(), taken.clone()), (other, taken)])
+            .expect("notice");
+        assert_eq!(notice.title, "2 raccourcis de macros indisponibles");
+        assert_eq!(
+            notice.body.as_deref(),
+            Some("Pris par d'autres applications : « Ticket », « Autre »")
+        );
+
+        // Its row says it.
+        app.macros.set_unavailable_hotkeys(vec![id]);
+        list_macros(&mut app);
+        let ticket = app
+            .rows()
+            .iter()
+            .find(|r| r.title == "Ticket")
+            .cloned()
+            .expect("row");
+        assert!(
+            ticket
+                .subtitle
+                .as_deref()
+                .is_some_and(|s| s.starts_with("Raccourci indisponible")),
+            "{:?}",
+            ticket.subtitle
+        );
+    }
+
+    /// Types in the code of the editor; `\n` is `Enter`.
+    fn type_code(app: &mut Flair, code: &str) {
+        use iced::widget::text_editor::{Action, Edit};
+        for c in code.chars() {
+            let edit = if c == '\n' {
+                Edit::Enter
+            } else {
+                Edit::Insert(c)
+            };
+            let _ = app.update(Message::Editor(editor::Msg::Text(Action::Edit(edit))));
+        }
+    }
+
+    /// The problems drawn on the lines of the code.
+    fn marks(app: &Flair) -> Vec<editor::Mark> {
+        app.editor
+            .as_deref()
+            .and_then(|e| e.macro_part.as_ref())
+            .map(|m| m.marks.clone())
+            .unwrap_or_default()
+    }
+
+    /// The `!` on a field, and its message.
+    fn field_problem(app: &Flair) -> Option<(flair_core::macros::Field, String)> {
+        app.editor
+            .as_deref()
+            .and_then(|e| e.macro_part.as_ref())
+            .and_then(|m| m.field_problem.clone())
+    }
+
+    #[test]
+    fn a_new_macro_is_written_checked_and_saved() {
+        let mut app = app();
+        let _ = app.new_macro();
+        let _ = app.update(Message::Editor(editor::Msg::Name("Ticket".into())));
+        // Indentation follows the braces, closed as they open.
+        type_code(&mut app, "for i in 0..2 {\nkey(\"tab\");");
+        let e = app.editor.as_deref().expect("editor");
+        assert_eq!(e.text(), "for i in 0..2 {\n    key(\"tab\");\n}");
+        assert_eq!(marks(&app), []);
+        assert_eq!(field_problem(&app), None);
+        // After the block, closed with it.
+        edit(
+            &mut app,
+            editor::Msg::Text(iced::widget::text_editor::Action::Move(
+                iced::widget::text_editor::Motion::DocumentEnd,
+            )),
+        );
+        type_code(&mut app, "\nlet c = arg(\"client\");");
+        assert_eq!(marks(&app), [], "the arguments are not a problem");
+        let _ = app.update(Message::Editor(editor::Msg::Keyword("!t".into())));
+
+        // The shortcut field records the keys; `Backspace` empties it.
+        let _ = app.update(Message::Editor(editor::Msg::Focused(
+            iced::widget::Id::new(editor::HOTKEY_ID),
+        )));
+        let ctrl_alt = Modifiers::CTRL | Modifiers::ALT;
+        press(&mut app, Key::Character("t".into()), Code::KeyT, ctrl_alt);
+        assert_eq!(
+            editor(&app).hotkey().map(ToString::to_string).as_deref(),
+            Some("Ctrl+Alt+T")
+        );
+        named(&mut app, Named::Backspace, Code::Backspace);
+        assert_eq!(editor(&app).hotkey(), None);
+        // Flair's shortcut: said at once.
+        press(
+            &mut app,
+            Key::Named(Named::Space),
+            Code::Space,
+            Modifiers::ALT,
+        );
+        assert_eq!(
+            field_problem(&app),
+            Some((
+                flair_core::macros::Field::Hotkey,
+                "C'est le raccourci de Flair".to_owned()
+            ))
+        );
+        press(&mut app, Key::Character("t".into()), Code::KeyT, ctrl_alt);
+        // `Tab` keeps its role in this field.
+        named(&mut app, Named::Tab, Code::Tab);
+        assert!(editor(&app).hotkey().is_some());
+
+        save(&mut app);
+        assert!(app.editor.is_none());
+        let saved = app.macros.store().expect("store").items()[0].clone();
+        assert_eq!(saved.name, "Ticket");
+        assert_eq!(saved.keyword.as_deref(), Some("!t"));
+        assert_eq!(
+            saved.hotkey.map(|h| h.to_string()).as_deref(),
+            Some("Ctrl+Alt+T")
+        );
+        assert!(saved.script.ends_with("let c = arg(\"client\");"));
+    }
+
+    #[test]
+    fn the_macro_editor_refuses_errors_and_goes_to_them() {
+        let mut app = app();
+        let _ = app.new_macro();
+        let _ = app.update(Message::Editor(editor::Msg::Name("Copie".into())));
+        type_code(&mut app, "key(\"ctrl+c\");\nkey(\"ctlr+v\");");
+        let problems = marks(&app);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        let problem = &problems[0];
+        assert!(problem.error);
+        assert_eq!(problem.line, 2);
+        // Elsewhere, then saved: refused, the cursor on the line.
+        let _ = app.update(Message::Editor(editor::Msg::Text(
+            iced::widget::text_editor::Action::Move(
+                iced::widget::text_editor::Motion::DocumentStart,
+            ),
+        )));
+        save(&mut app);
+        let e = editor(&app);
+        assert_eq!(
+            e.footer.clone(),
+            Some(format!("Ligne 2 : {}", problem.text))
+        );
+        assert_eq!(e.content.cursor().position.line, 1);
+        assert!(app.macros.store().expect("store").items().is_empty());
+
+        // A name already taken: a `!` on the name.
+        add_macro(&app, "Autre", "key(\"tab\");", None);
+        let _ = app.update(Message::Editor(editor::Msg::Name("autre".into())));
+        let _ = app.update(Message::Editor(editor::Msg::Text(
+            iced::widget::text_editor::Action::SelectAll,
+        )));
+        type_code(&mut app, "key(\"ctrl+v\");");
+        assert_eq!(
+            field_problem(&app),
+            Some((
+                flair_core::macros::Field::Name,
+                "Une macro s'appelle déjà « Autre »".to_owned()
+            ))
+        );
+        assert_eq!(marks(&app), []);
+    }
+
+    #[test]
+    fn a_click_on_the_shortcut_field_gives_it_the_keys() {
+        use iced::widget::Id;
+        let mut app = app();
+        let _ = app.new_macro();
+        // The code had the focus and still thinks so: the field clicked
+        // is the other one.
+        let id = |name: &'static str| Id::new(name);
+        edit(
+            &mut app,
+            editor::Msg::Clicked(
+                vec![id(editor::HOTKEY_ID), id(editor::TEXT_ID)],
+                Some(id(editor::TEXT_ID)),
+            ),
+        );
+        assert!(editor(&app).has_focus(editor::HOTKEY_ID));
+        press(
+            &mut app,
+            Key::Character("e".into()),
+            Code::KeyE,
+            Modifiers::CTRL,
+        );
+        assert_eq!(
+            editor(&app).hotkey().map(ToString::to_string).as_deref(),
+            Some("Ctrl+E")
+        );
+        // A click on the same field again keeps it.
+        edit(
+            &mut app,
+            editor::Msg::Clicked(vec![id(editor::HOTKEY_ID)], Some(id(editor::HOTKEY_ID))),
+        );
+        assert!(editor(&app).has_focus(editor::HOTKEY_ID));
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_code() {
+        use iced::widget::text_editor::Action;
+        let mut app = app();
+        let _ = app.new_macro();
+        let script: Vec<String> = (0..60).map(|i| format!("wait({i});")).collect();
+        type_code(&mut app, &script.join("\n"));
+        let scroll = |app: &Flair| editor(app).macro_part.as_ref().map_or(0.0, |m| m.scroll);
+        // At the end of the script: scrolled to its bottom.
+        let bottom = scroll(&app);
+        assert!(bottom > 0.0);
+        edit(&mut app, editor::Msg::Text(Action::Scroll { lines: -4 }));
+        let up = scroll(&app);
+        assert!((bottom - up - 4.0 * crate::design::MACRO_CODE_LINE).abs() < 0.01);
+        // Never above the top nor under the bottom.
+        edit(&mut app, editor::Msg::Text(Action::Scroll { lines: -1000 }));
+        assert!(scroll(&app).abs() < f32::EPSILON);
+        edit(&mut app, editor::Msg::Text(Action::Scroll { lines: 1000 }));
+        assert!((scroll(&app) - bottom).abs() < 0.01);
+    }
+
+    #[test]
+    fn brackets_and_quotes_are_typed_in_pairs() {
+        let mut app = app();
+        let _ = app.new_macro();
+        type_code(&mut app, "key(\"tab");
+        assert_eq!(editor(&app).text(), "key(\"tab\")");
+        // The closing chars typed step over the ones already there.
+        type_code(&mut app, "\");");
+        assert_eq!(editor(&app).text(), "key(\"tab\");");
+        // `Backspace` in an empty pair takes both.
+        type_code(&mut app, " wait(");
+        edit(
+            &mut app,
+            editor::Msg::Text(iced::widget::text_editor::Action::Edit(
+                iced::widget::text_editor::Edit::Backspace,
+            )),
+        );
+        assert_eq!(editor(&app).text(), "key(\"tab\"); wait");
+        // Undone in one step.
+        type_code(&mut app, "(");
+        edit(&mut app, editor::Msg::Undo);
+        assert_eq!(editor(&app).text(), "key(\"tab\"); wait");
+    }
+
+    #[test]
+    fn ctrl_g_goes_from_problem_to_problem() {
+        let mut app = app();
+        let _ = app.new_macro();
+        type_code(&mut app, "key(\"ctlr+v\");\nwait(10);\nkeys(\"tab\");");
+        let lines: Vec<usize> = marks(&app).iter().map(|m| m.line).collect();
+        assert_eq!(lines, [1, 3]);
+        let line = |app: &Flair| editor(app).content.cursor().position.line + 1;
+        // From the last line: back to the first problem, then the next.
+        edit(&mut app, editor::Msg::GoToProblem);
+        assert_eq!(line(&app), 1);
+        edit(&mut app, editor::Msg::GoToProblem);
+        assert_eq!(line(&app), 3);
+    }
+
+    #[test]
+    fn the_code_is_indented_and_commented_by_lines() {
+        let mut app = app();
+        let _ = app.new_macro();
+        type_code(&mut app, "key(\"a\");\nkey(\"b\");");
+        let _ = app.update(Message::Editor(editor::Msg::Text(
+            iced::widget::text_editor::Action::SelectAll,
+        )));
+        edit(&mut app, editor::Msg::Indent(false));
+        assert_eq!(editor(&app).text(), "    key(\"a\");\n    key(\"b\");");
+        edit(&mut app, editor::Msg::Comment);
+        assert_eq!(
+            editor(&app).text(),
+            "    // key(\"a\");\n    // key(\"b\");"
+        );
+        edit(&mut app, editor::Msg::Indent(true));
+        assert_eq!(editor(&app).text(), "// key(\"a\");\n// key(\"b\");");
+        edit(&mut app, editor::Msg::Undo);
+        edit(&mut app, editor::Msg::Undo);
+        assert_eq!(editor(&app).text(), "    key(\"a\");\n    key(\"b\");");
+        // `Tab` in the code stays there (the field indents).
+        named(&mut app, Named::Tab, Code::Tab);
+        assert!(editor(&app).has_focus(editor::TEXT_ID));
+    }
+
+    fn completion_labels(app: &Flair) -> Vec<String> {
+        app.editor
+            .as_deref()
+            .and_then(|e| e.macro_part.as_ref())
+            .and_then(|m| m.completion.as_ref())
+            .map(|c| c.items.iter().map(|i| i.label.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_completion_follows_what_is_typed() {
+        let mut app = app();
+        let _ = app.new_macro();
+        // One letter: not yet; two: the functions.
+        type_code(&mut app, "k");
+        assert!(completion_labels(&app).is_empty());
+        type_code(&mut app, "e");
+        assert_eq!(completion_labels(&app)[0], "key");
+        named(&mut app, Named::Enter, Code::Enter);
+        assert_eq!(editor(&app).text(), "key()");
+        assert!(completion_labels(&app).is_empty());
+        // In the string of `key`: the key names, after the `+` too.
+        type_code(&mut app, "\"ctrl+sh");
+        assert_eq!(completion_labels(&app), ["shift"]);
+        named(&mut app, Named::Tab, Code::Tab);
+        assert_eq!(editor(&app).text(), "key(\"ctrl+shift\")");
+        // `Ctrl+Space`: everything, with nothing typed; `Escape` closes it
+        // and keeps the editor.
+        let _ = app.update(Message::Editor(editor::Msg::Text(
+            iced::widget::text_editor::Action::Move(iced::widget::text_editor::Motion::DocumentEnd),
+        )));
+        type_code(&mut app, "\n");
+        press(
+            &mut app,
+            Key::Named(Named::Space),
+            Code::Space,
+            Modifiers::CTRL,
+        );
+        assert!(completion_labels(&app).len() > 20);
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(completion_labels(&app).is_empty());
+        assert!(app.editor.is_some());
+        // A name of the script, and snippets in `paste_snippet("`.
+        type_code(&mut app, "let client = 1;\ncl");
+        assert!(completion_labels(&app).contains(&"client".to_owned()));
+        app.snippets
+            .store()
+            .expect("store")
+            .add(flair_core::snippets::Snippet::new("Adresse", "1 rue X"))
+            .expect("valid");
+        named(&mut app, Named::Escape, Code::Escape);
+        type_code(&mut app, "ient;\npaste_snippet(\"");
+        assert_eq!(completion_labels(&app), ["Adresse"]);
+    }
+
+    #[test]
+    fn a_click_outside_a_popup_closes_it() {
+        use editor::{Msg, Popup};
+        let mut app = app();
+        let _ = app.new_macro();
+        let apps_open = |app: &Flair| {
+            editor(app)
+                .macro_part
+                .as_ref()
+                .is_some_and(|m| m.apps.is_some())
+        };
+        let _ = app.open_apps();
+        let _ = app.update(Message::Editor(Msg::ToggleIcons));
+        assert!(apps_open(&app) && editor(&app).icons.is_some());
+        // A click on the list keeps it; the other popup closes.
+        let _ = app.update(Message::Editor(Msg::PointerIn(Some(Popup::Apps))));
+        let _ = app.update(Message::MousePressed);
+        assert!(apps_open(&app), "the list under the pointer stays");
+        assert!(editor(&app).icons.is_none(), "the icons close");
+        // The button that opens a popup counts as the popup.
+        let _ = app.update(Message::Editor(Msg::PointerIn(Some(Popup::Icons))));
+        let _ = app.update(Message::Editor(Msg::ToggleIcons));
+        let _ = app.update(Message::MousePressed);
+        assert!(editor(&app).icons.is_some(), "the toggle opened the icons");
+        // Anywhere else: every popup closes.
+        let _ = app.update(Message::Editor(Msg::PointerIn(None)));
+        let _ = app.update(Message::MousePressed);
+        assert!(!apps_open(&app) && editor(&app).icons.is_none());
+    }
+
+    #[test]
+    fn a_combination_is_recorded_as_a_key_call() {
+        let mut app = app();
+        let _ = app.new_macro();
+        let ctrl_shift = Modifiers::CTRL | Modifiers::SHIFT;
+        let listen = |app: &mut Flair| {
+            press(app, Key::Character("k".into()), Code::KeyK, ctrl_shift);
+            assert_eq!(
+                status_listening(app),
+                editor::Listening::On,
+                "listening after Ctrl+Shift+K"
+            );
+        };
+        listen(&mut app);
+        // A modifier alone waits; the next key ends the combination.
+        press(
+            &mut app,
+            Key::Named(Named::Control),
+            Code::ControlLeft,
+            Modifiers::CTRL,
+        );
+        press(&mut app, Key::Character("t".into()), Code::KeyT, ctrl_shift);
+        assert_eq!(editor(&app).text(), "key(\"ctrl+shift+t\");");
+        // `Tab` and `Escape` are recorded too.
+        listen(&mut app);
+        named(&mut app, Named::Tab, Code::Tab);
+        listen(&mut app);
+        named(&mut app, Named::Escape, Code::Escape);
+        assert_eq!(
+            editor(&app).text(),
+            "key(\"ctrl+shift+t\");key(\"tab\");key(\"escape\");"
+        );
+        // The close request of `Alt+F4`: recorded, the window stays.
+        listen(&mut app);
+        let _ = app.update(Message::CloseRequested);
+        assert!(editor(&app).text().ends_with("key(\"alt+f4\");"));
+        assert!(app.editor.is_some());
+        assert_eq!(status_listening(&app), editor::Listening::Off);
+    }
+
+    fn status_listening(app: &Flair) -> editor::Listening {
+        app.editor
+            .as_deref()
+            .and_then(|e| e.macro_part.as_ref())
+            .map_or(editor::Listening::Off, |m| m.listening)
+    }
+
+    #[test]
+    fn a_trial_says_how_it_ended_and_what_it_printed() {
+        use flair_providers::macros::runtime::{Outcome, RunError};
+        let mut trial = self::app();
+        let _ = trial.new_macro();
+        type_code(&mut trial, "print(\"a\");\nkey(\"tab\");");
+        // A trial with an argument asks it first, over the editor.
+        let mut with_argument = self::app();
+        let _ = with_argument.new_macro();
+        type_code(&mut with_argument, "let c = arg(\"client\");");
+        press(
+            &mut with_argument,
+            Key::Named(Named::Enter),
+            Code::Enter,
+            Modifiers::CTRL | Modifiers::SHIFT,
+        );
+        assert!(with_argument.args.is_some());
+        assert!(with_argument.editor.is_some());
+
+        let done = |outcome, console: Vec<String>| MacroDone {
+            id: macro_run::TRIAL_ID.into(),
+            name: "Essai".into(),
+            outcome,
+            took: std::time::Duration::from_millis(3200),
+            console,
+            needs_new_session: false,
+        };
+        let _ = trial.update(Message::External(External::MacroDone(Box::new(done(
+            Outcome::Finished,
+            vec!["a".into()],
+        )))));
+        assert_eq!(
+            editor(&trial).footer.as_deref(),
+            Some("Essai terminé en 3,2 s")
+        );
+        let part = editor(&trial).macro_part.as_ref().expect("macro");
+        assert_eq!(part.console, ["a"]);
+        assert!(part.console_open);
+        press(
+            &mut trial,
+            Key::Character("o".into()),
+            Code::KeyO,
+            Modifiers::CTRL | Modifiers::SHIFT,
+        );
+        assert!(
+            !editor(&trial)
+                .macro_part
+                .as_ref()
+                .expect("macro")
+                .console_open
+        );
+
+        // An error: in the footer and on its line, the cursor there.
+        let _ = trial.update(Message::External(External::MacroDone(Box::new(done(
+            Outcome::Failed {
+                error: RunError::EndlessLoop,
+                line: Some(2),
+                function: None,
+            },
+            (0..30).map(|i| i.to_string()).collect(),
+        )))));
+        let e = editor(&trial);
+        let part = e.macro_part.as_ref().expect("macro");
+        let footer = e.footer.clone().unwrap_or_default();
+        assert!(footer.starts_with("Ligne 2 : "), "{footer}");
+        let mark = part.trial_mark.clone().expect("mark");
+        assert!(mark.error && mark.line == 2);
+        assert!(footer.ends_with(&mark.text));
+        assert_eq!(e.content.cursor().position.line, 1);
+        assert_eq!(part.console.len(), editor::CONSOLE_LINES);
+        assert_eq!(part.console[0], "10");
+        // The next edit: the check again.
+        type_code(&mut trial, " ");
+        assert_eq!(
+            editor(&trial)
+                .macro_part
+                .as_ref()
+                .and_then(|m| m.trial_mark.clone()),
+            None
+        );
+    }
+
+    #[test]
+    fn a_macro_is_edited_from_its_row_or_its_notice() {
+        let mut app = app();
+        let id = add_macro(
+            &app,
+            "Ticket",
+            "key(\"tab\");\nkey(\"ctrl+v\");\nstop();",
+            None,
+        );
+        list_macros(&mut app);
+        ctrl(&mut app, "e", Code::KeyE);
+        assert_eq!(
+            editor(&app).text(),
+            "key(\"tab\");\nkey(\"ctrl+v\");\nstop();"
+        );
+        assert!(
+            editor(&app)
+                .macro_part
+                .as_ref()
+                .is_some_and(|m| m.original.is_some())
+        );
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(app.editor.is_none());
+
+        // The notice of an error: its editor on the line.
+        let _ = app.hide();
+        let n = app.waiting.put(flair_core::notice::Notice {
+            kind: flair_core::notice::NoticeKind::MacroFailed,
+            title: "Macro « Ticket » arrêtée ligne 3".into(),
+            body: None,
+            target: Some(flair_core::notice::NoticeTarget::Macro { id, line: Some(3) }),
+        });
+        let _ = app.notice_clicked(n);
+        assert_eq!(editor(&app).content.cursor().position.line, 2);
+    }
+
+    #[test]
+    fn a_macro_is_pinned_then_deleted_and_restored() {
+        let mut app = app();
+        let id = add_macro(&app, "Ticket", "key(\"tab\");", None);
+        list_macros(&mut app);
+        press(
+            &mut app,
+            Key::Character("f".into()),
+            Code::KeyF,
+            Modifiers::CTRL,
+        );
+        assert!(app.macros.store().expect("store").items()[0].pinned);
+        let delete = |app: &mut Flair| {
+            press(
+                app,
+                Key::Named(Named::Delete),
+                Code::Delete,
+                Modifiers::CTRL,
+            );
+        };
+        delete(&mut app);
+        // The field sends its unchanged text on `Delete`.
+        let _ = app.update(Message::InputChanged(app.input.clone()));
+        assert_eq!(
+            app.rows()[0].subtitle,
+            Some(app.i18n.t("macro-delete-again"))
+        );
+        assert_eq!(app.macros.store().expect("store").items().len(), 1);
+        delete(&mut app);
+        assert!(app.macros.store().expect("store").items().is_empty());
+        let _ = app.run_command("undo");
+        assert_eq!(app.macros.store().expect("store").items()[0].id, id);
+        assert_eq!(app.rows()[0].title, "Macro « Ticket » restaurée");
+    }
+
+    #[test]
+    fn a_snippet_cannot_take_the_keyword_of_a_macro() {
+        let mut app = app();
+        add_macro(&app, "Ticket", "key(\"tab\");", Some("!ticket"));
+        let _ = app.new_snippet();
+        type_in_text(&mut app, "x");
+        edit(&mut app, editor::Msg::Name("Mail".into()));
+        edit(&mut app, editor::Msg::Keyword("!Ticket".into()));
+        let message = "Mot-clé déjà utilisé par la macro « Ticket »";
+        save(&mut app);
+        assert!(app.snippets.store().expect("store").snippets().is_empty());
+        assert_eq!(editor(&app).footer.as_deref(), Some(message));
     }
 
     fn editor(app: &Flair) -> &editor::Editor {
@@ -2875,7 +3835,7 @@ mod tests {
         )));
         let _ = app.update(Message::External(External::Show));
         assert_eq!(app.rows().len(), 1);
-        assert_eq!(app.rows()[0].title, app.i18n.t("snippet-paste-failed"));
+        assert_eq!(app.rows()[0].title, app.i18n.t("notice-not-pasted"));
         let _ = app.update(Message::CloseRequested);
         assert!(app.info_rows.is_empty());
     }
@@ -2997,5 +3957,58 @@ mod tests {
         named(&mut app, Named::Escape, Code::Escape);
         assert!(!editor(&app).guide);
         assert_eq!(editor(&app).text(), "brouillon");
+    }
+
+    #[test]
+    fn left_or_escape_comes_back_from_the_details_to_the_search() {
+        let mut app = app();
+        let _ = app.update(Message::InputChanged("> aide macros".into()));
+        let list = app.rows().len();
+        assert!(list > 10);
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        named(&mut app, Named::Enter, Code::Enter);
+        // The details, the search still in the field.
+        assert_eq!(app.input, "> aide macros");
+        assert_eq!(app.rows()[0].title, "Conditions");
+        named(&mut app, Named::ArrowLeft, Code::ArrowLeft);
+        assert_eq!(app.rows().len(), list);
+        assert_eq!(app.selected, 1);
+        // Escape too; then it clears the search as before.
+        named(&mut app, Named::Enter, Code::Enter);
+        named(&mut app, Named::Escape, Code::Escape);
+        assert_eq!(app.rows().len(), list);
+        assert_eq!(app.input, "> aide macros");
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(app.input.is_empty());
+    }
+
+    #[test]
+    fn the_macro_guide_comes_back_to_the_draft_step_by_step() {
+        let mut app = app();
+        let _ = app.new_macro();
+        type_code(&mut app, "key(\"enter\");");
+        edit(&mut app, editor::Msg::Guide);
+        assert_eq!(app.input, "> aide macros");
+        named(&mut app, Named::Enter, Code::Enter);
+        assert_eq!(app.rows()[0].title, "Variables");
+        named(&mut app, Named::ArrowLeft, Code::ArrowLeft);
+        assert!(editor(&app).guide);
+        assert!(app.rows().len() > 10);
+        named(&mut app, Named::ArrowLeft, Code::ArrowLeft);
+        assert!(!editor(&app).guide);
+        assert_eq!(editor(&app).text(), "key(\"enter\");");
+    }
+
+    #[test]
+    fn a_menu_opened_from_a_command_comes_back_to_it() {
+        let mut app = app();
+        let _ = app.update(Message::InputChanged("> exporter".into()));
+        named(&mut app, Named::Enter, Code::Enter);
+        assert!(matches!(app.screen, Some(Screen::Export)));
+        assert_eq!(app.input, "> exporter");
+        named(&mut app, Named::ArrowLeft, Code::ArrowLeft);
+        assert!(app.screen.is_none());
+        assert_eq!(app.input, "> exporter");
+        assert!(!app.rows().is_empty());
     }
 }

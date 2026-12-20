@@ -9,6 +9,7 @@ action-copy = Copier
 action-reveal = Afficher le dossier
 action-run-admin = Exécuter en administrateur
 action-run = Exécuter
+action-play = Jouer
 
 kind-application = Application
 kind-folder = Dossier
@@ -31,6 +32,7 @@ config-error-hint = Les valeurs fautives sont remplacées par leurs valeurs par 
 config-error-invalid = { $key } : valeur invalide ({ $error })
 config-error-unknown = réglage inconnu : { $key }
 config-error-syntax = erreur de syntaxe : { $error }
+config-error-syntax-line = ligne { $line }, erreur de syntaxe : { $error }
 config-error-io = lecture impossible : { $error }
 
 copied = Copié : { $text }
@@ -78,6 +80,23 @@ stats-wakeups = Réveils depuis le démarrage
 stats-expansion = Expansion des mots-clés
 stats-expansion-value = { $keys } frappes observées, { $expansions } expansions
 stats-expansion-off = désactivée
+stats-notifications = Notifications
+stats-notifications-value = { $count ->
+    [one] { $count } envoyée
+   *[other] { $count } envoyées
+}
+stats-macros = Macros
+stats-macros-value = { $run ->
+    [one] { $run } jouée
+   *[other] { $run } jouées
+}, { $stopped ->
+    [one] { $stopped } arrêtée
+   *[other] { $stopped } arrêtées
+}, { $failed ->
+    [one] { $failed } erreur
+   *[other] { $failed } erreurs
+}
+stats-macro-hotkeys = Raccourcis des macros
 stats-last-show = Dernier affichage
 stats-renderer = Moteur de rendu
 stats-hotkey = Raccourci global
@@ -107,7 +126,6 @@ update-disabled-dev = Mises à jour désactivées pour une version de développe
 update-disabled-package = Flair a été installé par un gestionnaire de paquets : mettez-le à jour avec lui
 update-disabled-readonly = Le dossier de Flair n'est pas accessible en écriture
 update-done = Flair mis à jour vers { $version }
-update-rolled-back = La mise à jour a échoué, retour à la version { $version }
 update-rollback-done = Version précédente restaurée, redémarrage…
 update-rollback-none = Aucune version précédente n'est conservée
 update-channel-set = Canal de mise à jour : { $channel }
@@ -140,7 +158,7 @@ import-warning-invalid = Ignoré (invalide) : { $path }
 import-warning-ignored = Ignoré (inconnu) : { $path }
 import-replace = Tout remplacer
 import-replace-desc = La configuration, les thèmes, les lexiques et les données deviennent ceux du fichier
-import-merge = Ajouter les thèmes, lexiques et snippets
+import-merge = Ajouter les thèmes, lexiques, snippets et macros
 import-merge-desc = Les réglages actuels ne changent pas
 import-newer = Ce fichier vient d'une version plus récente de Flair. Faites d'abord > mise à jour.
 import-failed = Import impossible : { $error }
@@ -245,7 +263,7 @@ cmd-empty_trash = Vider la corbeille
 cmd-empty_trash-desc = Supprimer définitivement le contenu de la corbeille (avec confirmation)
 cmd-empty_trash-example = {""}
 cmd-help = Aide
-cmd-help-desc = Toutes les commandes, par catégorie
+cmd-help-desc = Toutes les commandes, par catégorie ; > aide snippets et > aide macros sont les guides
 cmd-help-example = fichiers
 cmd-shortcuts = Raccourcis clavier
 cmd-shortcuts-desc = Tous les raccourcis clavier et les préfixes de recherche
@@ -296,6 +314,33 @@ keys-prefix-web-desc = Recherche web avec tous les moteurs (?yt lofi : un seul)
 keys-prefix-files = / · ~
 keys-prefix-files-desc = Fichiers et chemins
 keys-prefix-engines-desc = Mot-clé puis espace : rechercher avec ce moteur (g rust iced)
+cmd-notifications = Notifications
+cmd-notifications-desc = Notifier les problèmes quand Flair est caché, ou envoyer un essai
+cmd-notifications-example = test
+cmd-notifications-test = Envoyer une notification d'essai
+cmd-notifications-test-desc = Flair va se cacher et envoyer une notification d'essai
+notice-rolled-back = Mise à jour annulée
+notice-rolled-back-desc = La version { $from } ne démarrait pas : Flair est revenu à la { $to }.
+notice-not-pasted = Snippet copié, pas collé
+notice-not-pasted-desc = Collez-le avec Ctrl+V.
+notice-elevated-desc = Windows bloque le collage dans une application lancée en administrateur. Collez-le avec Ctrl+V.
+notice-clipboard = Snippet ni collé ni copié
+notice-clipboard-desc = Le presse-papier est indisponible.
+notice-hotkey = Raccourci { $hotkey } indisponible
+notice-hotkey-taken = Une autre application l'utilise. Cliquez pour en choisir un autre.
+notice-hotkey-desktop = GNOME l'utilise déjà. Cliquez pour en choisir un autre.
+notice-hotkey-failed = Flair n'a pas pu l'enregistrer. Cliquez pour en choisir un autre.
+notice-config = config.toml : { $detail }
+notice-config-line = config.toml, ligne { $line } : { $error }
+notice-config-more = { $count ->
+    [one] { $first } (+ 1 autre)
+   *[other] { $first } (+ { $count } autres)
+}
+notice-test = Les notifications de Flair marchent
+notice-test-desc = Flair vous préviendra ainsi d'un problème quand il est caché.
+notice-test-unavailable = Notifications indisponibles
+notice-test-unavailable-desc = Le système n'a pas affiché l'essai : les problèmes s'affichent à la prochaine ouverture de Flair
+notice-test-disabled = Notifications de Flair désactivées : > notifications on
 cmd-stats = Statistiques
 cmd-stats-desc = Mémoire, index, réveils, temps d'affichage
 cmd-stats-example = {""}
@@ -382,15 +427,13 @@ theme-save = Entrée : enregistrer et appliquer
 theme-applied = Thème « { $name } » appliqué ({ $kind })
 theme-saved = Thème « { $name } » enregistré dans { $file }
 theme-invalid = Thème ignoré : { $file }
+lexicon-invalid = Fichier de langue ignoré : { $file }
 
 # Snippets
 action-paste = Coller
-snippet-paste-elevated = Collage impossible dans une application lancée en administrateur : le snippet est copié
-snippet-paste-failed = Le snippet n'a pas pu être collé : il est copié, Ctrl+V le colle
 snippet-expansion-hint = Expansion des mots-clés désactivée : { $command }
 snippet-expansion-wayland = Pas d'expansion des mots-clés sous Wayland
 snippet-expansion-wayland-desc = Wayland ne laisse aucune application voir ce qui est tapé dans les autres
-snippet-paste-clipboard = Presse-papier indisponible : le snippet n'est ni collé ni copié
 keys-snippet-other = Ctrl+Entrée
 keys-snippet-other-desc = Copier le snippet au lieu de le coller (ou l'inverse)
 snippet-guide-wayland = Sous Wayland, les snippets sont copiés
@@ -430,8 +473,38 @@ keys-snippet-link = Ctrl+K
 keys-snippet-link-desc = Dans l'éditeur : faire un lien de la sélection
 keys-snippet-clear = Ctrl+Espace
 keys-snippet-clear-desc = Dans l'éditeur : retirer la mise en forme de la sélection
-keys-snippet-undo = Ctrl+Z, Ctrl+Maj+Z
+keys-snippet-undo = Ctrl+Z, Ctrl+Y
 keys-snippet-undo-desc = Dans l'éditeur : annuler, rétablir
+keys-group-macros = Macros
+keys-macro-run = Entrée
+keys-macro-run-desc = Jouer la macro choisie dans la fenêtre d'avant (ses arguments d'abord)
+keys-macro-edit = Ctrl+E
+keys-macro-edit-desc = Modifier la macro choisie
+keys-macro-duplicate = Ctrl+D
+keys-macro-duplicate-desc = Dupliquer la macro (une copie sans mot-clé ni raccourci, dans l'éditeur)
+keys-macro-delete = Ctrl+Suppr ×2
+keys-macro-delete-desc = Supprimer la macro (> annuler la restaure)
+keys-macro-pin = Ctrl+F
+keys-macro-pin-desc = Épingler une macro en tête de > macros, ou la désépingler
+keys-macro-stop-desc = Pendant une macro : l'arrêter (macros.stop_key ; le raccourci de Flair aussi)
+keys-macro-complete = Ctrl+Espace
+keys-macro-complete-desc = Dans l'éditeur : complétion (fonctions, touches, applications, snippets)
+keys-macro-record = Ctrl+Maj+K
+keys-macro-record-desc = Dans l'éditeur : enregistrer la combinaison pressée ensuite, écrite key("…");
+keys-macro-app = Ctrl+Maj+L
+keys-macro-app-desc = Dans l'éditeur : choisir une application, écrite launch("…");
+keys-macro-comment = Ctrl+/
+keys-macro-comment-desc = Dans l'éditeur : commenter ou décommenter les lignes
+keys-macro-problem = Ctrl+G
+keys-macro-problem-desc = Dans l'éditeur : aller à la ligne de l'erreur
+keys-macro-try = Ctrl+Maj+Entrée
+keys-macro-try-desc = Dans l'éditeur : essayer la macro sans l'enregistrer
+keys-macro-console = Ctrl+Maj+O
+keys-macro-console-desc = Dans l'éditeur : ouvrir ou fermer la console de l'essai (print)
+keys-macro-save = Ctrl+Entrée
+keys-macro-save-desc = Dans l'éditeur : enregistrer (refusé tant qu'il y a une erreur)
+keys-macro-guide = > aide macros
+keys-macro-guide-desc = Le guide des macros : langage, fonctions, touches, exemples
 snippet-new = Créer un snippet
 snippet-new-desc = Nom, texte mis en forme, icône, mot-clé et tags
 snippet-editor-text = Snippet
@@ -485,6 +558,9 @@ snippet-icon-languages = langues traduction
 snippet-icon-receipt = reçu facture
 snippet-icon-bug = bogue bug
 snippet-icon-book-open = livre lecture
+snippet-icon-zap = éclair macro automatique
+snippet-icon-play = lecture jouer lancer
+snippet-icon-rocket = fusée lancement
 snippet-invalid-no-name = Donnez un nom au snippet
 snippet-invalid-name-long = Nom trop long ({ $len } / { $max } caractères)
 snippet-invalid-name-taken = Un snippet s'appelle déjà « { $name } »
@@ -554,3 +630,224 @@ snippet-warning-nested = { $source } : ses propres {"{"}snippet{"}"} seront igno
 help-placeholder-options = Options : { $options }
 help-placeholder-example = Exemple : { $example } → { $value }
 help-placeholder-modifiers = Modificateurs : { $list }
+
+## Macros
+
+help-cat-macros = Macros
+cmd-macros = Macros
+cmd-macros-desc = Toutes les macros, filtrées par nom, mot-clé ou #tag
+cmd-macros-example = #travail
+macros-no-match = Aucune macro ne correspond
+macro-error-line = Erreur ligne { $line }
+macro-already-running = Une macro est déjà en cours
+macro-new = Créer une macro
+macro-new-desc = Nom, script, icône, mot-clé, raccourci et tags
+macro-allow = Redemander l'accès au clavier
+macro-allow-desc = Le bureau redemandera l'autorisation à la prochaine macro qui envoie des touches
+macro-allow-nothing = Rien à autoriser : les macros ont déjà accès au clavier
+macro-allowed = Autorisation oubliée : le bureau la redemandera à la prochaine macro
+macro-keys-not-allowed = Flair n'a pas accès au clavier
+macro-keys-not-allowed-desc = Cliquez pour redemander l'autorisation
+macro-shell-pending = Déconnectez-vous puis reconnectez-vous pour que les macros voient les fenêtres
+macro-shell-pending-desc = L'extension GNOME de Flair démarre à la prochaine session.
+macro-editor-create = Créer une macro
+macro-editor-edit = Modifier la macro
+macro-editor-name-placeholder = Nom de la macro
+macro-editor-keyword-placeholder = Mot-clé
+macro-editor-hotkey-placeholder = Raccourci
+macro-editor-code-placeholder =
+    Ctrl+Espace : fonctions
+    Ctrl+Maj+K : enregistrer une combinaison
+    Ctrl+Maj+L : choisir une application
+macro-editor-try = Essayer
+macro-editor-shift = Maj
+macro-editor-listening = Appuyez sur la combinaison…
+macro-editor-console = Console ({ $count })
+macro-editor-console-empty = Aucune ligne de print
+macro-editor-apps-placeholder = Chercher une application
+macro-editor-apps-none = Aucune application trouvée
+macro-complete-keyword = mot-clé
+macro-complete-name = du script
+macro-complete-key = touche
+macro-complete-app = application
+macro-complete-snippet = snippet
+macro-trial-name = Essai
+macro-trial-done = Essai terminé en { $seconds } s
+macro-trial-stopped = Essai arrêté
+macro-trial-stopped-line = Essai arrêté ligne { $line }
+macro-saved = Enregistrée
+macro-hotkey-refused = { $hotkey } est déjà pris par une autre application
+macro-hotkey-unavailable-row = Raccourci indisponible
+macro-hotkey-unavailable = Raccourci { $hotkey } indisponible
+macro-hotkey-unavailable-desc = Pris par une autre application : « { $name } » ne peut pas être lancée par ce raccourci
+macro-hotkeys-unavailable = { $count } raccourcis de macros indisponibles
+macro-hotkeys-unavailable-desc = Pris par d'autres applications : { $names }
+macro-not-played = Macro « { $name } » non jouée
+macro-stopped = Macro « { $name } » arrêtée
+macro-stopped-line = Macro « { $name } » arrêtée ligne { $line }
+macro-err-keys-unavailable = Flair ne peut pas envoyer de touches dans cette session
+macro-err-keys-not-allowed = Flair n'a pas l'autorisation d'utiliser le clavier
+macro-err-elevated = La fenêtre active est lancée en administrateur, Windows bloque les touches simulées
+macro-err-flair-active = La fenêtre active est Flair : aucune touche n'a été envoyée
+macro-err-keys-refused = Le système a refusé les touches simulées
+macro-err-no-such-key = Cette touche n'existe pas sur ce clavier
+macro-err-clipboard = Le presse-papier est indisponible
+macro-err-not-opened = Impossible de l'ouvrir
+macro-err-no-window = Aucune fenêtre de { $app } après { $seconds } s
+macro-err-launch-time = Une attente de { $seconds } s n'est pas possible (0 à 3600 s)
+macro-err-endless-loop = Boucle sans fin ?
+macro-delete-again = Ctrl+Suppr à nouveau pour supprimer cette macro
+macro-restored = Macro « { $name } » restaurée
+import-contents-macros = { $count } macro(s)
+import-macros-merged = Macros : { $added } ajoutée(s), { $renamed } renommée(s), { $identical } déjà présente(s)
+import-keywords-dropped = Mots-clés retirés, déjà pris : { $count }
+import-hotkeys-dropped = Raccourcis retirés, déjà pris : { $count }
+snippet-invalid-keyword-macro = Mot-clé déjà utilisé par la macro « { $name } »
+macro-invalid-no-name = Donnez un nom à la macro
+macro-invalid-name-taken = Une macro s'appelle déjà « { $name } »
+macro-invalid-empty = Le script est vide
+macro-invalid-long = Script trop long ({ $len } / { $max } caractères)
+macro-invalid-keyword-snippet = Mot-clé déjà utilisé par le snippet « { $name } »
+macro-invalid-hotkey-taken = { $hotkey } est déjà le raccourci de « { $name } »
+macro-invalid-hotkey-flair = C'est le raccourci de Flair
+macro-invalid-hotkey-stop = C'est la touche qui arrête les macros
+
+## Problems found in a script (flair-core/src/macros/check.rs)
+
+macro-line-message = Ligne { $line } : { $message }
+macro-check-empty = le script est vide
+macro-check-missing = « { $token } » manquant
+macro-check-missing-paren = parenthèse fermante manquante
+macro-check-missing-brace = accolade fermante {"}"} manquante
+macro-check-missing-bracket = crochet fermant manquant
+macro-check-missing-semicolon = point-virgule manquant
+macro-check-missing-in-call = virgule ou parenthèse fermante manquante
+macro-check-missing-in-list = virgule ou crochet fermant manquant
+macro-check-string = guillemet fermant manquant
+macro-check-end = le script s'arrête trop tôt
+macro-check-unexpected = « { $what } » n'a pas sa place ici
+macro-check-expression = une valeur est attendue ici
+macro-check-variable = la variable « { $name } » n'est pas déclarée (let { $name } = …)
+macro-check-reserved = « { $word } » est un mot réservé
+macro-check-constant = « { $name } » est une constante, sa valeur ne change pas
+macro-check-duplicate-function = la fonction « { $name } » est écrite deux fois
+macro-check-break = break et continue ne vont que dans une boucle
+macro-check-deep = trop de parenthèses ou de blocs imbriqués
+macro-check-count = s'écrit { $forms }
+macro-check-type = { $function } attend { $expected }, pas { $found }
+macro-check-key-empty = la combinaison est vide
+macro-check-key-unknown = la touche « { $key } » n'existe pas
+macro-check-key-suggestion = la touche « { $key } » n'existe pas, voulez-vous dire « { $suggestion } » ?
+macro-check-key-many = « { $combo } » : une seule touche, avec ses modificateurs
+macro-check-key-system = « { $combo } » : le système ne laisse aucune application la simuler
+macro-check-key-flair = « { $combo } » est le raccourci de Flair, il arrêterait la macro
+macro-check-repeat = une touche se répète de 1 à 100 fois
+macro-check-wait = une attente dure de 10 ms à 5 min
+macro-check-argument-name = le nom d'un argument s'écrit entre guillemets
+macro-check-argument-value = la valeur par défaut et les choix d'un argument s'écrivent entre guillemets : ils sont demandés avant de jouer la macro
+macro-check-argument-conflict = l'argument « { $name } » a deux valeurs par défaut ou listes différentes
+macro-check-arguments = { $max } arguments au plus, ceux des snippets collés compris
+macro-check-function = { $name }() n'existe pas
+macro-check-function-suggestion = { $name }() n'existe pas, voulez-vous dire { $suggestion }() ?
+macro-check-app = « { $name } » est introuvable sur ce PC
+macro-check-snippet = aucun snippet ne s'appelle « { $name } »
+macro-type-combo = une combinaison de touches
+macro-type-text = un texte
+macro-type-integer = un nombre entier
+macro-type-number = un nombre
+macro-type-decimal = un nombre à virgule
+macro-type-bool = true ou false
+macro-type-char = un caractère (guillemets simples)
+macro-type-list = une liste
+macro-type-map = un objet
+macro-type-nothing = une valeur vide
+
+## Guide of the macros (flair-core/src/macros/guide.rs)
+
+macro-editor-guide = Guide des macros
+macro-guide-cat-language = Langage
+macro-guide-cat-function = Fonction
+macro-guide-cat-example = Exemple
+macro-guide-cat-keys = Touches
+macro-guide-variables = Variables
+macro-guide-variables-desc = let crée une variable ; = lui donne une nouvelle valeur
+macro-guide-if = Conditions
+macro-guide-if-desc = if, else if, else ; comparer avec ==, !=, <, >, et combiner avec &&, ||, !
+macro-guide-loops = Boucles
+macro-guide-loops-desc = for … in sur une liste ou un intervalle (1..=3), while tant qu'une condition est vraie ; break et continue
+macro-guide-functions = Fonctions
+macro-guide-functions-desc = fn nomme un bout de script à réutiliser, avec ses paramètres
+macro-guide-try = Erreurs
+macro-guide-try-desc = try … catch reprend la main quand une fonction échoue (launch sans fenêtre, par exemple) au lieu d'arrêter la macro
+macro-guide-strings = Textes
+macro-guide-strings-desc = Entre `…`, ${"${"}…{"}"} insère une valeur ; to_upper() renvoie un nouveau texte, mais trim() modifie la variable elle-même, sur une ligne à part
+macro-guide-keys = Noms de touches
+macro-guide-keys-desc = En anglais, reliés par + : key("ctrl+shift+t"), key("enter"), key("f5")
+macro-guide-keys-modifiers = Modificateurs : { $list }
+macro-guide-keys-named = Touches : { $list }
+macro-guide-keys-chars = Lettres, chiffres et ponctuation : a à z, 0 à 9, { $list } (la touche où le signe est imprimé)
+macro-guide-keys-function = Touches de fonction : f1 à f24
+macro-guide-stop = Arrêter une macro
+macro-guide-stop-desc = Échap (macros.stop_key) ou le raccourci de Flair
+macro-guide-stop-key = La touche d'arrêt (macros.stop_key, Échap par défaut) arrête la macro, sauf quand c'est la macro qui l'envoie
+macro-guide-stop-hotkey = Le raccourci de Flair l'arrête aussi, et Flair dit à quelle ligne
+macro-guide-stop-script = Dans le script, stop() la termine ; stop("message") le notifie
+macro-guide-stop-wayland = Sous Wayland, la touche d'arrêt passe par l'extension GNOME de Flair ; sans elle, seul le raccourci de Flair arrête une macro, et Flair ne voit pas les fenêtres
+macro-guide-rhai = Le reste du langage
+macro-guide-rhai-desc = Le livre de Rhai (en anglais) : textes, listes, maps, nombres (Entrée : l'ouvrir)
+macro-guide-copy = Entrée : copier le code
+
+## Functions of the macros (catalog: flair-core/src/macros/catalog.rs)
+
+macro-fn-key = Appuie sur une combinaison de touches, n fois (1 à 100)
+macro-fn-key-example = key("ctrl+shift+t");
+macro-fn-paste = Colle un texte brut
+macro-fn-paste-example = paste(`Bonjour ${"{"}arg("nom"){"}"},`);
+macro-fn-paste_snippet = Colle un snippet, mise en forme comprise, placeholders évalués
+macro-fn-paste_snippet-example = paste_snippet("Signature");
+macro-fn-type_text = Tape un texte caractère par caractère, là où coller est refusé
+macro-fn-type_text-example = type_text("Pâte à crêpes — 3 €");
+macro-fn-wait = Attend un nombre de millisecondes (10 ms à 5 min)
+macro-fn-wait-example = wait(1500);
+macro-fn-launch = Lance une application par son nom et attend sa fenêtre, au plus s secondes (0 : sans attendre) ; arrête la macro si elle n'arrive pas, sauf dans un try
+macro-fn-launch-example = launch("Firefox", 5);
+macro-fn-open = Ouvre une adresse, un fichier ou un dossier avec l'application par défaut
+macro-fn-open-example = open("~/Documents/devis.ods");
+macro-fn-focus = Met au premier plan une fenêtre de l'application ; false s'il n'y en a pas
+macro-fn-focus-example = if !focus("Spotify") {"{"} launch("Spotify"); {"}"}
+macro-fn-wait_window = Attend au plus s secondes que la fenêtre active soit à l'application ; false sinon
+macro-fn-wait_window-example = if !wait_window("Teams", 5) {"{"} stop("Teams absent"); {"}"}
+macro-fn-set_clipboard = Met un texte dans le presse-papier, sans le coller
+macro-fn-set_clipboard-example = set_clipboard(uuid());
+macro-fn-stop = Termine la macro ; avec un message, Flair le notifie
+macro-fn-stop-example = stop("Rien à coller");
+macro-fn-active_app = Le nom de l'application de la fenêtre active, vide s'il est inconnu
+macro-fn-active_app-example = if active_app() == "Firefox" {"{"} key("ctrl+t"); {"}"}
+macro-fn-active_title = Le titre de la fenêtre active
+macro-fn-active_title-example = if active_title().contains("Gmail") {"{"} key("c"); {"}"}
+macro-fn-clipboard = Le texte du presse-papier à cet instant, vide s'il n'y en a pas
+macro-fn-clipboard-example = for line in clipboard().split("\n") {"{"} paste(line); {"}"}
+macro-fn-os = Le système : windows ou linux
+macro-fn-os-example = if os() == "windows" {"{"} key("super+e"); {"}"}
+macro-fn-can_send_keys = false quand Flair ne peut pas envoyer de touches (Wayland sans autorisation)
+macro-fn-can_send_keys-example = if !can_send_keys() {"{"} stop("Clavier refusé"); {"}"}
+macro-fn-date = La date et l'heure, avec les formats et décalages du placeholder date des snippets
+macro-fn-date-example = paste(date("yyyy-MM-dd", "+1d"));
+macro-fn-hour = L'heure, de 0 à 23
+macro-fn-hour-example = if hour() < 18 {"{"} paste("Bonjour"); {"}"}
+macro-fn-minute = Les minutes, de 0 à 59
+macro-fn-minute-example = if minute() == 0 {"{"} paste("pile"); {"}"}
+macro-fn-weekday = Le jour de la semaine : 1 pour lundi, 7 pour dimanche
+macro-fn-weekday-example = if weekday() > 5 {"{"} stop("Bon week-end"); {"}"}
+macro-fn-uuid = Un identifiant unique (UUID v4)
+macro-fn-uuid-example = paste(uuid());
+macro-fn-calc = Le résultat de la calculatrice de Flair, vide s'il n'y en a pas
+macro-fn-calc-example = paste(calc("15% de 240"));
+macro-fn-snippet = Le texte brut d'un snippet, placeholders évalués
+macro-fn-snippet-example = set_clipboard(snippet("Adresse pro"));
+macro-fn-expand = Évalue les placeholders de snippet d'un texte
+macro-fn-expand-example = paste(expand("{"{"}date format=\"d MMMM\"{"}"}"));
+macro-fn-url_encode = Encode un texte pour une adresse web
+macro-fn-url_encode-example = open(`https://exemple.fr/?q=${"{"}url_encode(clipboard()){"}"}`);
+macro-fn-arg = Une valeur demandée avant de jouer la macro, avec une valeur par défaut ou une liste de choix ; 3 au plus
+macro-fn-arg-example = paste(arg("ton", ["poli", "neutre"]));

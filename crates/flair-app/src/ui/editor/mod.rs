@@ -2,34 +2,53 @@
 //! with its formatting bar, name and icon, keyword and tags on the right.
 //! It replaces the search field and the list, in the same window.
 //!
+//! It edits macros too (macros spec, section 4), with what [`MacroPart`]
+//! adds: the fields in one line above the code, the global shortcut, the
+//! check of the script drawn on its lines. Header, footer, fields, icon grid, tags,
+//! undo, `Escape` and the draft are shared.
+//!
 //! The text is edited as its source (no WYSIWYG), highlighted. The text
 //! widget of Iced has no undo: [`Undo`] keeps the states. The draft lives
 //! as long as Flair: hiding the window keeps it, saving or abandoning it
 //! ends it.
 
+mod code_layout;
 mod flow;
 pub mod highlight;
+mod macro_flow;
+mod macro_tools;
+mod macro_view;
 pub mod view;
 
 use std::sync::Arc;
 
 use flair_core::i18n::I18n;
+use flair_core::macros::{Field, Macro, code, complete};
 use flair_core::rank::{Prepared, Ranker, fold_text};
+use flair_core::settings::Hotkey;
 use flair_core::snippets::catalog;
 use flair_core::snippets::editing::{self, Change, Snapshot, Undo};
 use flair_core::snippets::markup::Style;
 use flair_core::snippets::{MAX_TEXT_CHARS, Snippet, SnippetIcon};
 use iced::widget::Id;
-use iced::widget::text_editor::{Action, Content, Cursor, Edit, Position};
+use iced::widget::text_editor::{Action, Content, Cursor, Edit, Motion, Position};
 
 use crate::design;
 
 /// Widget ids of the fields.
 pub const TEXT_ID: &str = "snippet-text";
+/// The scrolling area around the code of a macro.
+pub const CODE_SCROLL_ID: &str = "macro-code-scroll";
 pub const NAME_ID: &str = "snippet-name";
 pub const KEYWORD_ID: &str = "snippet-keyword";
 pub const TAGS_ID: &str = "snippet-tags";
 pub const ICON_FILTER_ID: &str = "snippet-icon-filter";
+/// The global shortcut of a macro.
+pub const HOTKEY_ID: &str = "macro-hotkey";
+/// The filter of the application list of a macro (`Ctrl+Shift+L`).
+pub const APP_FILTER_ID: &str = "macro-app-filter";
+/// Lines of `print` kept from a trial.
+pub const CONSOLE_LINES: usize = 20;
 
 #[derive(Debug, Clone)]
 pub enum Msg {
@@ -49,12 +68,138 @@ pub enum Msg {
     Back,
     /// The field that has the focus, after a click or `Tab`.
     Focused(Id),
+    /// After a click: the widgets that think they have the focus, and the
+    /// field that had it before.
+    Clicked(Vec<Id>, Option<Id>),
     /// Opens the placeholder picker (`{}`, `Ctrl+Shift+P`).
     Placeholders,
     /// A line of the picker, clicked.
     PickPlaceholder(usize),
     /// Opens the guide of the placeholders.
     Guide,
+    /// Macros: `Tab` (`false`) or `Shift+Tab` (`true`) in the code.
+    Indent(bool),
+    /// Macros: `Ctrl+/`.
+    Comment,
+    /// Macros: `Ctrl+G`, the cursor on the next problem.
+    GoToProblem,
+    /// Macros: what is typed in the shortcut field (it records keys).
+    HotkeyTyped,
+    /// Macros: a line of the completion, clicked.
+    PickCompletion(usize),
+    /// Macros: the filter of the application list.
+    AppFilter(String),
+    /// Macros: a line of the application list, clicked.
+    PickApp(usize),
+    /// Macros: « Essayer » (`Ctrl+Shift+Enter`).
+    Try,
+    /// Macros: opens or closes the console (`Ctrl+Shift+O`).
+    ToggleConsole,
+    /// The pointer entered (`Some`) or left (`None`) a popup, or the
+    /// button that opens it: a click anywhere else closes the popups.
+    PointerIn(Option<Popup>),
+    /// The pointer entered (`Some`) or left (`None`) a button of the footer.
+    Hover(Option<FooterButton>),
+    /// Macros: the code scrolled to this offset.
+    CodeScrolled(f32),
+}
+
+/// The popups of the editors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Popup {
+    Icons,
+    Tags,
+    Placeholders,
+    Completion,
+    Apps,
+}
+
+/// A button of the footer, brighter and bolder under the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FooterButton {
+    Console,
+    Try,
+    Save,
+}
+
+/// What a macro editor adds to the shared one.
+#[derive(Debug, Clone, Default)]
+pub struct MacroPart {
+    /// The macro modified; `None` for a new one.
+    pub original: Option<Macro>,
+    pub hotkey: Option<Hotkey>,
+    /// The problems of the check, on their lines (one per line, errors
+    /// first), recomputed at each change.
+    pub marks: Vec<Mark>,
+    /// The error of the last trial, on its line until the next edit.
+    pub trial_mark: Option<Mark>,
+    /// What a field does wrong (name, keyword or shortcut taken…): a `!`
+    /// on the field, the message in its tooltip.
+    pub field_problem: Option<(Field, String)>,
+    /// The rows of the code once wrapped, recomputed at each change.
+    pub layout: Arc<code_layout::CodeLayout>,
+    /// How far the code is scrolled.
+    pub scroll: f32,
+    pub completion: Option<Completion>,
+    pub listening: Listening,
+    /// The application list (`Ctrl+Shift+L`), its filter and selection.
+    pub apps: Option<AppList>,
+    /// What `print` said in the last trial (memory only, never logged).
+    pub console: Vec<String>,
+    pub console_open: bool,
+}
+
+impl MacroPart {
+    /// The marks drawn: the error of the trial, then those of the check
+    /// on other lines, in the order of the lines.
+    pub fn shown_marks(&self) -> Vec<&Mark> {
+        let mut marks: Vec<&Mark> = self.trial_mark.iter().collect();
+        for mark in &self.marks {
+            if marks.iter().all(|m| m.line != mark.line) {
+                marks.push(mark);
+            }
+        }
+        marks.sort_by_key(|m| m.line);
+        marks
+    }
+}
+
+/// The completion list, open under the cursor.
+#[derive(Debug, Clone)]
+pub struct Completion {
+    pub request: complete::Request,
+    pub items: Vec<complete::Item>,
+    pub selected: usize,
+    /// Opened by `Ctrl+Space`: stays open on an empty name.
+    pub explicit: bool,
+}
+
+/// `Ctrl+Shift+K`: the next combination pressed is written as `key(…)`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Listening {
+    #[default]
+    Off,
+    On,
+    /// `Alt+F4` was just recorded: the close request it makes is not one.
+    AfterAltF4,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AppList {
+    pub filter: String,
+    pub selected: usize,
+    /// The applications for the filter, best first.
+    pub items: Vec<flair_core::ResultItem>,
+}
+
+/// A problem of the code, drawn on its line: the line tinted (errors red,
+/// warnings yellow), the message after its end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    /// 1-based.
+    pub line: usize,
+    pub error: bool,
+    pub text: String,
 }
 
 /// A button of the formatting bar.
@@ -106,6 +251,7 @@ struct Draft {
     icon: SnippetIcon,
     keyword: String,
     tags: Vec<String>,
+    hotkey: Option<Hotkey>,
 }
 
 pub struct Editor {
@@ -143,6 +289,12 @@ pub struct Editor {
     /// Where to go back: the query and the selected row.
     pub back_input: String,
     pub back_row: Option<String>,
+    /// Editing a macro.
+    pub macro_part: Option<Box<MacroPart>>,
+    /// The footer button under the pointer.
+    pub hover: Option<FooterButton>,
+    /// The popup under the pointer (with the button that opens it).
+    pub pointer_in: Option<Popup>,
     initial: Draft,
 }
 
@@ -196,17 +348,216 @@ impl Editor {
             lines: Arc::default(),
             back_input,
             back_row,
+            macro_part: None,
+            hover: None,
+            pointer_in: None,
             initial: Draft {
                 name: String::new(),
                 text: String::new(),
                 icon: SnippetIcon::default(),
                 keyword: String::new(),
                 tags: Vec::new(),
+                hotkey: None,
             },
         };
         editor.initial = editor.draft();
         editor.highlight(&text);
         editor
+    }
+
+    /// An editor on the macro `start`; `original` is the macro it modifies.
+    pub fn for_macro(
+        original: Option<Macro>,
+        start: &Macro,
+        back_input: String,
+        back_row: Option<String>,
+    ) -> Self {
+        let fields = Snippet {
+            icon: start.icon,
+            keyword: start.keyword.clone(),
+            tags: start.tags.clone(),
+            ..Snippet::new(&start.name, &start.script)
+        };
+        let mut editor = Self::new(None, &fields, back_input, back_row);
+        editor.macro_part = Some(Box::new(MacroPart {
+            original,
+            hotkey: start.hotkey.clone(),
+            ..MacroPart::default()
+        }));
+        editor.initial = editor.draft();
+        let text = editor.text();
+        editor.highlight(&text);
+        editor
+    }
+
+    pub fn is_macro(&self) -> bool {
+        self.macro_part.is_some()
+    }
+
+    /// The shortcut chosen for the macro.
+    pub fn hotkey(&self) -> Option<&Hotkey> {
+        self.macro_part.as_ref().and_then(|m| m.hotkey.as_ref())
+    }
+
+    /// The macro to save.
+    pub fn macro_candidate(&self) -> Macro {
+        let original = self.macro_part.as_ref().and_then(|m| m.original.clone());
+        let mut m = original.unwrap_or_else(|| Macro {
+            // No id: the store gives one.
+            id: String::new(),
+            ..Macro::new("", "")
+        });
+        m.name.clone_from(&self.name);
+        m.script = self.text();
+        m.icon = self.icon;
+        m.keyword = Some(self.keyword.trim().to_owned()).filter(|k| !k.is_empty());
+        m.tags.clone_from(&self.tags);
+        m.hotkey = self.hotkey().cloned();
+        m
+    }
+
+    /// Puts the cursor at the start of a line (1-based) of the code.
+    pub fn go_to_line(&mut self, line: usize) {
+        let text = self.text();
+        let row = line.saturating_sub(1);
+        let indent = text
+            .split('\n')
+            .nth(row)
+            .map_or(0, |l| l.len() - l.trim_start().len());
+        self.undo.cut();
+        self.content.move_to(Cursor {
+            position: Position {
+                line: row,
+                column: indent,
+            },
+            selection: None,
+        });
+        self.focus = Some(Id::new(TEXT_ID));
+    }
+
+    /// An edit of the code computed on its text and selection (indent,
+    /// comment), recorded for undo.
+    pub fn edit_code(&mut self, edit: impl FnOnce(&Snapshot) -> Snapshot) {
+        let before = self.snapshot();
+        let after = edit(&before);
+        if after != before {
+            self.undo.record(&before, Change::Other);
+            self.restore(&after);
+        }
+    }
+
+    /// `Enter` in the code: the line break keeps the indentation. Done with
+    /// the actions of the widget, which keep its scroll.
+    fn code_line_break(&mut self) {
+        let before = self.snapshot();
+        let (first, second) = code::line_break(&before);
+        self.content
+            .perform(Action::Edit(Edit::Paste(Arc::new(first))));
+        if let Some(second) = second {
+            self.content
+                .perform(Action::Edit(Edit::Paste(Arc::new(second))));
+            self.content.perform(Action::Move(Motion::Up));
+            self.content.perform(Action::Move(Motion::End));
+        }
+        self.edited(&before, Change::Other);
+    }
+
+    /// A bracket or a quote typed: closed, wrapped around the selection,
+    /// or stepped over ([`code::pairing`]); `false` when typed as is.
+    fn code_pair(&mut self, c: char) -> bool {
+        let before = self.snapshot();
+        match code::pairing(&before, c) {
+            code::Pairing::Plain => return false,
+            code::Pairing::Skip => {
+                self.undo.cut();
+                self.content.perform(Action::Move(Motion::Right));
+                return true;
+            }
+            code::Pairing::Open(close) => {
+                self.content
+                    .perform(Action::Edit(Edit::Paste(Arc::new(format!("{c}{close}")))));
+                self.content.perform(Action::Move(Motion::Left));
+            }
+            code::Pairing::Wrap(after) => {
+                self.undo.record(&before, Change::Other);
+                self.restore(&after);
+                return true;
+            }
+        }
+        self.edited(&before, Change::Other);
+        true
+    }
+
+    /// `Backspace` in an empty pair: both chars go.
+    fn code_unpair(&mut self) -> bool {
+        let before = self.snapshot();
+        if !code::deletes_pair(&before) {
+            return false;
+        }
+        self.content.perform(Action::Edit(Edit::Backspace));
+        self.content.perform(Action::Edit(Edit::Delete));
+        self.edited(&before, Change::Delete);
+        true
+    }
+
+    /// A `}` typed after the spaces of a line only: one level less.
+    fn code_closing(&mut self, c: char) -> bool {
+        let before = self.snapshot();
+        let Some(removed) = code::closing_spaces(&before, c) else {
+            return false;
+        };
+        for _ in 0..removed {
+            self.content.perform(Action::Edit(Edit::Backspace));
+        }
+        self.content.perform(Action::Edit(Edit::Insert(c)));
+        self.edited(&before, Change::Other);
+        true
+    }
+
+    /// What the completion would replace at the cursor (nothing with a
+    /// selection).
+    pub fn completion_request(&self) -> Option<complete::Request> {
+        let s = self.snapshot();
+        if s.anchor != s.cursor {
+            return None;
+        }
+        complete::request(&s.text, s.cursor)
+    }
+
+    /// Replaces what the completion was opened on by `item`; the cursor
+    /// goes inside the parentheses of a function.
+    pub fn insert_completion(&mut self, request: &complete::Request, item: &complete::Item) {
+        let before = self.snapshot();
+        if request.start > before.cursor || !before.text.is_char_boundary(request.start) {
+            return;
+        }
+        let inserted = match item.kind {
+            complete::ItemKind::App | complete::ItemKind::Snippet => complete::quoted(&item.insert),
+            _ => item.insert.clone(),
+        };
+        let mut text = before.text.clone();
+        text.replace_range(request.start..before.cursor, &inserted);
+        let cursor = request.start + inserted.len() - item.back.min(inserted.len());
+        self.undo.record(&before, Change::Other);
+        self.restore(&Snapshot::new(text, cursor, cursor));
+    }
+
+    /// Writes `code` at the cursor, in place of the selection.
+    pub fn insert_code(&mut self, code: &str) {
+        let before = self.snapshot();
+        self.content
+            .perform(Action::Edit(Edit::Paste(Arc::new(code.to_owned()))));
+        self.edited(&before, Change::Other);
+    }
+
+    /// After an edit: recorded for undo, highlighted.
+    fn edited(&mut self, before: &Snapshot, change: Change) {
+        let text = self.text();
+        if text != before.text {
+            self.undo.record(before, change);
+            self.highlight(&text);
+            self.touched();
+        }
     }
 
     /// The text, line breaks as `\n`.
@@ -221,6 +572,7 @@ impl Editor {
             icon: self.icon,
             keyword: self.keyword.clone(),
             tags: self.tags.clone(),
+            hotkey: self.hotkey().cloned(),
         }
     }
 
@@ -236,7 +588,11 @@ impl Editor {
 
     fn highlight(&mut self, text: &str) {
         self.generation += 1;
-        self.lines = Arc::new(highlight::spans(text));
+        self.lines = Arc::new(if self.is_macro() {
+            highlight::code_spans(text)
+        } else {
+            highlight::spans(text)
+        });
     }
 
     /// Something changed: the footer and a pending `Escape` no longer apply.
@@ -281,6 +637,14 @@ impl Editor {
             self.content.perform(action);
             return;
         };
+        if self.is_macro() {
+            match edit {
+                Edit::Enter => return self.code_line_break(),
+                Edit::Insert(c) if self.code_pair(*c) || self.code_closing(*c) => return,
+                Edit::Backspace if self.code_unpair() => return,
+                _ => {}
+            }
+        }
         let change = match edit {
             Edit::Insert(c) => Change::Insert(*c),
             Edit::Enter => Change::Insert('\n'),
@@ -295,12 +659,7 @@ impl Editor {
             Change::Other
         };
         self.content.perform(action);
-        let text = self.text();
-        if text != before.text {
-            self.undo.record(&before, change);
-            self.highlight(&text);
-            self.touched();
-        }
+        self.edited(&before, change);
     }
 
     /// A button or shortcut of the formatting bar.
@@ -519,7 +878,6 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iced::widget::text_editor::Motion;
 
     fn editor(text: &str) -> Editor {
         let mut s = Snippet::new("Adresse", text);

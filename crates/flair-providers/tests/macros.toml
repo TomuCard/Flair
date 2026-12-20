@@ -1,0 +1,804 @@
+# Macros run against a simulated system (`macro_cases.rs`). Every delay of
+# `[macros]` is 0 here; `wait N` is a wait of the script (or of the system)
+# of N ms. Flair's shortcut is Alt+Space.
+#
+# Keys: `name`, `script`; `ops` (what the system was asked, in order);
+# `outcome` (finished by default, stopped, halted, or the error: elevated,
+# flair-active, keys-unavailable, app-not-found, no-window, combo,
+# key-repeat, wait-time, launch-time, unknown-snippet, endless-loop, thrown,
+# script); `line`; `message` (of stop or throw); `args` (`name` or
+# `Snippet#index` for an unnamed argument of a snippet); `apps` (on this
+# computer); `windows` (with an open window); `no_window` (whose window
+# never comes); `active`, `title` (the active window); `clipboard` (its text
+# before); `clipboard_after`; `keys` (elevated, flair, unavailable);
+# `stop_at` (the stop key is pressed during that operation, 1-based);
+# `console` (what print said); `loop_limit` (operations without an action).
+
+# ---------------------------------------------------------------- keys
+
+[[case]]
+name = "one combination"
+script = 'key("ctrl+shift+t");'
+ops = ["key ctrl+shift+t"]
+
+[[case]]
+name = "modifiers in any order"
+script = 'key("Shift+CTRL+t");'
+ops = ["key ctrl+shift+t"]
+
+[[case]]
+name = "a key repeated"
+script = 'key("tab", 3);'
+ops = ["key tab", "key tab", "key tab"]
+
+[[case]]
+name = "win is super"
+script = 'key("win+e");'
+ops = ["key super+e"]
+
+[[case]]
+name = "a modifier alone"
+script = 'key("super");'
+ops = ["key super"]
+
+[[case]]
+name = "media key"
+script = 'key("media_play_pause");'
+ops = ["key media_play_pause"]
+
+[[case]]
+name = "computed combination"
+script = '''
+let n = 5;
+key(`f${n}`);
+'''
+ops = ["key f5"]
+
+[[case]]
+name = "computed unknown key"
+script = '''
+let k = "ctlr";
+key(k + "+t");
+'''
+outcome = "combo"
+line = 2
+
+[[case]]
+name = "computed forbidden combination"
+script = '''
+let l = "l";
+key("super+" + l);
+'''
+outcome = "combo"
+line = 2
+ops = []
+
+[[case]]
+name = "computed secure attention keys"
+script = '''
+let k = ["ctrl", "alt", "del"];
+key(k.reduce(|s, x| if s == "" { x } else { s + "+" + x }, ""));
+'''
+outcome = "combo"
+
+[[case]]
+name = "flair's shortcut computed"
+script = '''
+let s = "space";
+key("alt+" + s);
+'''
+outcome = "combo"
+line = 2
+
+[[case]]
+name = "repetitions computed out of range"
+script = '''
+let n = 101;
+key("tab", n);
+'''
+outcome = "key-repeat"
+line = 2
+ops = []
+
+[[case]]
+name = "zero repetitions"
+script = '''
+let n = 0;
+key("tab", n);
+'''
+outcome = "key-repeat"
+
+[[case]]
+name = "keys refused by an administrator window"
+script = '''
+paste_nothing();
+fn paste_nothing() {}
+key("ctrl+v");
+'''
+keys = "elevated"
+outcome = "elevated"
+line = 3
+
+[[case]]
+name = "keys refused when flair is active"
+script = 'key("enter");'
+keys = "flair"
+outcome = "flair-active"
+line = 1
+
+[[case]]
+name = "no keys on this session"
+script = '''
+if can_send_keys() { key("a"); } else { stop("no keys"); }
+'''
+keys = "unavailable"
+outcome = "halted"
+message = "no keys"
+
+# ---------------------------------------------------------------- text
+
+[[case]]
+name = "text typed"
+script = 'type_text("Pâte à crêpes — 3 €");'
+ops = ["type Pâte à crêpes — 3 €"]
+
+[[case]]
+name = "text pasted"
+script = 'paste("Bonjour");'
+ops = ["copy Bonjour", "paste Bonjour"]
+
+[[case]]
+name = "interpolated text"
+script = '''
+let nom = "Léa";
+paste(`Bonjour ${nom},`);
+'''
+ops = ["copy Bonjour Léa,", "paste Bonjour Léa,"]
+
+[[case]]
+name = "clipboard restored once after the run"
+script = '''
+paste("un");
+paste("deux");
+'''
+clipboard = "mon texte"
+ops = ["copy un", "paste un", "copy deux", "paste deux", "copy mon texte"]
+clipboard_after = "mon texte"
+
+[[case]]
+name = "nothing restored when the clipboard was empty"
+script = 'paste("un");'
+ops = ["copy un", "paste un"]
+clipboard_after = "un"
+
+[[case]]
+name = "set_clipboard stays"
+script = 'set_clipboard("gardé");'
+clipboard = "avant"
+ops = ["copy gardé"]
+clipboard_after = "gardé"
+
+[[case]]
+name = "set_clipboard after a paste stays"
+script = '''
+paste("collé");
+set_clipboard("gardé");
+'''
+clipboard = "avant"
+ops = ["copy collé", "paste collé", "copy gardé"]
+clipboard_after = "gardé"
+
+[[case]]
+name = "clipboard read before any paste"
+script = 'paste(clipboard().to_upper());'
+clipboard = "abc"
+ops = ["copy ABC", "paste ABC", "copy abc"]
+
+[[case]]
+name = "clipboard after a paste is the user's"
+script = '''
+paste("macro");
+paste(clipboard());
+'''
+clipboard = "à moi"
+ops = ["copy macro", "paste macro", "copy à moi", "paste à moi", "copy à moi"]
+
+[[case]]
+name = "empty clipboard reads as empty text"
+script = '''
+if clipboard() == "" { stop("Rien à coller"); }
+paste("x");
+'''
+outcome = "halted"
+message = "Rien à coller"
+line = 1
+ops = []
+
+[[case]]
+name = "lines of the clipboard"
+script = '''
+for line in clipboard().split("\n") {
+    line.trim();
+    if line == "" { continue; }
+    paste(line);
+    key("tab");
+}
+'''
+clipboard = "a\n b \n\nc"
+ops = [
+    "copy a", "paste a", "key tab",
+    "copy b", "paste b", "key tab",
+    "copy c", "paste c", "key tab",
+    "copy a\n b \n\nc",
+]
+
+[[case]]
+name = "uppercase copy of the selection"
+script = '''
+key("ctrl+c");
+wait(100);
+let texte = clipboard();
+if texte == "" { stop("Rien de sélectionné"); }
+paste(texte.to_upper());
+'''
+clipboard = "sélection"
+ops = ["key ctrl+c", "wait 100", "copy SÉLECTION", "paste SÉLECTION", "copy sélection"]
+
+# ---------------------------------------------------------------- snippets
+
+[[case]]
+name = "snippet pasted with its formatting"
+script = 'paste_snippet("Signature");'
+ops = ["copy Jeanne Martin | <b>Jeanne Martin</b>", "paste Jeanne Martin"]
+
+[[case]]
+name = "snippet name with another case"
+script = 'paste_snippet("adresse PRO");'
+ops = ["copy 12 rue des Lilas", "paste 12 rue des Lilas"]
+
+[[case]]
+name = "snippet text as a value"
+script = 'type_text(snippet("Adresse pro") + ", Lyon");'
+ops = ["type 12 rue des Lilas, Lyon"]
+
+[[case]]
+name = "unknown snippet pasted"
+script = '''
+let n = "Inconnu";
+paste_snippet(n);
+'''
+outcome = "unknown-snippet"
+line = 2
+
+[[case]]
+name = "unknown snippet caught"
+script = '''
+try { paste_snippet("Inconnu"); } catch { paste("repli"); }
+'''
+ops = ["copy repli", "paste repli"]
+
+[[case]]
+name = "unnamed argument of a pasted snippet"
+script = 'paste_snippet("Prix");'
+args = { "Prix#1" = "250" }
+ops = ["copy 250 € HT", "paste 250 € HT"]
+
+[[case]]
+name = "default of an argument of a snippet"
+script = 'paste_snippet("Prix");'
+ops = ["copy 100 € HT", "paste 100 € HT"]
+
+[[case]]
+name = "named argument shared with the snippet"
+script = '''
+paste_snippet("Bonjour");
+type_text(arg("prénom"));
+'''
+args = { "prénom" = "Léa" }
+ops = ["copy Bonjour Léa, !", "paste Bonjour Léa, !", "key left", "key left", "type Léa"]
+
+[[case]]
+name = "cursor of a pasted snippet"
+script = '''
+let x = 1;
+paste_snippet("Bonjour");
+'''
+args = { "prénom" = "Ana" }
+ops = ["copy Bonjour Ana, !", "paste Bonjour Ana, !", "key left", "key left"]
+
+[[case]]
+name = "clipboard of a snippet is the user's"
+script = '''
+paste("macro");
+paste_snippet("Copie");
+'''
+clipboard = "user"
+ops = ["copy macro", "paste macro", "copy <user>", "paste <user>", "copy user"]
+
+[[case]]
+name = "expand evaluates placeholders"
+script = 'type_text(expand("{date format=\"d MMMM\"}"));'
+ops = ["type 15 décembre"]
+
+# ---------------------------------------------------------------- waits
+
+[[case]]
+name = "a wait"
+script = 'wait(1500);'
+ops = ["wait 1500"]
+
+[[case]]
+name = "wait computed too short"
+script = '''
+let ms = 5;
+wait(ms);
+'''
+outcome = "wait-time"
+line = 2
+
+[[case]]
+name = "wait computed too long"
+script = '''
+let ms = 300001;
+wait(ms);
+'''
+outcome = "wait-time"
+
+[[case]]
+name = "stopped during a wait"
+script = '''
+key("a");
+wait(60000);
+key("b");
+'''
+stop_at = 2
+outcome = "stopped"
+line = 2
+ops = ["key a", "wait 60000"]
+
+[[case]]
+name = "a loop that acts runs until stopped"
+script = '''
+loop {
+    wait(1000);
+    key("f5");
+}
+'''
+stop_at = 7
+outcome = "stopped"
+ops = ["wait 1000", "key f5", "wait 1000", "key f5", "wait 1000", "key f5", "wait 1000"]
+
+[[case]]
+name = "endless loop without action"
+script = '''
+let x = 0;
+loop { x += 1; }
+'''
+outcome = "endless-loop"
+line = 2
+
+[[case]]
+name = "endless loop after some actions"
+script = '''
+key("a");
+while true { }
+'''
+outcome = "endless-loop"
+ops = ["key a"]
+
+[[case]]
+name = "a long computation followed by an action"
+script = '''
+let s = 0;
+for i in 0..1000 { s += i; }
+type_text(`${s}`);
+'''
+ops = ["type 499500"]
+
+[[case]]
+name = "computation between actions resets"
+script = '''
+for n in 0..3 {
+    let s = 0;
+    for i in 0..5000 { s += i; }
+    key("tab");
+}
+'''
+loop_limit = 50000
+ops = ["key tab", "key tab", "key tab"]
+
+# ---------------------------------------------------------------- applications
+
+[[case]]
+name = "launch then keys"
+script = '''
+launch("Firefox");
+key("ctrl+t");
+'''
+apps = ["Firefox"]
+ops = ["launch Firefox", "key ctrl+t"]
+
+[[case]]
+name = "launch unknown"
+script = '''
+key("a");
+launch("Inexistant");
+key("b");
+'''
+outcome = "app-not-found"
+line = 2
+ops = ["key a"]
+
+[[case]]
+name = "launch caught"
+script = '''
+try {
+    launch("Inexistant", 5);
+} catch {
+    stop("Firefox ne répond pas");
+}
+'''
+outcome = "halted"
+message = "Firefox ne répond pas"
+line = 4
+
+[[case]]
+name = "launch error printed by catch"
+script = '''
+try { launch("Inexistant"); } catch (e) { print(e); }
+'''
+console = ["Inexistant is not on this computer"]
+
+[[case]]
+name = "no window after the delay"
+script = 'launch("Teams", 3);'
+apps = ["Teams"]
+no_window = ["Teams"]
+outcome = "no-window"
+line = 1
+
+[[case]]
+name = "launch without waiting"
+script = 'launch("Teams", 0);'
+apps = ["Teams"]
+no_window = ["Teams"]
+ops = ["launch Teams"]
+
+[[case]]
+name = "negative launch delay"
+script = '''
+let s = -1;
+launch("Teams", s);
+'''
+apps = ["Teams"]
+outcome = "launch-time"
+
+[[case]]
+name = "focus an open window"
+script = '''
+if !focus("Spotify") {
+    launch("Spotify");
+    wait(2000);
+}
+key("media_play_pause");
+'''
+apps = ["Spotify"]
+windows = ["Spotify"]
+ops = ["focus Spotify", "key media_play_pause"]
+
+[[case]]
+name = "focus falls back to launch"
+script = '''
+if !focus("Spotify") {
+    launch("Spotify");
+    wait(2000);
+}
+key("media_play_pause");
+'''
+apps = ["Spotify"]
+ops = ["launch Spotify", "wait 2000", "key media_play_pause"]
+
+[[case]]
+name = "wait_window true when active"
+script = '''
+launch("Teams");
+if !wait_window("Teams", 5) { stop("Teams absent"); }
+key("a");
+'''
+apps = ["Teams"]
+ops = ["launch Teams", "key a"]
+
+[[case]]
+name = "wait_window false"
+script = '''
+if !wait_window("Teams", 5) { stop("Teams absent"); }
+'''
+active = "Firefox"
+outcome = "halted"
+message = "Teams absent"
+
+[[case]]
+name = "open an address"
+script = 'open("https://flair.example/new");'
+ops = ["open https://flair.example/new"]
+
+[[case]]
+name = "condition on the active application"
+script = '''
+if active_app() == "Visual Studio Code" { key("ctrl+shift+p"); } else { key("ctrl+l"); }
+'''
+active = "Visual Studio Code"
+ops = ["key ctrl+shift+p"]
+
+[[case]]
+name = "condition on the title"
+script = '''
+if active_title().contains("Gmail") { key("c"); }
+'''
+title = "Boîte de réception - Gmail"
+ops = ["key c"]
+
+[[case]]
+name = "nothing active"
+script = '''
+if active_app() == "" { stop(); }
+key("a");
+'''
+outcome = "halted"
+ops = []
+
+# ---------------------------------------------------------------- information
+
+[[case]]
+name = "hour of the day"
+script = '''
+let salut = if hour() < 18 { "Bonjour" } else { "Bonsoir" };
+paste(`${salut} ${arg("prénom")},`);
+key("enter", 2);
+'''
+args = { "prénom" = "Léa" }
+ops = ["copy Bonjour Léa,", "paste Bonjour Léa,", "key enter", "key enter"]
+
+[[case]]
+name = "minute and weekday"
+script = 'type_text(`${weekday()} ${minute()}`);'
+ops = ["type 2 5"]
+
+[[case]]
+name = "date with a format"
+script = 'type_text(date("yyyy-MM-dd"));'
+ops = ["type 2026-12-15"]
+
+[[case]]
+name = "date with an offset"
+script = 'type_text(date("yyyy-MM-dd", "+1d"));'
+ops = ["type 2026-12-16"]
+
+[[case]]
+name = "date format with quotes"
+script = '''type_text(date("d 'de' MMMM"));'''
+ops = ["type 15 de décembre"]
+
+[[case]]
+name = "calculator"
+script = 'type_text(calc("15 % de 240"));'
+ops = ["type 36"]
+
+[[case]]
+name = "calculator without a result"
+script = '''
+if calc("bonjour") == "" { type_text("rien"); }
+'''
+ops = ["type rien"]
+
+[[case]]
+name = "url encoding"
+script = '''
+let client = arg("client");
+paste(`suivi.exemple.fr/new?client=${url_encode(client)}`);
+'''
+args = { client = "Dupont & fils" }
+ops = [
+    "copy suivi.exemple.fr/new?client=Dupont%20%26%20fils",
+    "paste suivi.exemple.fr/new?client=Dupont%20%26%20fils",
+]
+
+[[case]]
+name = "uuid"
+script = '''
+if uuid().len() == 36 { key("a"); }
+'''
+ops = ["key a"]
+
+[[case]]
+name = "os"
+script = '''
+if os() == "windows" || os() == "linux" { key("a"); }
+'''
+ops = ["key a"]
+
+# ---------------------------------------------------------------- arguments
+
+[[case]]
+name = "argument typed"
+script = 'type_text(arg("client"));'
+args = { client = "ACME" }
+ops = ["type ACME"]
+
+[[case]]
+name = "argument default"
+script = 'type_text(arg("ton", "poli"));'
+ops = ["type poli"]
+
+[[case]]
+name = "argument left empty takes its default"
+script = 'type_text(arg("ton", "poli"));'
+args = { ton = "" }
+ops = ["type poli"]
+
+[[case]]
+name = "argument with options"
+script = 'type_text(arg("ton", ["poli", "neutre"]));'
+args = { ton = "neutre" }
+ops = ["type neutre"]
+
+[[case]]
+name = "argument with options not given"
+script = 'type_text(arg("ton", ["poli", "neutre"]));'
+ops = ["type poli"]
+
+[[case]]
+name = "argument asked once, used twice"
+script = '''
+type_text(arg("x"));
+type_text(arg("x"));
+'''
+args = { x = "1" }
+ops = ["type 1", "type 1"]
+
+# ---------------------------------------------------------------- stop and errors
+
+[[case]]
+name = "stop without message"
+script = '''
+key("a");
+stop();
+key("b");
+'''
+outcome = "halted"
+line = 2
+ops = ["key a"]
+
+[[case]]
+name = "stop cannot be caught"
+script = '''
+try { stop("fin"); } catch { key("x"); }
+key("b");
+'''
+outcome = "halted"
+message = "fin"
+ops = []
+
+[[case]]
+name = "stop inside a function"
+script = '''
+fn fini() {
+    stop("dans fn");
+}
+key("a");
+fini();
+'''
+outcome = "halted"
+message = "dans fn"
+ops = ["key a"]
+
+[[case]]
+name = "error inside a function gives its line"
+script = '''
+fn ouvre() {
+    launch("Inexistant");
+}
+ouvre();
+'''
+outcome = "app-not-found"
+line = 2
+
+[[case]]
+name = "throw of the script"
+script = 'throw "à la main";'
+outcome = "thrown"
+message = "à la main"
+line = 1
+
+[[case]]
+name = "type mismatch at runtime"
+script = '''
+let x = 1;
+paste(x);
+'''
+outcome = "script"
+line = 2
+
+[[case]]
+name = "division by zero"
+script = '''
+let x = 0;
+type_text(`${10 / x}`);
+'''
+outcome = "script"
+line = 2
+
+[[case]]
+name = "too deep recursion"
+script = '''
+fn f(n) { f(n + 1) }
+f(0);
+'''
+outcome = "script"
+
+[[case]]
+name = "string too long"
+script = '''
+let s = "a";
+loop { s += s; }
+'''
+outcome = "script"
+
+[[case]]
+name = "eval is not available"
+script = 'eval("key(\"a\")");'
+outcome = "script"
+
+[[case]]
+name = "stop key during typing"
+script = '''
+type_text("long texte");
+key("enter");
+'''
+stop_at = 1
+outcome = "stopped"
+ops = ["type long texte"]
+
+[[case]]
+name = "stop key during the second of three keys"
+script = 'key("tab", 3);'
+stop_at = 2
+outcome = "stopped"
+ops = ["key tab", "key tab"]
+
+[[case]]
+name = "clipboard restored after a stop"
+script = '''
+paste("x");
+wait(1000);
+'''
+clipboard = "u"
+stop_at = 3
+outcome = "stopped"
+ops = ["copy x", "paste x", "wait 1000", "copy u"]
+
+[[case]]
+name = "clipboard restored after an error"
+script = '''
+paste("x");
+launch("Inexistant");
+'''
+clipboard = "u"
+outcome = "app-not-found"
+ops = ["copy x", "paste x", "copy u"]
+
+# ---------------------------------------------------------------- console
+
+[[case]]
+name = "print goes to the console"
+script = '''
+print("début");
+let n = 3;
+print(`n = ${n}`);
+'''
+console = ["début", "n = 3"]
+
+[[case]]
+name = "debug goes to the console"
+script = 'debug("x");'
+console = ['"x"']

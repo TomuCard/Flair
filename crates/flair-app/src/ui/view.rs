@@ -1,6 +1,6 @@
 //! Rendering of the launcher (mockups of spec section 7).
 
-use flair_core::result::BuiltinIcon;
+use flair_core::result::{Action, BuiltinIcon};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -70,7 +70,7 @@ const INTER_SEMIBOLD: Font = Font {
     weight: Weight::Semibold,
     ..INTER
 };
-const MONO: Font = Font::with_name("JetBrains Mono");
+pub const MONO: Font = Font::with_name("JetBrains Mono");
 
 /// Height of the row showing `item`.
 pub fn row_height(item: &ResultItem) -> f32 {
@@ -170,7 +170,12 @@ impl Flair {
 
     /// Icon of a result: the real app icon in its colors, otherwise a
     /// monochrome one tinted with `color`.
-    fn icon<'a>(&self, item: &ResultItem, size: f32, color: Color) -> Element<'a, Message> {
+    pub(super) fn icon<'a>(
+        &self,
+        item: &ResultItem,
+        size: f32,
+        color: Color,
+    ) -> Element<'a, Message> {
         match self.icon_handles.get(&item.icon) {
             Some(handle) => image(handle.clone()).width(size).height(size).into(),
             None => {
@@ -314,6 +319,17 @@ impl Flair {
                     .color(color),
             );
         } else if selected && let Some(action) = item.primary_action() {
+            // A macro's own shortcut, before `↵ Jouer`.
+            if let Action::Macro { id } = action
+                && let Some(hotkey) = self.macro_hotkeys.registered(id)
+            {
+                line = line.push(
+                    text(hotkey.to_string())
+                        .size(design::HINT_SIZE)
+                        .font(INTER_MEDIUM)
+                        .color(p.text_muted),
+                );
+            }
             // `↵ Ouvrir` on the selected row only.
             line = line.push(
                 text(format!("↵ {}", self.i18n.t(action.label_id())))

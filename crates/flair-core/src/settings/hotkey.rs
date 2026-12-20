@@ -49,6 +49,24 @@ const NAMED_KEYS: &[(&[&str], &str)] = &[
 
 impl Hotkey {
     pub fn parse(text: &str) -> Result<Self, HotkeyError> {
+        let hotkey = Self::read(text, canonical_key)?;
+        let has_modifier = hotkey.ctrl || hotkey.alt || hotkey.shift || hotkey.super_key;
+        if !has_modifier && !is_function_key(&hotkey.key) {
+            return Err(HotkeyError::NoModifier);
+        }
+        Ok(hotkey)
+    }
+
+    /// A key watched only for a moment (`macros.stop_key`): the same syntax,
+    /// `Pause` too, and the modifier is optional.
+    pub fn parse_single(text: &str) -> Result<Self, HotkeyError> {
+        Self::read(text, |key| match key {
+            "pause" => Some("Pause".into()),
+            other => canonical_key(other),
+        })
+    }
+
+    fn read(text: &str, canonical: impl Fn(&str) -> Option<String>) -> Result<Self, HotkeyError> {
         let mut hotkey = Self {
             ctrl: false,
             alt: false,
@@ -69,7 +87,7 @@ impl Hotkey {
                 "super" | "win" | "windows" | "meta" | "cmd" => hotkey.super_key = true,
                 "" => return Err(HotkeyError::UnknownKey(text.to_owned())),
                 other => keys.push(
-                    canonical_key(other).ok_or_else(|| HotkeyError::UnknownKey(part.to_owned()))?,
+                    canonical(other).ok_or_else(|| HotkeyError::UnknownKey(part.to_owned()))?,
                 ),
             }
         }
@@ -77,10 +95,6 @@ impl Hotkey {
             return Err(HotkeyError::KeyCount);
         }
         hotkey.key = keys.remove(0);
-        let has_modifier = hotkey.ctrl || hotkey.alt || hotkey.shift || hotkey.super_key;
-        if !has_modifier && !is_function_key(&hotkey.key) {
-            return Err(HotkeyError::NoModifier);
-        }
         Ok(hotkey)
     }
 }
@@ -141,6 +155,17 @@ mod tests {
             "Ctrl+Shift+K"
         );
         assert_eq!(Hotkey::parse("F12").expect("valid").key, "F12");
+    }
+
+    #[test]
+    fn a_stop_key_needs_no_modifier() {
+        let key = |text: &str| Hotkey::parse_single(text).map(|h| h.to_string());
+        assert_eq!(key("escape"), Ok("Escape".into()));
+        assert_eq!(key("Pause"), Ok("Pause".into()));
+        assert_eq!(key("ctrl+esc"), Ok("Ctrl+Escape".into()));
+        assert_eq!(key("ctrl"), Err(HotkeyError::KeyCount));
+        // `Pause` is not a global shortcut.
+        assert!(Hotkey::parse("Ctrl+Pause").is_err());
     }
 
     #[test]

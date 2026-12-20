@@ -5,6 +5,8 @@
 pub mod apps;
 pub mod calc;
 pub mod files;
+pub mod macros;
+mod saved;
 pub mod snippets;
 pub mod system;
 pub mod web;

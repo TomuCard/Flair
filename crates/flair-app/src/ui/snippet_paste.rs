@@ -6,6 +6,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use flair_core::notice::{Notice, NoticeKind};
 use flair_core::result::SnippetMode;
 use flair_core::settings::config::SnippetAction;
 use flair_platform::expansion::Typed;
@@ -24,6 +25,7 @@ impl Flair {
             return;
         };
         self.paste_target = paste::target();
+        self.macro_target = flair_platform::focus::note();
         let can_paste = matches!(self.paste_target, Some(Target::Window(_)));
         sources.can_paste.store(can_paste, Ordering::Relaxed);
         tracing::debug!(
@@ -34,7 +36,7 @@ impl Flair {
     }
 
     /// `Enter` would have pasted, but the target runs as administrator: the
-    /// copy is explained at the next show.
+    /// copy is explained by a notice.
     pub(super) fn explains_copy(&self, which: Which) -> bool {
         which != Which::Secondary
             && self.paste_target == Some(Target::Elevated)
@@ -58,10 +60,11 @@ impl Flair {
             }
             let explain = std::mem::take(&mut self.explain_copy);
             let task = self.hide();
-            if explain {
-                self.paste_notice("snippet-paste-elevated");
+            if !explain {
+                return task;
             }
-            return task;
+            let notice = self.snippet_notice(NoticeKind::SnippetElevated);
+            return Task::batch([task, self.notify(notice)]);
         };
         self.paste_into(window, expanded, None)
     }
@@ -111,23 +114,30 @@ impl Flair {
         task
     }
 
-    /// The paste did not happen: said at the next show.
+    /// The paste did not happen: said by a notice.
     pub(super) fn paste_failed(&mut self, error: PasteError) -> Task<Message> {
         tracing::warn!(%error, "snippet not pasted");
-        self.paste_notice(match error {
-            PasteError::Clipboard => "snippet-paste-clipboard",
+        let notice = self.snippet_notice(match error {
+            PasteError::Clipboard => NoticeKind::ClipboardUnavailable,
             PasteError::NotFocused | PasteError::Keys | PasteError::TypedOn => {
-                "snippet-paste-failed"
+                NoticeKind::SnippetNotPasted
             }
         });
-        if self.visible {
-            self.resize()
-        } else {
-            Task::none()
-        }
+        self.notify(notice)
     }
 
-    fn paste_notice(&mut self, text: &str) {
-        self.info_rows = vec![crate::commands::info(self.i18n.t(text), None)];
+    /// Never the text nor the name of the snippet.
+    pub(super) fn snippet_notice(&self, kind: NoticeKind) -> Notice {
+        let (title, body) = match kind {
+            NoticeKind::ClipboardUnavailable => ("notice-clipboard", "notice-clipboard-desc"),
+            NoticeKind::SnippetElevated => ("notice-not-pasted", "notice-elevated-desc"),
+            _ => ("notice-not-pasted", "notice-not-pasted-desc"),
+        };
+        Notice {
+            kind,
+            title: self.i18n.t(title),
+            body: Some(self.i18n.t(body)),
+            target: None,
+        }
     }
 }

@@ -18,10 +18,20 @@ pub struct Palette {
     pub selection: Color,
     pub border: Color,
     pub accent: Color,
+    /// Problems in the code of a macro: errors red, warnings yellow, in
+    /// the shades of the editors (themes have no such tokens).
+    pub error: Color,
+    pub warning: Color,
 }
 
 fn color(c: theme::Color, alpha: f32) -> Color {
     Color::from_rgba(c.r, c.g, c.b, alpha)
+}
+
+/// A light theme: its background is light.
+fn light_background(tokens: &Tokens) -> bool {
+    let b = tokens.background;
+    0.2126 * b.r + 0.7152 * b.g + 0.0722 * b.b > 0.5
 }
 
 impl Palette {
@@ -37,6 +47,16 @@ impl Palette {
             selection: color(tokens.selection, bg_alpha),
             border: color(tokens.border, 1.0),
             accent: color(tokens.accent, 1.0),
+            error: if light_background(tokens) {
+                Color::from_rgb8(0xD3, 0x2F, 0x2F)
+            } else {
+                Color::from_rgb8(0xF1, 0x4C, 0x4C)
+            },
+            warning: if light_background(tokens) {
+                Color::from_rgb8(0xA8, 0x6E, 0x00)
+            } else {
+                Color::from_rgb8(0xE0, 0xAF, 0x3A)
+            },
         }
     }
 
@@ -144,6 +164,32 @@ impl Palette {
             placeholder: self.text_muted,
             value: self.text,
             selection: self.text_selection(),
+        }
+    }
+
+    /// The background of a line of code: `color` faint (a problem, the
+    /// line of the cursor), or none.
+    pub fn code_line(self, color: Option<Color>) -> container::Style {
+        let alpha = |c: Color| {
+            let faint = if c == self.text { 0.05 } else { 0.14 };
+            Color { a: faint, ..c }
+        };
+        container::Style {
+            background: color.map(|c| Background::Color(alpha(c))),
+            ..container::Style::default()
+        }
+    }
+
+    /// The `!` on a field with a problem: a round accent badge.
+    pub fn bang(self) -> container::Style {
+        container::Style {
+            background: Some(Background::Color(self.accent)),
+            border: border::rounded(design::EDITOR_BANG_SIZE / 2.0),
+            text_color: Some(Color {
+                a: 1.0,
+                ..self.background
+            }),
+            ..container::Style::default()
         }
     }
 

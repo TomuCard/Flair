@@ -28,13 +28,24 @@ rfd = { version = "0.18.0", default-features = false }
 global-hotkey.workspace = true
 tray-icon.workspace = true
 windows = { version = "0.62.2", features = [
+    # Toasts.
+    "Data_Xml_Dom",
+    "Foundation",
+    "UI_Notifications",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security",
     "Win32_System_Com",
+    # Identity (AUMID) of the Start menu shortcut.
+    "Win32_Storage_EnhancedStorage",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Storage_FileSystem",
+    # Application of a Store window (macros).
+    "Win32_Storage_Packaging_Appx",
     "Win32_System_Console",
     "Win32_System_DataExchange",
     "Win32_System_Power",
@@ -43,6 +54,8 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_HiDpi",
+    # Foreground changes, waited for by the macros.
+    "Win32_UI_Accessibility",
     "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
@@ -62,13 +75,19 @@ freedesktop-icons = "0.4.0"
 # tray: already in the build through ksni.
 futures-lite = "2.6.1"
 zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
+# Calls to the GNOME Shell extension (`gnome_shell.rs`).
+serde.workspace = true
 libc = "0.2.191"
 ksni.workspace = true
 rfd.workspace = true
 # `time`: telling the shortcut's first key repeat from a press (portal).
-tokio = { workspace = true, features = ["time"] }
+# `sync`: commands to the notification task.
+tokio = { workspace = true, features = ["sync", "time"] }
 # `xtest`: simulated keys, to paste snippets. `record`: keywords typed in
 # the other applications (`snippets.expansion`).
 x11rb = { workspace = true, features = ["record", "xtest"] }
 # Characters of the X11 key symbols (already in the build through winit).
 xkeysym = "0.2.1"
+
+[dev-dependencies]
+tracing-subscriber.workspace = true

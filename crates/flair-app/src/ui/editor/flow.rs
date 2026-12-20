@@ -8,7 +8,9 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::widget::{Id, operation};
 
-use super::{Editor, ICON_FILTER_ID, IconGrid, KEYWORD_ID, Msg, NAME_ID, TAGS_ID, TEXT_ID};
+use super::{
+    Editor, HOTKEY_ID, ICON_FILTER_ID, IconGrid, KEYWORD_ID, Msg, NAME_ID, Popup, TAGS_ID, TEXT_ID,
+};
 use crate::ui::{FAVORITE_FLASH, FavoriteFlash, Flair, INPUT_ID, Message, after};
 
 /// The widget showing a field (where the focus goes on an error).
@@ -32,6 +34,9 @@ impl Flair {
         let Some(item) = self.rows().get(index) else {
             return Task::none();
         };
+        if item.provider == ProviderKind::Macro {
+            return self.edit_macro(index, duplicate);
+        }
         if item.provider != ProviderKind::Snippet {
             return Task::none();
         }
@@ -84,7 +89,9 @@ impl Flair {
         Task::batch([self.resize(), self.focus_field(TEXT_ID)])
     }
 
-    /// `--dev-editor`: `new` or a snippet name, then `+icons`, `+select`
+    /// `--dev-editor`: `new` or a snippet name (`macro:new`, `macro:<name>`
+    /// for a macro, then `+hotkey:<shortcut>`, `+problem`, `+complete`,
+    /// `+apps`, `+listen`, `+trial`), then `+icons`, `+select`
     /// (the whole text), `+tags:<text>`, `+type:<text>` (typed at the end),
     /// `+picker` or `+guide`; or `use:<name>` (the snippet used: its
     /// arguments screen), then `+arg:<value>` and `+tab`.
@@ -125,16 +132,31 @@ impl Flair {
             }
             return task;
         }
-        let found = self.snippets.store().and_then(|mut store| {
-            store
-                .snippets()
-                .iter()
-                .find(|s| flair_core::snippets::same_name(&s.name, target))
-                .cloned()
-        });
-        let mut task = match found {
-            Some(snippet) => self.open_editor(Some(snippet.clone()), &snippet),
-            None => self.new_snippet(),
+        let mut task = if let Some(name) = target.strip_prefix("macro:") {
+            // `macro:new` or `macro:<name>`.
+            let id = self.macros.store().and_then(|mut store| {
+                store
+                    .items()
+                    .iter()
+                    .find(|m| flair_core::snippets::same_name(&m.name, name))
+                    .map(|m| m.id.clone())
+            });
+            match id {
+                Some(id) => self.edit_macro_at(&id, None),
+                None => self.new_macro(),
+            }
+        } else {
+            let found = self.snippets.store().and_then(|mut store| {
+                store
+                    .snippets()
+                    .iter()
+                    .find(|s| flair_core::snippets::same_name(&s.name, target))
+                    .cloned()
+            });
+            match found {
+                Some(snippet) => self.open_editor(Some(snippet.clone()), &snippet),
+                None => self.new_snippet(),
+            }
         };
         for part in parts {
             let next = if part == "icons" {
@@ -149,12 +171,41 @@ impl Flair {
                 );
                 let mut t = self.on_editor(Msg::Text(end));
                 for c in typed.chars() {
-                    let insert = iced::widget::text_editor::Action::Edit(
-                        iced::widget::text_editor::Edit::Insert(c),
-                    );
+                    let insert = iced::widget::text_editor::Action::Edit(if c == '\n' {
+                        iced::widget::text_editor::Edit::Enter
+                    } else {
+                        iced::widget::text_editor::Edit::Insert(c)
+                    });
                     t = Task::batch([t, self.on_editor(Msg::Text(insert))]);
                 }
                 t
+            } else if let Some(name) = part.strip_prefix("name:") {
+                self.on_editor(Msg::Name(name.to_owned()))
+            } else if let Some(text) = part.strip_prefix("hotkey:") {
+                self.set_macro_hotkey(flair_core::settings::Hotkey::parse(text).ok());
+                Task::none()
+            } else if part == "problem" {
+                self.go_to_problem()
+            } else if part == "complete" {
+                self.open_completion()
+            } else if part == "apps" {
+                self.open_apps()
+            } else if part == "listen" {
+                self.start_listening()
+            } else if part == "trial" {
+                // A trial that printed, as if it had run.
+                self.trial_done(&crate::ui::MacroDone {
+                    id: crate::ui::macro_run::TRIAL_ID.into(),
+                    name: String::new(),
+                    outcome: flair_providers::macros::runtime::Outcome::Finished,
+                    took: std::time::Duration::from_millis(3200),
+                    console: vec!["client : Dupont".into(), "3 onglets".into()],
+                    needs_new_session: false,
+                })
+            } else if part == "end" {
+                self.on_editor(Msg::Text(iced::widget::text_editor::Action::Move(
+                    iced::widget::text_editor::Motion::DocumentEnd,
+                )))
             } else if part == "select" {
                 self.on_editor(Msg::Text(iced::widget::text_editor::Action::SelectAll))
             } else if let Some(typed) = part.strip_prefix("tags:") {
@@ -169,7 +220,7 @@ impl Flair {
     }
 
     /// Gives the focus to a field of the editor.
-    fn focus_field(&mut self, id: &'static str) -> Task<Message> {
+    pub(super) fn focus_field(&mut self, id: &'static str) -> Task<Message> {
         if let Some(e) = self.editor.as_deref_mut() {
             e.focus = Some(Id::new(id));
         }
@@ -188,15 +239,21 @@ impl Flair {
         }
     }
 
-    /// Every tag of the snippets, once (case ignored).
+    /// Every tag of the snippets and the macros, once (case ignored): a
+    /// tag gathers both.
     fn all_tags(&self) -> Vec<String> {
-        let Some(mut store) = self.snippets.store() else {
-            return Vec::new();
-        };
+        let mut all: Vec<String> = self
+            .snippets
+            .store()
+            .map(|mut s| s.snippets().iter().flat_map(|x| x.tags.clone()).collect())
+            .unwrap_or_default();
+        if let Some(mut store) = self.macros.store() {
+            all.extend(store.items().iter().flat_map(|m| m.tags.clone()));
+        }
         let mut tags: Vec<String> = Vec::new();
-        for tag in store.snippets().iter().flat_map(|s| &s.tags) {
+        for tag in all {
             if !tags.iter().any(|t| t.to_lowercase() == tag.to_lowercase()) {
-                tags.push(tag.clone());
+                tags.push(tag);
             }
         }
         tags
@@ -208,9 +265,26 @@ impl Flair {
         self.i18n.t_args(invalid.message_id(), &args)
     }
 
+    /// Keywords are unique among the snippets and the macros.
+    fn keyword_of_macro(&self, candidate: &Snippet) -> Result<(), Invalid> {
+        let keyword = candidate.keyword.as_deref().unwrap_or_default().trim();
+        let Some(mut store) = self.macros.store().filter(|_| !keyword.is_empty()) else {
+            return Ok(());
+        };
+        match flair_core::macros::with_keyword(store.items(), keyword) {
+            Some(other) => Err(Invalid::KeywordOfMacro {
+                name: other.name.clone(),
+            }),
+            None => Ok(()),
+        }
+    }
+
     /// What prevents saving, shown while typing; an empty name or text is
     /// only reported when saving.
     fn refresh_warning(&mut self) {
+        if self.editor.as_deref().is_some_and(Editor::is_macro) {
+            return self.refresh_macro_status();
+        }
         let Some(mut candidate) = self.editor.as_deref().map(Editor::candidate) else {
             return;
         };
@@ -224,7 +298,8 @@ impl Flair {
         let result = match self.snippets.store() {
             Some(mut store) => flair_core::snippets::validate(&candidate, store.snippets()),
             None => Ok(()),
-        };
+        }
+        .and_then(|()| self.keyword_of_macro(&candidate));
         let mut notes: Vec<String> = result
             .err()
             .map(|invalid| self.invalid_message(&invalid))
@@ -276,12 +351,13 @@ impl Flair {
         let Some(e) = self.editor.as_deref_mut() else {
             return Task::none();
         };
+        let topic = if e.is_macro() { "macros" } else { "snippets" };
         e.guide = true;
         e.picker = None;
         e.icons = None;
         e.tag_list.clear();
         let words = self.words.shown("help").unwrap_or("help").to_owned();
-        let query = format!("> {words} snippets");
+        let query = format!("> {words} {topic}");
         Task::batch([
             self.search(query),
             operation::focus(Id::new(crate::ui::INPUT_ID)),
@@ -377,14 +453,41 @@ impl Flair {
             return Task::none();
         };
         match message {
+            Msg::Text(iced::widget::text_editor::Action::Scroll { lines }) if e.is_macro() => {
+                self.scroll_code(lines)
+            }
+            Msg::Text(action) if e.is_macro() => {
+                use iced::widget::text_editor::{Action, Edit};
+                let edits = action.is_edit();
+                let inserted = match &action {
+                    Action::Edit(Edit::Insert(c)) => Some(*c),
+                    _ => None,
+                };
+                if matches!(action, Action::Click(_)) {
+                    self.stop_listening();
+                }
+                let Some(e) = self.editor.as_deref_mut() else {
+                    return Task::none();
+                };
+                e.perform(action);
+                if edits && let Some(part) = e.macro_part.as_deref_mut() {
+                    part.trial_mark = None;
+                }
+                if edits {
+                    self.refresh_macro_status();
+                }
+                self.after_code_action(inserted, edits);
+                self.follow_cursor()
+            }
             Msg::Text(action) => {
                 let edits = action.is_edit();
-                let brace = matches!(
-                    action,
-                    iced::widget::text_editor::Action::Edit(
-                        iced::widget::text_editor::Edit::Insert('{')
-                    )
-                );
+                let brace = !e.is_macro()
+                    && matches!(
+                        action,
+                        iced::widget::text_editor::Action::Edit(
+                            iced::widget::text_editor::Edit::Insert('{')
+                        )
+                    );
                 e.perform(action);
                 if brace {
                     // Typing `{` proposes the placeholders.
@@ -501,9 +604,73 @@ impl Flair {
                 e.touched();
                 self.focus_field(NAME_ID)
             }
+            Msg::Save if e.is_macro() => self.save_macro(),
             Msg::Save => self.save_snippet(),
+            Msg::Indent(back) => {
+                e.edit_code(|s| {
+                    if back {
+                        flair_core::macros::code::unindent(s)
+                    } else {
+                        flair_core::macros::code::indent(s)
+                    }
+                });
+                self.refresh_macro_status();
+                Task::none()
+            }
+            Msg::Comment => {
+                e.edit_code(flair_core::macros::code::toggle_comment);
+                self.refresh_macro_status();
+                Task::none()
+            }
+            Msg::GoToProblem => self.go_to_problem(),
+            // Recorded from the keys (`hotkey_field_key`).
+            Msg::HotkeyTyped => Task::none(),
+            Msg::PickCompletion(index) => self.pick_completion(index),
+            Msg::AppFilter(value) => self.filter_apps(value),
+            Msg::PickApp(index) => self.pick_app(index),
+            Msg::Try => self.try_macro(),
+            Msg::ToggleConsole => self.toggle_console(),
+            Msg::CodeScrolled(offset) => {
+                if let Some(part) = e.macro_part.as_deref_mut() {
+                    part.scroll = offset;
+                }
+                Task::none()
+            }
+            Msg::PointerIn(popup) => {
+                e.pointer_in = popup;
+                Task::none()
+            }
+            Msg::Hover(button) => {
+                e.hover = button;
+                Task::none()
+            }
             Msg::Back => self.editor_escape(),
+            Msg::Clicked(focused, before) => {
+                // A layered field (`stack!`) does not see a click another
+                // widget took first, so the field it leaves may still think
+                // it has the focus: the one clicked is the other one, and
+                // gets the focus alone.
+                let Some(clicked) = focused
+                    .iter()
+                    .find(|id| Some(*id) != before.as_ref())
+                    .or_else(|| focused.first())
+                    .cloned()
+                else {
+                    return Task::none();
+                };
+                let alone = if focused.len() > 1 {
+                    operation::focus(clicked.clone())
+                } else {
+                    Task::none()
+                };
+                Task::batch([self.on_editor(Msg::Focused(clicked)), alone])
+            }
             Msg::Focused(id) => {
+                // The filter of a list just closed by the same click.
+                let apps_open = e.macro_part.as_ref().is_some_and(|m| m.apps.is_some());
+                if id == Id::new(super::APP_FILTER_ID) && !apps_open {
+                    return Task::none();
+                }
                 if id != Id::new(TAGS_ID) {
                     e.tag_list.clear();
                 }
@@ -518,19 +685,57 @@ impl Flair {
         let Some(e) = self.editor.as_deref_mut() else {
             return Task::none();
         };
-        e.focus = None;
-        iced::advanced::widget::operate(iced::advanced::widget::operation::focusable::find_focused())
-            .map(|id| Message::Editor(Msg::Focused(id)))
+        let before = e.focus.take();
+        // A click outside a popup closes it; it comes after what the click
+        // did (a line picked, a toggle), and goes on to what is under it.
+        let keep = e.pointer_in;
+        let mut apps_closed = false;
+        if keep != Some(Popup::Icons) {
+            e.icons = None;
+        }
+        if keep != Some(Popup::Tags) {
+            e.tag_list.clear();
+        }
+        if keep != Some(Popup::Placeholders) {
+            e.picker = None;
+        }
+        if let Some(part) = e.macro_part.as_deref_mut() {
+            part.listening = super::Listening::Off;
+            if keep != Some(Popup::Completion) {
+                part.completion = None;
+            }
+            if keep != Some(Popup::Apps) {
+                apps_closed = part.apps.take().is_some();
+            }
+        }
+        if apps_closed {
+            self.update_icon_handles();
+        }
+        iced::advanced::widget::operate(all_focused())
+            .map(move |focused| Message::Editor(Msg::Clicked(focused, before.clone())))
     }
 
     /// Keys of the window while the editor is open. The text field handles
     /// its own (typing, formatting, undo); these are the others.
-    pub(in crate::ui) fn editor_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+    pub(in crate::ui) fn editor_key(
+        &mut self,
+        key: &Key,
+        physical: iced::keyboard::key::Physical,
+        modifiers: Modifiers,
+    ) -> Task<Message> {
         let i18n = std::sync::Arc::clone(&self.i18n);
         let Some(e) = self.editor.as_deref_mut() else {
             return Task::none();
         };
         let emptied = std::mem::take(&mut e.tag_emptied);
+        if e.is_macro()
+            && let Some(task) = self.macro_editor_key(key, physical, modifiers)
+        {
+            return task;
+        }
+        let Some(e) = self.editor.as_deref_mut() else {
+            return Task::none();
+        };
         if e.picker.is_some() {
             let names = self.snippet_names();
             let items = self
@@ -578,7 +783,15 @@ impl Flair {
         };
         match key.as_ref() {
             Key::Named(Named::Escape) => self.editor_escape(),
+            Key::Named(Named::Enter) if modifiers.control() && e.is_macro() => self.save_macro(),
             Key::Named(Named::Enter) if modifiers.control() => self.save_snippet(),
+            // In the code, `Tab` indents (the field does it); `Ctrl+Tab`
+            // goes to the next field.
+            Key::Named(Named::Tab)
+                if e.is_macro() && e.has_focus(TEXT_ID) && !modifiers.control() =>
+            {
+                Task::none()
+            }
             Key::Named(Named::Enter) if e.icons.is_some() => {
                 let choices = e.icon_choices(&i18n);
                 let index = e.icons.as_ref().map_or(0, |g| g.selected);
@@ -645,10 +858,70 @@ impl Flair {
         }
     }
 
+    /// The keys of the macro editor before the shared ones: listening,
+    /// the shortcut field, the completion, the application list, then its
+    /// own shortcuts. Letters are logical keys.
+    fn macro_editor_key(
+        &mut self,
+        key: &Key,
+        physical: iced::keyboard::key::Physical,
+        modifiers: Modifiers,
+    ) -> Option<Task<Message>> {
+        if let Some(task) = self.listened_key(key, physical, modifiers) {
+            return Some(task);
+        }
+        let e = self.editor.as_deref()?;
+        if e.has_focus(HOTKEY_ID)
+            && let Some(task) = self.hotkey_field_key(key, physical, modifiers)
+        {
+            return Some(task);
+        }
+        if let Some(task) = self.completion_key(key, modifiers) {
+            return Some(task);
+        }
+        if let Some(task) = self.apps_key(key, modifiers) {
+            return Some(task);
+        }
+        let e = self.editor.as_deref()?;
+        let in_code = e.has_focus(TEXT_ID);
+        if !modifiers.control() {
+            return None;
+        }
+        let letter = match key.as_ref() {
+            Key::Character(c) => c.to_lowercase(),
+            _ => String::new(),
+        };
+        match key.as_ref() {
+            Key::Named(Named::Enter) if modifiers.shift() => Some(self.try_macro()),
+            Key::Named(Named::Space) if in_code && !modifiers.shift() => {
+                Some(self.open_completion())
+            }
+            Key::Character(_) if modifiers.shift() => match letter.as_str() {
+                "k" if in_code => Some(self.start_listening()),
+                "l" if in_code => Some(self.open_apps()),
+                "o" => Some(self.toggle_console()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// `Escape` or `←`: closes what is open, then leaves; with changes, a
     /// second time is needed.
     fn editor_escape(&mut self) -> Task<Message> {
         let message = self.i18n.t("snippet-editor-escape-again");
+        let Some(e) = self.editor.as_deref_mut() else {
+            return Task::none();
+        };
+        if let Some(part) = e.macro_part.as_deref_mut() {
+            let open = part.completion.take().is_some()
+                || part.apps.take().is_some()
+                || std::mem::take(&mut part.listening) != super::Listening::Off;
+            if open {
+                self.update_icon_handles();
+                return self.focus_field(TEXT_ID);
+            }
+        }
         let Some(e) = self.editor.as_deref_mut() else {
             return Task::none();
         };
@@ -679,7 +952,12 @@ impl Flair {
         };
         let candidate = e.candidate();
         let editing = e.original.is_some();
-        let outcome = {
+        // Checked before the store of the snippets is held: the search holds
+        // the one of the macros first.
+        let keyword = self.keyword_of_macro(&candidate);
+        let outcome = if let Err(invalid) = keyword {
+            Err(invalid)
+        } else {
             let Some(mut store) = self.snippets.store() else {
                 return Task::none();
             };
@@ -731,7 +1009,7 @@ impl Flair {
 
     /// Back to the list the editor came from, `select` (a row id) selected,
     /// or the row that was.
-    fn close_editor(&mut self, select: Option<String>) -> Task<Message> {
+    pub(super) fn close_editor(&mut self, select: Option<String>) -> Task<Message> {
         let Some(e) = self.editor.take() else {
             return Task::none();
         };
@@ -763,4 +1041,33 @@ impl Flair {
         self.selected = index;
         self.ensure_visible()
     }
+}
+
+/// The ids of all the widgets that think they have the focus, in the order
+/// of the window (Iced's `find_focused` gives the last one only).
+fn all_focused() -> impl iced::advanced::widget::Operation<Vec<Id>> {
+    use iced::Rectangle;
+    use iced::advanced::widget::operation::{Focusable, Operation, Outcome};
+
+    struct AllFocused(Vec<Id>);
+
+    impl Operation<Vec<Id>> for AllFocused {
+        fn focusable(&mut self, id: Option<&Id>, _bounds: Rectangle, state: &mut dyn Focusable) {
+            if state.is_focused()
+                && let Some(id) = id
+            {
+                self.0.push(id.clone());
+            }
+        }
+
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Vec<Id>>)) {
+            operate(self);
+        }
+
+        fn finish(&self) -> Outcome<Vec<Id>> {
+            Outcome::Some(self.0.clone())
+        }
+    }
+
+    AllFocused(Vec::new())
 }

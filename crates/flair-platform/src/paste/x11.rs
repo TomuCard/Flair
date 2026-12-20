@@ -14,8 +14,11 @@ use crate::hotkey::x11::keycode_for;
 
 /// Terminals where `Ctrl+V` is not "paste" but `Ctrl+Shift+V` is. Parts of
 /// `WM_CLASS`, in lowercase.
-const TERMINALS: [&str; 16] = [
+const TERMINALS: [&str; 18] = [
     "gnome-terminal",
+    // Application ids on Wayland (GNOME extension).
+    "org.gnome.terminal",
+    "org.gnome.console",
     "kgx",
     "ptyxis",
     "konsole",
@@ -42,12 +45,6 @@ const KEYSYM_RIGHT: u32 = 0xff53;
 const KEYSYM_BACKSPACE: u32 = 0xff08;
 const KEYSYM_CONTROL: u32 = 0xffe3;
 const KEYSYM_SHIFT: u32 = 0xffe1;
-/// Shift, Control, Meta, Alt, Super, Hyper (left and right; not Caps Lock),
-/// and AltGr.
-const MODIFIERS: [u32; 13] = [
-    0xffe1, 0xffe2, 0xffe3, 0xffe4, 0xffe7, 0xffe8, 0xffe9, 0xffea, 0xffeb, 0xffec, 0xffed, 0xffee,
-    0xfe03,
-];
 
 struct X {
     conn: RustConnection,
@@ -154,6 +151,18 @@ impl X {
     }
 }
 
+/// `names`: those of `WM_CLASS`, in lowercase.
+pub fn keys_for(names: &[String]) -> super::PasteKeys {
+    let joined: String = names.iter().map(|n| format!("{n}\0")).collect();
+    if is_one_of(&joined, &TERMINALS) {
+        super::PasteKeys::CtrlShiftV
+    } else if is_one_of(&joined, &NO_PASTE) {
+        super::PasteKeys::TypeInstead
+    } else {
+        super::PasteKeys::CtrlV
+    }
+}
+
 /// `class`: the two names of `WM_CLASS`, each ended by a NUL.
 fn is_one_of(class: &str, names: &[&str]) -> bool {
     class
@@ -227,14 +236,7 @@ fn type_paste(x: &X, shift: bool, keys: Keys) -> Option<()> {
             .map(drop)
     };
     // The modifiers still held (the `Ctrl` of `Ctrl+Enter`) are released.
-    let held = conn.query_keymap().ok()?.reply().ok()?.keys;
-    for keysym in MODIFIERS {
-        if let Some(code) = keycode_for(conn, keysym)
-            && held[usize::from(code / 8)] & (1 << (code % 8)) != 0
-        {
-            press(code, false)?;
-        }
-    }
+    crate::input::imp::release_held(conn, x.root)?;
     let tap = |code: u8, times: usize| {
         for _ in 0..times {
             press(code, true)?;

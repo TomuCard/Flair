@@ -3,6 +3,9 @@
 //! Settings shows it under Keyboard › Custom Shortcuts, and it keeps working
 //! while Flair is not running (`--toggle` starts it).
 //!
+//! The macros' shortcuts are custom shortcuts too, one per macro
+//! (`flair-macro-<id>`), running `flair --macro <id>`.
+//!
 //! When GNOME already uses the key (`Alt+Space` opens the window menu by
 //! default), nothing is changed: the caller gets `DesktopConflict` and frees
 //! the key with `free_conflict` only once the user agrees.
@@ -17,6 +20,9 @@ const MEDIA_KEYS: &str = "org.gnome.settings-daemon.plugins.media-keys";
 const CUSTOM: &str = "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding";
 /// Flair's custom shortcut (the same path as the manual instructions).
 const FLAIR_PATH: &str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/flair/";
+/// The custom shortcuts of the macros: this, the macro's id, `/`.
+const MACRO_PATH: &str =
+    "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/flair-macro-";
 /// Schemas holding GNOME's own shortcuts.
 const SCHEMAS: &[&str] = &[
     "org.gnome.desktop.wm.keybindings",
@@ -106,30 +112,100 @@ pub fn accelerator(hotkey: &Hotkey) -> String {
 }
 
 pub fn register(hotkey: &Hotkey) -> Result<Registration, HotkeyError> {
-    let accel = accelerator(hotkey);
-    let command = toggle_command();
-    // Already bound as wanted (every start after the first): no scan.
-    if custom_get("binding").is_some_and(|b| same_accel(&b, &accel))
-        && custom_get("command").as_deref() == Some(command.as_str())
-        && flair_listed()
-    {
-        return Ok(Registration);
+    bind(FLAIR_PATH, "Flair", hotkey, &command(&["--toggle"]))?;
+    Ok(Registration)
+}
+
+/// The custom shortcut of a macro: `flair --macro <id>`, named after it.
+pub fn register_macro(id: &str, hotkey: &Hotkey, name: &str) -> Result<(), HotkeyError> {
+    let id = clean_id(id);
+    let path = format!("{MACRO_PATH}{id}/");
+    bind(
+        &path,
+        &format!("Flair – {name}"),
+        hotkey,
+        &command(&["--macro", &id]),
+    )
+}
+
+/// Removes the custom shortcuts of the macros not in `kept` (ids).
+pub fn keep_macros(kept: &[String]) {
+    let paths = custom_paths();
+    let gone: Vec<&String> = paths
+        .iter()
+        .filter(|p| {
+            p.strip_prefix(MACRO_PATH)
+                .and_then(|rest| rest.strip_suffix('/'))
+                .is_some_and(|id| !kept.iter().any(|k| clean_id(k) == id))
+        })
+        .collect();
+    if gone.is_empty() {
+        return;
     }
-    if let Some(conflict) = find_conflict(&accel) {
+    for path in &gone {
+        reset(path);
+    }
+    let left: Vec<String> = paths
+        .iter()
+        .filter(|p| !gone.contains(p))
+        .map(|p| quote(p))
+        .collect();
+    match set(
+        MEDIA_KEYS,
+        "custom-keybindings",
+        &format!("[{}]", left.join(", ")),
+    ) {
+        Ok(()) => tracing::info!(count = gone.len(), "GNOME macro shortcuts removed"),
+        Err(e) => tracing::warn!("cannot remove GNOME macro shortcuts: {e}"),
+    }
+}
+
+/// Whether GNOME leaves `hotkey` to the macro `id` (its own shortcut aside).
+pub fn check_macro(id: &str, hotkey: &Hotkey) -> Result<(), HotkeyError> {
+    let path = format!("{MACRO_PATH}{}/", clean_id(id));
+    match find_conflict(&accelerator(hotkey), &path) {
+        Some(conflict) => Err(HotkeyError::DesktopConflict {
+            hotkey: hotkey.to_string(),
+            owner: conflict.label,
+        }),
+        None => Ok(()),
+    }
+}
+
+/// An id usable in a settings path and a command line.
+fn clean_id(id: &str) -> String {
+    id.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect()
+}
+
+/// Writes the custom shortcut at `path`, unless GNOME uses the key.
+fn bind(path: &str, name: &str, hotkey: &Hotkey, command: &str) -> Result<(), HotkeyError> {
+    let accel = accelerator(hotkey);
+    // Already bound as wanted (every start after the first): no scan.
+    if custom_get(path, "binding").is_some_and(|b| same_accel(&b, &accel))
+        && custom_get(path, "command").as_deref() == Some(command)
+        && custom_get(path, "name").as_deref() == Some(name)
+        && custom_paths().iter().any(|p| p == path)
+    {
+        return Ok(());
+    }
+    if let Some(conflict) = find_conflict(&accel, path) {
         return Err(HotkeyError::DesktopConflict {
             hotkey: hotkey.to_string(),
             owner: conflict.label,
         });
     }
-    write_binding(&accel, &command).map_err(|e| HotkeyError::Failed(hotkey.to_string(), e))?;
-    tracing::info!(%accel, "GNOME custom shortcut written");
-    Ok(Registration)
+    write_binding(path, name, &accel, command)
+        .map_err(|e| HotkeyError::Failed(hotkey.to_string(), e))?;
+    tracing::info!("GNOME custom shortcut written");
+    Ok(())
 }
 
 /// Removes `hotkey` from the GNOME shortcut using it (after the user agreed).
 pub fn free_conflict(hotkey: &Hotkey) -> Result<(), String> {
     let accel = accelerator(hotkey);
-    let Some(conflict) = find_conflict(&accel) else {
+    let Some(conflict) = find_conflict(&accel, FLAIR_PATH) else {
         return Ok(());
     };
     let value = match conflict.value {
@@ -154,15 +230,12 @@ pub fn remove() {
     if !paths.iter().any(|p| p == FLAIR_PATH) {
         return;
     }
+    reset(FLAIR_PATH);
     let kept: Vec<String> = paths
         .iter()
         .filter(|p| *p != FLAIR_PATH)
         .map(|p| quote(p))
         .collect();
-    let schema = format!("{CUSTOM}:{FLAIR_PATH}");
-    for key in ["name", "command", "binding"] {
-        let _ = gsettings(&["reset", &schema, key]);
-    }
     if let Err(e) = set(
         MEDIA_KEYS,
         "custom-keybindings",
@@ -174,14 +247,22 @@ pub fn remove() {
     }
 }
 
-fn write_binding(accel: &str, command: &str) -> Result<(), String> {
-    let schema = format!("{CUSTOM}:{FLAIR_PATH}");
-    set(&schema, "name", &quote("Flair"))?;
+/// Forgets the settings of the custom shortcut at `path`.
+fn reset(path: &str) {
+    let schema = format!("{CUSTOM}:{path}");
+    for key in ["name", "command", "binding"] {
+        let _ = gsettings(&["reset", &schema, key]);
+    }
+}
+
+fn write_binding(path: &str, name: &str, accel: &str, command: &str) -> Result<(), String> {
+    let schema = format!("{CUSTOM}:{path}");
+    set(&schema, "name", &quote(name))?;
     set(&schema, "command", &quote(command))?;
     set(&schema, "binding", &quote(accel))?;
     let mut paths = custom_paths();
-    if !paths.iter().any(|p| p == FLAIR_PATH) {
-        paths.push(FLAIR_PATH.to_owned());
+    if !paths.iter().any(|p| p == path) {
+        paths.push(path.to_owned());
         let list: Vec<String> = paths.iter().map(|p| quote(p)).collect();
         set(
             MEDIA_KEYS,
@@ -192,19 +273,23 @@ fn write_binding(accel: &str, command: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `<path to flair> --toggle`, quoted for GNOME (it splits like a shell).
-fn toggle_command() -> String {
+/// `<path to flair> <args>`, quoted for GNOME (it splits like a shell).
+fn command(args: &[&str]) -> String {
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "flair".into());
-    if exe
+    let exe = if exe
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c))
     {
-        format!("{exe} --toggle")
+        exe
     } else {
-        format!("'{}' --toggle", exe.replace('\'', r"'\''"))
-    }
+        format!("'{}'", exe.replace('\'', r"'\''"))
+    };
+    std::iter::once(exe)
+        .chain(args.iter().map(|a| (*a).to_owned()))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[derive(Debug, PartialEq)]
@@ -222,8 +307,9 @@ struct Conflict {
     label: String,
 }
 
-/// The GNOME shortcut (built-in or another custom one) using `accel`.
-fn find_conflict(accel: &str) -> Option<Conflict> {
+/// The GNOME shortcut (built-in or another custom one than `own`) using
+/// `accel`.
+fn find_conflict(accel: &str, own: &str) -> Option<Conflict> {
     for schema in SCHEMAS {
         let Some(listing) = gsettings(&["list-recursively", schema]) else {
             continue;
@@ -257,7 +343,7 @@ fn find_conflict(accel: &str) -> Option<Conflict> {
             }
         }
     }
-    for path in custom_paths().into_iter().filter(|p| p != FLAIR_PATH) {
+    for path in custom_paths().into_iter().filter(|p| p != own) {
         let schema = format!("{CUSTOM}:{path}");
         let binding = gsettings(&["get", &schema, "binding"]).map(|v| parse_value(&v));
         if let Some(Value::Single(b)) = binding
@@ -280,10 +366,6 @@ fn find_conflict(accel: &str) -> Option<Conflict> {
     None
 }
 
-fn flair_listed() -> bool {
-    custom_paths().iter().any(|p| p == FLAIR_PATH)
-}
-
 fn custom_paths() -> Vec<String> {
     match gsettings(&["get", MEDIA_KEYS, "custom-keybindings"]).map(|v| parse_value(&v)) {
         Some(Value::List(paths)) => paths,
@@ -291,8 +373,8 @@ fn custom_paths() -> Vec<String> {
     }
 }
 
-fn custom_get(key: &str) -> Option<String> {
-    let schema = format!("{CUSTOM}:{FLAIR_PATH}");
+fn custom_get(path: &str, key: &str) -> Option<String> {
+    let schema = format!("{CUSTOM}:{path}");
     match parse_value(&gsettings(&["get", &schema, key])?) {
         Value::Single(s) if !s.is_empty() => Some(s),
         _ => None,

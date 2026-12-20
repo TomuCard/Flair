@@ -314,7 +314,11 @@ pub fn startup_guard(exe: &Path, files: &Files) -> Guard {
                 );
                 let _ = fs::remove_file(&files.health);
                 let _ = previous; // now holds the failed version
-                if flair_platform::process::spawn_detached(exe, &[]).is_ok() {
+                // At the start of the session, the window stays hidden: the
+                // previous version tells it with a notification.
+                let background = std::env::args().any(|a| a == "--background");
+                let flags: &[&str] = if background { &["--background"] } else { &[] };
+                if flair_platform::process::spawn_detached(exe, flags).is_ok() {
                     return Guard::RolledBack;
                 }
             }

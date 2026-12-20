@@ -15,6 +15,7 @@ enum Group {
     List,
     Favorites,
     Snippets,
+    Macros,
     Prefixes,
 }
 
@@ -25,6 +26,7 @@ impl Group {
             Self::List => "keys-group-list",
             Self::Favorites => "keys-group-favorites",
             Self::Snippets => "keys-group-snippets",
+            Self::Macros => "keys-group-macros",
             Self::Prefixes => "keys-group-prefixes",
         }
     }
@@ -62,6 +64,21 @@ const SHORTCUTS: &[(&str, Group)] = &[
     ("snippet-link", Group::Snippets),
     ("snippet-clear", Group::Snippets),
     ("snippet-undo", Group::Snippets),
+    ("macro-run", Group::Macros),
+    ("macro-edit", Group::Macros),
+    ("macro-duplicate", Group::Macros),
+    ("macro-delete", Group::Macros),
+    ("macro-pin", Group::Macros),
+    ("macro-stop", Group::Macros),
+    ("macro-complete", Group::Macros),
+    ("macro-record", Group::Macros),
+    ("macro-app", Group::Macros),
+    ("macro-comment", Group::Macros),
+    ("macro-problem", Group::Macros),
+    ("macro-try", Group::Macros),
+    ("macro-console", Group::Macros),
+    ("macro-save", Group::Macros),
+    ("macro-guide", Group::Macros),
     ("prefix-command", Group::Prefixes),
     ("prefix-calc", Group::Prefixes),
     ("prefix-web", Group::Prefixes),
@@ -74,6 +91,7 @@ const SHORTCUTS: &[(&str, Group)] = &[
 fn keys(id: &str, cx: &Context<'_>) -> Option<String> {
     match id {
         "show" => Some(cx.config.hotkey.clone()),
+        "macro-stop" => Some(cx.config.macros.stop_key.clone()),
         "prefix-engines" => {
             let keywords: Vec<&str> = cx.config.web.iter().map(|e| e.keyword.as_str()).collect();
             (!keywords.is_empty()).then(|| keywords.join(" · "))

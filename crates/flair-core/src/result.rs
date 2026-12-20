@@ -12,6 +12,7 @@ pub enum ProviderKind {
     System,
     Command,
     Snippet,
+    Macro,
 }
 
 impl ProviderKind {
@@ -21,7 +22,7 @@ impl ProviderKind {
         match self {
             Self::Calculator => 3.0,
             Self::App => 2.0,
-            Self::Snippet => 1.5,
+            Self::Snippet | Self::Macro => 1.5,
             Self::Command | Self::System => 1.0,
             Self::File => 0.5,
             Self::Web => 0.0,
@@ -63,7 +64,7 @@ pub enum BuiltinIcon {
     LogOut,
     Trash,
     Keyboard,
-    /// The icon chosen for a snippet.
+    /// The icon chosen for a snippet or a macro.
     Snippet(crate::snippets::SnippetIcon),
 }
 
@@ -144,6 +145,11 @@ pub enum Action {
         id: String,
         mode: SnippetMode,
     },
+    /// Runs a macro. Carries its id: the script is read and checked when it
+    /// runs.
+    Macro {
+        id: String,
+    },
 }
 
 impl Action {
@@ -161,6 +167,7 @@ impl Action {
             } => "action-copy",
             Self::Snippet { .. } => "action-paste",
             Self::SystemCommand(_) | Self::Internal { .. } => "action-run",
+            Self::Macro { .. } => "action-play",
         }
     }
 }

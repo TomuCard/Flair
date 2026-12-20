@@ -22,8 +22,12 @@ use crate::i18n::Lang;
 pub enum ConfigIssue {
     #[error("cannot read the configuration file: {0}")]
     Io(String),
-    #[error("syntax error in the configuration: {0}")]
-    Syntax(String),
+    #[error("syntax error in the configuration{}: {message}", line.map(|l| format!(", line {l}")).unwrap_or_default())]
+    Syntax {
+        /// From 1, when known.
+        line: Option<usize>,
+        message: String,
+    },
     #[error("invalid value for `{key}`: {error}")]
     InvalidValue { key: String, error: ValueError },
     #[error("unknown setting `{0}` (ignored)")]
@@ -43,7 +47,7 @@ impl LoadOutcome {
     pub fn is_syntax_error(&self) -> bool {
         self.issues
             .iter()
-            .any(|i| matches!(i, ConfigIssue::Syntax(_) | ConfigIssue::Io(_)))
+            .any(|i| matches!(i, ConfigIssue::Syntax { .. } | ConfigIssue::Io(_)))
     }
 }
 
@@ -56,7 +60,13 @@ pub fn parse_config(text: &str) -> LoadOutcome {
         Err(e) => {
             return LoadOutcome {
                 config: Config::default(),
-                issues: vec![ConfigIssue::Syntax(e.message().to_owned())],
+                issues: vec![ConfigIssue::Syntax {
+                    line: e
+                        .span()
+                        .and_then(|span| text.get(..span.start))
+                        .map(|before| before.matches('\n').count() + 1),
+                    message: e.message().to_owned(),
+                }],
             };
         }
     };
@@ -84,7 +94,10 @@ pub fn parse_config(text: &str) -> LoadOutcome {
     match toml::Value::Table(table).try_into::<Config>() {
         Ok(config) => LoadOutcome { config, issues },
         Err(e) => {
-            issues.push(ConfigIssue::Syntax(e.message().to_owned()));
+            issues.push(ConfigIssue::Syntax {
+                line: None,
+                message: e.message().to_owned(),
+            });
             LoadOutcome {
                 config: Config::default(),
                 issues,

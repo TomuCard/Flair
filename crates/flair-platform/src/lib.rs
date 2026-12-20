@@ -14,16 +14,23 @@ mod dbus;
 pub mod dialog;
 pub mod expansion;
 pub mod file_icon;
+pub mod focus;
 pub mod fs;
+#[cfg(target_os = "linux")]
+pub mod gnome_shell;
 pub mod hotkey;
 pub mod image;
+pub mod input;
 pub mod install;
 pub mod ipc;
 pub mod memory;
 pub mod mmap;
+pub mod notify;
 pub mod open;
 pub mod paste;
 pub mod paths;
+#[cfg(target_os = "linux")]
+mod portal;
 pub mod power;
 pub mod priority;
 pub mod process;

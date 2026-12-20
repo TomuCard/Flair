@@ -29,6 +29,11 @@ pub enum Kind {
     BoldMarker,
     Placeholder,
     BoldPlaceholder,
+    /// Macro scripts: keywords and `${…}` in accent, Flair's functions in
+    /// semibold, comments muted.
+    Keyword,
+    Function,
+    Comment,
 }
 
 /// Spans of each line, byte ranges within the line.
@@ -89,6 +94,37 @@ pub fn spans(text: &str) -> Lines {
     lines
 }
 
+/// The spans of each line of a macro script (`lexer`): tokens may span
+/// lines (comments, strings), split here.
+pub fn code_spans(text: &str) -> Lines {
+    use flair_core::macros::lexer::{self, Kind as Token};
+    let mut lines: Lines = vec![Vec::new(); text.split('\n').count()];
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    for token in lexer::tokens(text) {
+        let kind = match token.kind {
+            Token::Keyword | Token::Interpolation => Kind::Keyword,
+            Token::Function => Kind::Function,
+            Token::Comment => Kind::Comment,
+            _ => continue,
+        };
+        let first = starts.partition_point(|&s| s <= token.range.start) - 1;
+        for (line, &start) in starts.iter().enumerate().skip(first) {
+            if start >= token.range.end && line > first {
+                break;
+            }
+            let end = starts.get(line + 1).map_or(text.len(), |next| next - 1);
+            let from = token.range.start.max(start) - start;
+            let to = token.range.end.min(end) - start;
+            if from < to {
+                lines[line].push((from..to, kind));
+            }
+        }
+    }
+    lines
+}
+
 /// What the text widget compares to know the highlighting changed.
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -115,6 +151,8 @@ pub enum Highlight {
     MutedBold(Color),
     Accent(Color),
     AccentBold(Color),
+    /// A function of Flair in a macro script.
+    CodeBold,
 }
 
 pub struct Highlighter {
@@ -160,6 +198,9 @@ impl IcedHighlighter for Highlighter {
                     Kind::BoldMarker => Highlight::MutedBold(muted),
                     Kind::Placeholder => Highlight::Accent(accent),
                     Kind::BoldPlaceholder => Highlight::AccentBold(accent),
+                    Kind::Keyword => Highlight::Accent(accent),
+                    Kind::Function => Highlight::CodeBold,
+                    Kind::Comment => Highlight::Muted(muted),
                 };
                 (range.clone(), highlight)
             })
@@ -178,6 +219,11 @@ const INTER_SEMIBOLD: Font = Font {
     ..INTER
 };
 
+const MONO_SEMIBOLD: Font = Font {
+    weight: iced::font::Weight::Semibold,
+    ..Font::with_name("JetBrains Mono")
+};
+
 pub fn format(highlight: &Highlight, _theme: &iced::Theme) -> highlighter::Format<Font> {
     match highlight {
         Highlight::Muted(color) | Highlight::Accent(color) => highlighter::Format {
@@ -191,6 +237,10 @@ pub fn format(highlight: &Highlight, _theme: &iced::Theme) -> highlighter::Forma
         Highlight::MutedBold(color) | Highlight::AccentBold(color) => highlighter::Format {
             color: Some(*color),
             font: Some(INTER_SEMIBOLD),
+        },
+        Highlight::CodeBold => highlighter::Format {
+            color: None,
+            font: Some(MONO_SEMIBOLD),
         },
     }
 }
@@ -239,5 +289,26 @@ mod tests {
         );
         // Plain text: nothing to draw differently.
         assert_eq!(spans("2 * 3 * 4"), vec![Vec::new()]);
+    }
+
+    #[test]
+    fn scripts_by_line() {
+        assert_eq!(
+            code_spans("let a = 1; /* x\ny */ key(`${a}`);"),
+            vec![
+                vec![(0..3, Kind::Keyword), (11..15, Kind::Comment)],
+                vec![
+                    (0..4, Kind::Comment),
+                    (5..8, Kind::Function),
+                    (10..12, Kind::Keyword),
+                    (13..14, Kind::Keyword)
+                ],
+            ]
+        );
+        assert_eq!(code_spans(""), vec![Vec::new()]);
+        assert_eq!(
+            code_spans("\n// é"),
+            vec![vec![], vec![(0..5, Kind::Comment)]]
+        );
     }
 }

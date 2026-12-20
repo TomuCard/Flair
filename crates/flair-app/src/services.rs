@@ -8,6 +8,7 @@ use flair_core::settings::config::TrayIconStyle;
 use flair_core::settings::{Config, Hotkey};
 use flair_core::theme::{Tokens, builtin};
 use flair_platform::hotkey::{self, HotkeyError, Registration};
+use flair_platform::notify::{self, Notifier};
 use flair_platform::tray::{self, Tray};
 
 use crate::assets;
@@ -18,6 +19,7 @@ pub struct Services {
     /// Kept alive only: dropping the registration unregisters the shortcut.
     _hotkey: Option<Registration>,
     pub hotkey_error: Option<HotkeyError>,
+    pub notifier: Box<dyn Notifier>,
 }
 
 impl Services {
@@ -27,6 +29,7 @@ impl Services {
             tray: None,
             _hotkey: None,
             hotkey_error: None,
+            notifier: Box::new(notify::Silent),
         }
     }
 
@@ -57,6 +60,7 @@ impl Services {
             tray,
             _hotkey: hotkey,
             hotkey_error,
+            notifier: notify::system(Arc::new(on_notification)),
         }
     }
 }
@@ -84,6 +88,16 @@ impl Services {
             }
             Err(e) => tracing::warn!(hotkey = text, "shortcut kept unchanged: {e}"),
         }
+    }
+}
+
+/// Called from the thread of the notifications.
+fn on_notification(event: notify::Event) {
+    match event {
+        // Only counted: the interface is not woken up.
+        notify::Event::Sent(_) => crate::stats::count_notification(),
+        notify::Event::Unsent(n) => external::send(External::NoticeUnsent(n)),
+        notify::Event::Clicked(n) => external::send(External::NoticeClicked(n)),
     }
 }
 

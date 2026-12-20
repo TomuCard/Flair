@@ -10,16 +10,14 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput,
-    VIRTUAL_KEY, VK_BACK, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL,
-    VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_V,
+    VIRTUAL_KEY, VK_BACK, VK_LCONTROL, VK_LEFT, VK_RIGHT, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
 };
 
 use super::{Keys, PasteError, Target, Window};
+use crate::input::imp::{key_input as key, release_held, send};
 
 /// The desktop and the taskbar (the foreground window after a click on the
 /// tray icon): nothing to paste into.
@@ -70,7 +68,7 @@ pub fn target() -> Option<Target> {
 /// Whether the process has a higher integrity level than Flair. A process
 /// whose token cannot be read is one Flair has no rights on: counted as
 /// higher.
-fn is_more_privileged(pid: u32) -> bool {
+pub(crate) fn is_more_privileged(pid: u32) -> bool {
     // SAFETY: pseudo handle, always valid, never closed.
     let Some(own) = integrity(unsafe { GetCurrentProcess() }) else {
         return false;
@@ -129,58 +127,11 @@ pub fn is_focused(window: &Window) -> bool {
     foreground().is_some_and(|(hwnd, pid)| hwnd.0 as usize == window.id && pid == window.pid)
 }
 
-fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
-    let mut flags = KEYBD_EVENT_FLAGS(0);
-    if [VK_LEFT, VK_RIGHT, VK_RCONTROL, VK_RMENU, VK_LWIN, VK_RWIN].contains(&vk) {
-        flags |= KEYEVENTF_EXTENDEDKEY;
-    }
-    if up {
-        flags |= KEYEVENTF_KEYUP;
-    }
-    // SAFETY: plain value arguments.
-    let scan = unsafe { MapVirtualKeyW(u32::from(vk.0), MAPVK_VK_TO_VSC) };
-    INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: vk,
-                wScan: scan as u16,
-                dwFlags: flags,
-                time: 0,
-                dwExtraInfo: 0,
-            },
-        },
-    }
-}
-
 pub fn send_paste(_window: &Window, keys: Keys) -> Result<(), PasteError> {
-    // SAFETY: plain value argument.
-    let held = |vk: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(vk.0)) } < 0;
     let mut inputs = Vec::new();
+    // The modifiers still held (the `Ctrl` of `Ctrl+Enter`) are released.
+    release_held(&mut inputs);
     let mut press = |vk: VIRTUAL_KEY, up: bool| inputs.push(key(vk, up));
-    // The modifiers still held are released: Shift first (with Ctrl, it
-    // could change the keyboard layout), then Alt and Windows under Ctrl
-    // (released alone, they would open a menu), then Ctrl.
-    for vk in [VK_LSHIFT, VK_RSHIFT] {
-        if held(vk) {
-            press(vk, true);
-        }
-    }
-    let menus = [VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN];
-    if menus.iter().any(|vk| held(*vk)) {
-        press(VK_LCONTROL, false);
-        for vk in menus {
-            if held(vk) {
-                press(vk, true);
-            }
-        }
-        press(VK_LCONTROL, true);
-    } else if held(VK_LCONTROL) {
-        press(VK_LCONTROL, true);
-    }
-    if held(VK_RCONTROL) {
-        press(VK_RCONTROL, true);
-    }
     let mut tap = |vk: VIRTUAL_KEY, times: usize| {
         for _ in 0..times {
             press(vk, false);
@@ -201,11 +152,5 @@ pub fn send_paste(_window: &Window, keys: Keys) -> Result<(), PasteError> {
     };
     tap(VK_LEFT, keys.left_presses);
     tap(VK_RIGHT, keys.right_after());
-    // SAFETY: initialized keyboard inputs, with the size of one of them.
-    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
-    if sent as usize == inputs.len() {
-        Ok(())
-    } else {
-        Err(PasteError::Keys)
-    }
+    send(&inputs).map_err(|_| PasteError::Keys)
 }

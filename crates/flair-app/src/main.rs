@@ -36,6 +36,7 @@ use flair_core::settings::{self, Config};
 use flair_core::update::{Decision, Manifest, decide};
 use flair_platform::console;
 use flair_platform::ipc::{self, Command};
+use flair_platform::notify;
 use flair_platform::paths::Paths;
 use flair_platform::renderer::{self, Renderer};
 
@@ -57,6 +58,11 @@ struct Cli {
     /// desktop shortcut on Wayland).
     #[arg(long, conflicts_with_all = ["show", "stats", "quit"])]
     toggle: bool,
+
+    /// Play a macro in the active window, as its shortcut does (GNOME custom
+    /// shortcuts on Wayland). Starts Flair in the background if needed.
+    #[arg(long = "macro", value_name = "ID", conflicts_with_all = ["show", "toggle", "stats", "quit"])]
+    macro_id: Option<String>,
 
     /// Print resource statistics of the running instance.
     #[arg(long, conflicts_with_all = ["show", "quit"])]
@@ -93,6 +99,10 @@ struct Cli {
     /// Show the uninstallation screen.
     #[arg(long)]
     uninstall: bool,
+
+    /// Internal: click on a notification (`flair:notice/<n>`).
+    #[arg(long, hide = true, value_name = "URI")]
+    notice: Option<String>,
 
     /// Internal: started by the previous version after an update.
     #[arg(long, hide = true)]
@@ -163,6 +173,15 @@ fn main() -> ExitCode {
         return lexicon_check::run(&args[2..], paths.as_ref());
     }
 
+    // Windows runs `flair --notice "<address>"` for any `flair:` address, from
+    // any web page: a quote in it must not add other options.
+    if args.get(1).map(String::as_str) == Some("--notice")
+        && (args.len() != 3 || notify::parse_uri(&args[2]).is_none())
+    {
+        eprintln!("flair: not a notification");
+        return ExitCode::FAILURE;
+    }
+
     let cli = Cli::parse();
     let Some(paths) = paths else {
         eprintln!("flair: cannot locate the user directories");
@@ -200,8 +219,12 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
         Command::Quit
     } else if cli.toggle {
         Command::Toggle
+    } else if let Some(id) = &cli.macro_id {
+        Command::Macro(id.clone())
     } else if cli.uninstall {
         Command::Uninstall
+    } else if let Some(n) = cli.notice.as_deref().and_then(notify::parse_uri) {
+        Command::Notice(n)
     } else if let Some(file) = &cli.file {
         Command::Open(file.display().to_string())
     } else if cli.background {
@@ -246,6 +269,9 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
     });
 
     let _log_guard = logging::init(&paths.log_dir(), config.log_level.as_str());
+    flair_platform::input::set_data_dir(paths.data_dir.clone());
+    #[cfg(target_os = "linux")]
+    flair_platform::gnome_shell::set_version(build_info::VERSION);
     stats::mark_started(started);
     tracing::info!(
         version = build_info::VERSION,
@@ -273,15 +299,27 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
                 Command::Quit => reply_ok(External::Quit),
                 Command::Uninstall => reply_ok(External::Uninstall),
                 Command::Reload => reply_ok(External::Reload),
+                Command::Notice(n) => reply_ok(External::NoticeClicked(n)),
                 Command::Open(path) => reply_ok(External::Open(PathBuf::from(path))),
+                Command::Macro(id) => reply_ok(External::MacroHotkey(id)),
             })
             .context("cannot start the IPC thread")?;
     }
+    // Started by a macro's shortcut: it plays once Flair is up.
+    if let Some(id) = cli.macro_id.clone()
+        && !dev
+    {
+        external::send(External::MacroHotkey(id));
+    }
     sync_autostart(&config);
+    flair_platform::install::identify_process();
+    if !dev {
+        refresh_registrations(paths);
+    }
 
     let lang = Lang::resolve(config.ui_language);
     let i18n = Arc::new(I18n::new(lang));
-    themes::reload(&paths.themes_dir());
+    let broken_files = ui::broken_files(paths);
     themes::set_system_dark(flair_platform::theme::system_dark());
     if !dev {
         // Hot reload of the configuration, themes and language files.
@@ -298,9 +336,8 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
     // One-off messages for this start.
     let mut messages = Vec::new();
     let files = updater::Files::new(&paths.data_dir);
-    if let Some(rolled) = updater::take_rollback_notice(&files) {
-        messages.push(i18n.t_args("update-rolled-back", &[("version", &rolled.to)]));
-    } else if cli.after_update {
+    let rolled_back = updater::take_rollback_notice(&files);
+    if rolled_back.is_none() && cli.after_update {
         messages.push(i18n.t_args("update-done", &[("version", build_info::VERSION)]));
     }
     if cli.after_install {
@@ -334,14 +371,16 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
             awaiting_results: false,
             ready: false,
         },
-        start_visible: dev || !cli.background || cli.after_update,
+        start_visible: dev || !(cli.background || cli.macro_id.is_some()) || cli.after_update,
         wayland_hint: !dev && first_wayland_start(paths),
         config_path: paths.config_file(),
         paths: paths.clone(),
         initial,
         messages,
+        rolled_back,
         config,
         issues: loaded.issues,
+        broken_files,
         i18n,
         tokens,
         provider,
@@ -590,6 +629,30 @@ fn sync_autostart(config: &Config) {
     }
     if let Err(e) = flair_platform::autostart::set(config.autostart, &exe) {
         tracing::warn!("cannot update launch at startup: {e}");
+    }
+}
+
+/// After an update: shortcut, protocol and other registrations, written again
+/// in the background.
+fn refresh_registrations(paths: &Paths) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let marker = paths.data_dir.join("registered-version");
+    let spawned = std::thread::Builder::new()
+        .name("registrations".into())
+        .spawn(move || {
+            let version = build_info::VERSION;
+            let build = format!("{version} {}", build_info::COMMIT);
+            let svg = assets::LOGO_SVG.replace("currentColor", assets::APP_ICON_COLOR);
+            if let Err(error) =
+                flair_platform::install::refresh(&exe, version, &build, &svg, &marker)
+            {
+                tracing::warn!(%error, "registrations not refreshed");
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "cannot refresh the registrations");
     }
 }
 

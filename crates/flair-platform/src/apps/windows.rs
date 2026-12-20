@@ -102,10 +102,10 @@ const DOCUMENT_EXTENSIONS: &[&str] = &[
 ];
 
 /// COM initialized for the current thread while alive.
-struct Com(bool);
+pub(crate) struct Com(bool);
 
 impl Com {
-    fn init() -> Self {
+    pub(crate) fn init() -> Self {
         // SAFETY: plain COM initialization of the current thread; balanced by
         // `CoUninitialize` in `drop` when it succeeded.
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
@@ -217,7 +217,7 @@ fn display_name(path: &Path) -> Option<String> {
 }
 
 /// Target of a shortcut (empty for "advertised" installer shortcuts).
-fn shortcut_target(path: &Path) -> Option<PathBuf> {
+pub(crate) fn shortcut_target(path: &Path) -> Option<PathBuf> {
     let wide_path = wide(path.as_os_str());
     // SAFETY: COM is initialized on this thread (`Com`); the interfaces are
     // released when dropped; the buffers outlive the calls.

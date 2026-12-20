@@ -1,0 +1,8 @@
+{
+  "uuid": "flair@tomucard.github.io",
+  "name": "Flair",
+  "description": "Windows for the macros of Flair: the active window, bringing a window to the front, the stop key. Answers Flair alone, and only while a macro runs. Installed by Flair.",
+  "shell-version": ["46", "47", "48", "49", "50"],
+  "url": "https://github.com/TomuCard/Flair",
+  "version-name": "@VERSION@"
+}
