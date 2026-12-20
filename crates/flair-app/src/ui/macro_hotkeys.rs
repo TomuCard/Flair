@@ -24,7 +24,9 @@ pub struct MacroHotkeys {
     pub(super) set: HotkeySet,
     /// What was asked for each macro, registered or not.
     pub(super) asked: HashMap<String, Hotkey>,
-    /// Refused by the system (not on Wayland, where none is registered yet).
+    /// The name each was registered with (Wayland shows it).
+    names: HashMap<String, String>,
+    /// Refused by the system.
     refused: HashMap<String, HotkeyError>,
 }
 
@@ -41,36 +43,39 @@ impl MacroHotkeys {
 
     /// Registers what changed: `wanted` is every macro with a shortcut.
     /// Answers the macros newly refused.
-    fn sync(&mut self, wanted: &[(String, Hotkey)]) -> Vec<(String, HotkeyError)> {
+    fn sync(&mut self, wanted: &[(String, Hotkey, String)]) -> Vec<(String, HotkeyError)> {
         let gone: Vec<String> = self
             .asked
             .keys()
-            .filter(|id| !wanted.iter().any(|(w, _)| w == *id))
+            .filter(|id| !wanted.iter().any(|(w, ..)| w == *id))
             .cloned()
             .collect();
         for id in gone {
             self.set.remove(&id);
             self.asked.remove(&id);
+            self.names.remove(&id);
             self.refused.remove(&id);
         }
         let mut refused = Vec::new();
-        for (id, hotkey) in wanted {
-            if self.asked.get(id) == Some(hotkey) {
+        for (id, hotkey, name) in wanted {
+            if self.asked.get(id) == Some(hotkey) && self.names.get(id) == Some(name) {
                 continue;
             }
             self.set.remove(id);
             self.asked.insert(id.clone(), hotkey.clone());
+            self.names.insert(id.clone(), name.clone());
             let pressed = id.clone();
             let added = self.set.add(
                 id,
                 hotkey,
+                name,
                 Arc::new(move || external::send(External::MacroHotkey(pressed.clone()))),
             );
             match added {
                 Ok(()) => {
                     self.refused.remove(id);
                 }
-                // Wayland: the macros' shortcuts come with milestone 4.
+                // A Wayland desktop without the portal nor GNOME.
                 Err(HotkeyError::Unsupported) => {
                     self.refused.remove(id);
                 }
@@ -81,18 +86,18 @@ impl MacroHotkeys {
                 }
             }
         }
+        self.set.commit();
         refused
     }
 
     /// Whether the system gives `hotkey` to the macro `id`: kept when it
-    /// already has it, else asked for a moment. Wayland says yes (its
-    /// shortcuts come later).
+    /// already has it, else asked for a moment (GNOME's shortcuts read on
+    /// Wayland; the portal's desktop asks the user itself).
     pub(in crate::ui) fn probe(&self, id: &str, hotkey: &Hotkey) -> Result<(), HotkeyError> {
         if self.registered(id) == Some(hotkey) {
             return Ok(());
         }
-        let mut set = HotkeySet::new();
-        match set.add("probe", hotkey, Arc::new(|| {})) {
+        match HotkeySet::check(id, hotkey) {
             Ok(()) | Err(HotkeyError::Unsupported) => Ok(()),
             Err(e) => Err(e),
         }
@@ -148,7 +153,7 @@ impl Flair {
     }
 
     /// Every macro with a shortcut; the file is read only if it holds one.
-    fn wanted_macro_hotkeys(&self) -> Vec<(String, Hotkey)> {
+    fn wanted_macro_hotkeys(&self) -> Vec<(String, Hotkey, String)> {
         let Some(mut store) = self.macros.store() else {
             return Vec::new();
         };
@@ -160,8 +165,8 @@ impl Flair {
         store
             .items()
             .iter()
-            .filter_map(|m| Some((m.id.clone(), m.hotkey.clone()?)))
-            .filter(|(_, h)| Some(h) != flair.as_ref())
+            .filter_map(|m| Some((m.id.clone(), m.hotkey.clone()?, m.name.clone())))
+            .filter(|(_, h, _)| Some(h) != flair.as_ref())
             .collect()
     }
 

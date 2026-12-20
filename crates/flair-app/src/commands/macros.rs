@@ -10,6 +10,9 @@ use super::{Context, Row, info, row};
 
 /// `> macros` and what follows.
 pub fn rows(rest: &str, cx: &Context<'_>) -> Vec<Row> {
+    if cx.words.is_argument(rest, "allow") {
+        return vec![allow(cx)];
+    }
     let Some(macros) = cx.macros else {
         return Vec::new();
     };
@@ -56,4 +59,46 @@ pub fn rows(rest: &str, cx: &Context<'_>) -> Vec<Row> {
             completion: completion.clone(),
         })
         .collect()
+}
+
+/// `> macros autoriser`: Wayland asks again for the keyboard; elsewhere a
+/// line says there is nothing to allow.
+fn allow(cx: &Context<'_>) -> Row {
+    let item = if flair_platform::input::uses_portal() {
+        row(
+            "macro:allow",
+            cx.t("macro-allow"),
+            Some(cx.t("macro-allow-desc")),
+            BuiltinIcon::Snippet(SnippetIcon::Zap),
+        )
+    } else {
+        info(cx.t("macro-allow-nothing"), None)
+    };
+    Row {
+        item,
+        completion: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::with;
+    use flair_core::i18n::Lang;
+
+    #[test]
+    fn allow_asks_again_on_wayland_only() {
+        for (text, lang) in [("macros autoriser", Lang::Fr), ("macros allow", Lang::En)] {
+            with(&["fr", "en"], lang, |cx| {
+                let rows = super::rows(text.trim_start_matches("macros "), cx);
+                assert_eq!(rows.len(), 1, "{text}");
+                let item = &rows[0].item;
+                if flair_platform::input::uses_portal() {
+                    assert_eq!(item.id, "cmd:macro:allow");
+                } else {
+                    assert_eq!(item.title, cx.t("macro-allow-nothing"));
+                    assert!(item.actions.is_empty());
+                }
+            });
+        }
+    }
 }

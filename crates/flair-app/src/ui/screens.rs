@@ -386,6 +386,10 @@ impl Flair {
             "notifications:test" => self.test_notice(),
             "snippet:new" => self.new_snippet(),
             "macro:new" => self.new_macro(),
+            "macro:allow" => {
+                flair_platform::input::allow();
+                self.say(self.i18n.t("macro-allowed"))
+            }
             "export" => self.set_screen(Some(Screen::Export)),
             "export:all" => self.pick_export(false),
             "export:settings" => self.pick_export(true),

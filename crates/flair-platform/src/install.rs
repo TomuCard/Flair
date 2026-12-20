@@ -217,10 +217,13 @@ pub fn refresh(
 #[cfg(windows)]
 pub(crate) const APP_USER_MODEL_ID: &str = "Flair";
 
-/// Gives the process Flair's identity. Before any window.
+/// Gives the process Flair's identity. Before any window, and on Linux
+/// before any portal call (its systemd scope names it for the portals).
 pub fn identify_process() {
     #[cfg(windows)]
     imp::identify_process();
+    #[cfg(target_os = "linux")]
+    crate::portal::enter_app_scope();
 }
 
 /// The Start menu shortcut carries Flair's identity.
@@ -235,6 +238,7 @@ pub fn uninstall(exe: &Path, data_dirs: &[PathBuf]) -> io::Result<()> {
     crate::autostart::set(false, exe)?;
     imp::unregister()?;
     crate::hotkey::forget_desktop_shortcut();
+    crate::hotkey::forget_macro_shortcuts();
     for dir in data_dirs {
         match fs::remove_dir_all(dir) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => {

@@ -854,7 +854,9 @@ uninstall = ["désinstaller"]
 [arguments]
 test = ["test", "essai"]
 expansion = ["expansion"]
-new = ["nouveau", "nouvelle", "nouvel", "créer", "ajouter un"]
+new = ["nouveau", "nouvelle", "nouvel", "créer", "ajouter un", "ajouter une"]
+# `> macros autoriser`: Wayland asks again for the keyboard.
+allow = ["autoriser"]
 # Shown after `> macro` (feminine); `new` accepts it too.
 new_feminine = ["nouvelle"]
 on = ["oui", "activer", "activé", "vrai"]

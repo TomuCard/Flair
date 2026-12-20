@@ -11,6 +11,8 @@ pub mod clipboard;
 pub mod console;
 #[cfg(target_os = "linux")]
 mod dbus;
+#[cfg(target_os = "linux")]
+mod portal;
 pub mod dialog;
 pub mod expansion;
 pub mod file_icon;

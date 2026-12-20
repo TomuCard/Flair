@@ -86,3 +86,6 @@ tokio = { workspace = true, features = ["sync", "time"] }
 x11rb = { workspace = true, features = ["record", "xtest"] }
 # Characters of the X11 key symbols (already in the build through winit).
 xkeysym = "0.2.1"
+
+[dev-dependencies]
+tracing-subscriber.workspace = true

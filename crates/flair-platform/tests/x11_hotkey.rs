@@ -107,6 +107,7 @@ fn a_set_tells_its_shortcuts_apart() {
         set.add(
             id,
             &Hotkey::parse(text).expect("valid"),
+            id,
             Arc::new(move || {
                 let _ = tx.send(id);
             }),

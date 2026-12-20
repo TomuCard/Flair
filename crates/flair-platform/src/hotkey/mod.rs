@@ -5,8 +5,9 @@
 //!   `global-hotkey`'s X11 backend wakes up every 50 ms to poll, which breaks
 //!   the "no wake-up when hidden" requirement.
 //! - Wayland: the XDG GlobalShortcuts portal when the desktop has it; on
-//!   GNOME without it (46, 47), a GNOME custom shortcut running
-//!   `flair --toggle`; elsewhere, the user binds one by hand.
+//!   GNOME without it (46, 47), GNOME custom shortcuts running
+//!   `flair --toggle` and `flair --macro <id>`; elsewhere, the user binds
+//!   Flair's by hand, and the macros have none.
 
 use std::sync::Arc;
 
@@ -56,12 +57,19 @@ enum Inner {
 }
 
 /// Several shortcuts registered together (the macros'), each with an id.
-/// Windows and X11 only: on Wayland, `add` answers `Unsupported`.
+///
+/// On Wayland they go to the GlobalShortcuts portal, all at once in
+/// `commit`, or to GNOME custom shortcuts running `flair --macro <id>`
+/// (their press reaches the running instance by IPC, not `on_press`).
 pub struct HotkeySet {
     #[cfg(windows)]
     inner: Vec<(String, windows::Registration)>,
     #[cfg(target_os = "linux")]
     inner: x11::Set,
+    /// Wayland: what the portal or GNOME has, `(id, shortcut, description,
+    /// callback)`.
+    #[cfg(target_os = "linux")]
+    wayland: Vec<(String, Hotkey, String, Callback)>,
     ids: Vec<String>,
 }
 
@@ -78,27 +86,44 @@ impl HotkeySet {
             inner: Vec::new(),
             #[cfg(target_os = "linux")]
             inner: x11::Set::new(),
+            #[cfg(target_os = "linux")]
+            wayland: Vec::new(),
             ids: Vec::new(),
         }
     }
 
     /// Registers `hotkey` under `id` (an id already there is replaced).
+    /// `description` names it in the desktop's settings (Wayland).
     pub fn add(
         &mut self,
         id: &str,
         hotkey: &Hotkey,
+        description: &str,
         on_press: Callback,
     ) -> Result<(), HotkeyError> {
         self.remove(id);
         #[cfg(target_os = "linux")]
         {
             if is_wayland() {
-                return Err(HotkeyError::Unsupported);
+                if !portal::available() {
+                    if !gnome::available() {
+                        return Err(HotkeyError::Unsupported);
+                    }
+                    gnome::register_macro(id, hotkey, description)?;
+                }
+                self.wayland.push((
+                    id.to_owned(),
+                    hotkey.clone(),
+                    description.to_owned(),
+                    on_press,
+                ));
+            } else {
+                self.inner.add(id, hotkey, on_press)?;
             }
-            self.inner.add(id, hotkey, on_press)?;
         }
         #[cfg(windows)]
         {
+            let _ = description;
             let registration = windows::register(hotkey, on_press)?;
             self.inner.push((id.to_owned(), registration));
         }
@@ -112,9 +137,47 @@ impl HotkeySet {
         }
         self.ids.retain(|i| i != id);
         #[cfg(target_os = "linux")]
-        self.inner.remove(id);
+        {
+            self.inner.remove(id);
+            self.wayland.retain(|(i, ..)| i != id);
+        }
         #[cfg(windows)]
         self.inner.retain(|(i, _)| i != id);
+    }
+
+    /// After the changes: Wayland binds the list in one portal session, or
+    /// drops the GNOME shortcuts of the macros no longer there.
+    pub fn commit(&mut self) {
+        #[cfg(target_os = "linux")]
+        if is_wayland() {
+            if portal::available() {
+                portal::set_macros(self.wayland.clone());
+                // Shortcuts from a GNOME before the portal would play twice.
+                if gnome::available() {
+                    gnome::keep_macros(&[]);
+                }
+            } else if gnome::available() {
+                gnome::keep_macros(&self.ids);
+            }
+        }
+    }
+
+    /// Whether the system would give `hotkey` to `id`, without keeping it.
+    pub fn check(id: &str, hotkey: &Hotkey) -> Result<(), HotkeyError> {
+        #[cfg(target_os = "linux")]
+        if is_wayland() {
+            // The portal's desktop asks the user, who may choose another key.
+            if portal::available() {
+                return Ok(());
+            }
+            if gnome::available() {
+                return gnome::check_macro(id, hotkey);
+            }
+            return Err(HotkeyError::Unsupported);
+        }
+        let _ = id;
+        let mut set = Self::new();
+        set.add("probe", hotkey, "", Arc::new(|| {}))
     }
 
     /// Ids registered.
@@ -161,11 +224,20 @@ pub fn free_desktop_conflict(hotkey: &Hotkey) -> Result<(), String> {
     }
 }
 
-/// Removes the desktop shortcut Flair created, if any (uninstallation).
+/// Removes the desktop shortcut Flair created, if any (uninstallation, or
+/// the portal is now there).
 pub fn forget_desktop_shortcut() {
     #[cfg(target_os = "linux")]
     if gnome::available() {
         gnome::remove();
+    }
+}
+
+/// Removes the desktop shortcuts of the macros (uninstallation).
+pub fn forget_macro_shortcuts() {
+    #[cfg(target_os = "linux")]
+    if gnome::available() {
+        gnome::keep_macros(&[]);
     }
 }
 

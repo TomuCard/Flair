@@ -17,10 +17,10 @@ const MODIFIERS: [u32; 13] = [
     0xffe1, 0xffe2, 0xffe3, 0xffe4, 0xffe7, 0xffe8, 0xffe9, 0xffea, 0xffeb, 0xffec, 0xffed, 0xffee,
     0xfe03,
 ];
-const SHIFT_L: u32 = 0xffe1;
-const CONTROL_L: u32 = 0xffe3;
-const ALT_L: u32 = 0xffe9;
-const SUPER_L: u32 = 0xffeb;
+pub(super) const SHIFT_L: u32 = 0xffe1;
+pub(super) const CONTROL_L: u32 = 0xffe3;
+pub(super) const ALT_L: u32 = 0xffe9;
+pub(super) const SUPER_L: u32 = 0xffeb;
 const ALT_GR: u32 = 0xfe03;
 
 /// Key codes of the letters and digits on a US keyboard (evdev): where the
@@ -130,6 +130,65 @@ impl Mapping {
         None
     }
 
+    fn code(&self, keysym: u32) -> Result<Keycode, InputError> {
+        self.find(keysym, &[0, 1])
+            .map(|(c, _)| c)
+            .ok_or(InputError::NoSuchKey)
+    }
+
+    /// The modifiers and the key of a combination, in this layout: a sign
+    /// printed above another one adds Shift; a letter the layout lacks
+    /// (Cyrillic…) is taken where a US keyboard has it.
+    fn combo_codes(&self, combo: &KeyCombo) -> Result<(Vec<Keycode>, Option<Keycode>), InputError> {
+        let mut shift = combo.shift;
+        let key = match combo.key {
+            None => None,
+            Some(key) => {
+                let sym = keysym(key);
+                let code = match (self.find(sym, &[0, 1]), key) {
+                    (Some((code, column)), _) => {
+                        shift |= column == 1
+                            && !matches!(key, Key::Char(c) if c.is_ascii_alphanumeric());
+                        code
+                    }
+                    (None, Key::Char(c)) => LATIN
+                        .iter()
+                        .find(|(l, _)| *l == c)
+                        .map(|(_, code)| *code)
+                        .ok_or(InputError::NoSuchKey)?,
+                    (None, _) => return Err(InputError::NoSuchKey),
+                };
+                Some(code)
+            }
+        };
+        let mut modifiers = Vec::new();
+        for (on, sym) in [
+            (combo.ctrl, CONTROL_L),
+            (combo.alt, ALT_L),
+            (shift, SHIFT_L),
+            (combo.super_key, SUPER_L),
+        ] {
+            if on {
+                modifiers.push(self.code(sym)?);
+            }
+        }
+        Ok((modifiers, key))
+    }
+
+    /// The key typing `keysym` and the modifiers of its level (Shift,
+    /// AltGr); `None` when the layout lacks it.
+    fn char_codes(&self, keysym: u32) -> Option<(Keycode, Vec<Keycode>)> {
+        let (code, column) = self.find(keysym, &[0, 1, 4, 5])?;
+        let mut modifiers = Vec::new();
+        if column % 2 == 1 {
+            modifiers.push(self.code(SHIFT_L).ok()?);
+        }
+        if column >= 4 {
+            modifiers.push(self.code(ALT_GR).ok()?);
+        }
+        Some((code, modifiers))
+    }
+
     /// Key codes with no symbol at all, to borrow, the highest first.
     fn spares(&self) -> Vec<Keycode> {
         self.symbols
@@ -142,7 +201,7 @@ impl Mapping {
     }
 }
 
-fn keysym(key: Key) -> u32 {
+pub(super) fn keysym(key: Key) -> u32 {
     match key {
         // Latin-1 characters are their own symbol.
         Key::Char(c) => u32::from(c),
@@ -173,6 +232,28 @@ fn keysym(key: Key) -> u32 {
             Named::MediaPrevious => 0x1008_ff16,
             Named::MediaStop => 0x1008_ff15,
         },
+    }
+}
+
+/// The current layout, read through XWayland (which follows the
+/// compositor's): what the portal can type.
+pub(super) struct Layout(Mapping);
+
+impl Layout {
+    pub(super) fn read() -> Option<Self> {
+        let (conn, _) = RustConnection::connect(None).ok()?;
+        Mapping::read(&conn).map(Self)
+    }
+
+    /// The modifiers and the key of a combination (X key codes).
+    pub(super) fn combo(&self, combo: &KeyCombo) -> Result<(Vec<Keycode>, Option<Keycode>), InputError> {
+        self.0.combo_codes(combo)
+    }
+
+    /// The key typing `keysym` and the modifiers of its level (X key
+    /// codes); `None` when the layout lacks it.
+    pub(super) fn char(&self, keysym: u32) -> Option<(Keycode, Vec<Keycode>)> {
+        self.0.char_codes(keysym)
     }
 }
 
@@ -245,53 +326,13 @@ impl Keyboard {
             .ok_or(InputError::Refused)
     }
 
-    fn code(&self, keysym: u32) -> Result<Keycode, InputError> {
-        self.mapping
-            .find(keysym, &[0, 1])
-            .map(|(c, _)| c)
-            .ok_or(InputError::NoSuchKey)
-    }
-
     pub fn release_held_modifiers(&mut self) -> Result<(), InputError> {
         release_held(&self.conn, self.root).ok_or(InputError::Refused)?;
         self.sync()
     }
 
     pub fn combo(&mut self, combo: &KeyCombo) -> Result<(), InputError> {
-        let mut shift = combo.shift;
-        let key = match combo.key {
-            None => None,
-            Some(key) => {
-                let sym = keysym(key);
-                let found = self.mapping.find(sym, &[0, 1]);
-                let code = match (found, key) {
-                    (Some((code, column)), _) => {
-                        // A sign printed above another one.
-                        shift |= column == 1
-                            && !matches!(key, Key::Char(c) if c.is_ascii_alphanumeric());
-                        code
-                    }
-                    (None, Key::Char(c)) => LATIN
-                        .iter()
-                        .find(|(l, _)| *l == c)
-                        .map(|(_, code)| *code)
-                        .ok_or(InputError::NoSuchKey)?,
-                    (None, _) => return Err(InputError::NoSuchKey),
-                };
-                Some(code)
-            }
-        };
-        let mut modifiers = Vec::new();
-        for (on, sym) in [
-            (combo.ctrl, CONTROL_L),
-            (combo.alt, ALT_L),
-            (shift, SHIFT_L),
-            (combo.super_key, SUPER_L),
-        ] {
-            if on {
-                modifiers.push(self.code(sym)?);
-            }
-        }
+        let (modifiers, key) = self.mapping.combo_codes(combo)?;
         for m in &modifiers {
             self.press(*m, true)?;
         }
@@ -310,17 +351,10 @@ impl Keyboard {
         if sym == 0 {
             return Err(InputError::NoSuchKey);
         }
-        let (code, column) = match self.mapping.find(sym, &[0, 1, 4, 5]) {
+        let (code, modifiers) = match self.mapping.char_codes(sym) {
             Some(found) => found,
-            None => (self.borrow(sym)?, 0),
+            None => (self.borrow(sym)?, Vec::new()),
         };
-        let mut modifiers = Vec::new();
-        if column % 2 == 1 {
-            modifiers.push(self.code(SHIFT_L)?);
-        }
-        if column >= 4 {
-            modifiers.push(self.code(ALT_GR)?);
-        }
         for m in &modifiers {
             self.press(*m, true)?;
         }

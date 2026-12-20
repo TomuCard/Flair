@@ -44,6 +44,9 @@ const FOCUS_WAIT: Duration = Duration::from_secs(2);
 /// X11 tells the observer our own keys a moment after they are sent.
 #[cfg(target_os = "linux")]
 const OWN_KEYS_DELAY: Duration = Duration::from_millis(20);
+/// After pasting characters the keyboard cannot type, before the clipboard
+/// is put back (the application reads it when the paste arrives).
+const MISSING_PASTE_SETTLE: Duration = Duration::from_millis(250);
 
 /// The id of a trial from the editor: its script is the draft.
 pub const TRIAL_ID: &str = "trial";
@@ -311,6 +314,22 @@ impl Flair {
                 body: Some(message.clone()),
                 target: target(None),
             }),
+            Outcome::Failed {
+                error: RunError::Host(HostError::KeysNotAllowed),
+                ..
+            } => {
+                let command = format!(
+                    "> {} {}",
+                    self.words.shown("macros").unwrap_or("macros"),
+                    self.words.argument_shown("allow").unwrap_or("allow")
+                );
+                Some(Notice {
+                    kind: NoticeKind::KeyboardNotAllowed,
+                    title: self.i18n.t("macro-keys-not-allowed"),
+                    body: Some(self.i18n.t("macro-keys-not-allowed-desc")),
+                    target: Some(NoticeTarget::Query(command)),
+                })
+            }
             Outcome::Failed { error, line, .. } => Some(Notice {
                 kind: NoticeKind::MacroFailed,
                 title: stopped_at(*line),
@@ -335,6 +354,7 @@ impl Flair {
         match error {
             RunError::Host(e) => match e {
                 HostError::KeysUnavailable => t("macro-err-keys-unavailable"),
+                HostError::KeysNotAllowed => t("macro-err-keys-not-allowed"),
                 HostError::Elevated => t("macro-err-elevated"),
                 HostError::FlairActive => t("macro-err-flair-active"),
                 HostError::KeysRefused => t("macro-err-keys-refused"),
@@ -428,6 +448,7 @@ fn log_outcome(id: &str, outcome: &Outcome, took: Duration) {
             let kind = match error {
                 RunError::Host(e) => match e {
                     HostError::KeysUnavailable => "keys unavailable",
+                    HostError::KeysNotAllowed => "keys not allowed",
                     HostError::Elevated => "elevated window",
                     HostError::FlairActive => "flair active",
                     HostError::KeysRefused => "keys refused",
@@ -467,7 +488,8 @@ impl SystemHost {
     /// Keys go to the active window: not Flair, not one running as
     /// administrator.
     fn guard(&self) -> Result<(), HostError> {
-        if !flair_platform::input::can_send_keys() {
+        // Wayland: opening the portal's session tells why it cannot.
+        if !flair_platform::input::uses_portal() && !flair_platform::input::can_send_keys() {
             return Err(HostError::KeysUnavailable);
         }
         match focus::active() {
@@ -477,12 +499,9 @@ impl SystemHost {
         }
     }
 
-    /// Runs `send` with the keyboard, the observation of the keywords
-    /// suspended (a text typed by a macro must not expand a snippet).
-    fn with_keyboard(
-        &self,
-        send: impl FnOnce(&mut Keyboard) -> Result<(), InputError>,
-    ) -> Result<(), HostError> {
+    /// The keyboard, opened at the first key (Wayland: the portal's session,
+    /// maybe after the user's permission).
+    fn open_keyboard(&self) -> Result<std::sync::MutexGuard<'_, Option<Keyboard>>, HostError> {
         self.guard()?;
         let mut slot = self.keyboard.lock().map_err(|_| HostError::KeysRefused)?;
         if slot.is_none() {
@@ -490,6 +509,38 @@ impl SystemHost {
             let _ = keyboard.release_held_modifiers();
             *slot = Some(keyboard);
         }
+        Ok(slot)
+    }
+
+    /// False when `c` must be pasted instead of typed.
+    fn can_type(&self, c: char) -> Result<bool, HostError> {
+        let slot = self.open_keyboard()?;
+        Ok(slot.as_ref().is_none_or(|k| k.can_type(c)))
+    }
+
+    /// Pastes characters the keyboard cannot type, then puts the user's
+    /// clipboard back if nothing replaced it meanwhile.
+    fn paste_missing(&self, text: &str) -> Result<(), HostError> {
+        let saved = flair_platform::clipboard::text();
+        let mark = flair_platform::clipboard::write(text.to_owned(), None)
+            .ok_or(HostError::Clipboard)?;
+        self.send_paste(text)?;
+        std::thread::sleep(MISSING_PASTE_SETTLE);
+        if let Some(saved) = saved
+            && flair_platform::clipboard::mark() == Some(mark)
+        {
+            flair_platform::clipboard::write(saved, None);
+        }
+        Ok(())
+    }
+
+    /// Runs `send` with the keyboard, the observation of the keywords
+    /// suspended (a text typed by a macro must not expand a snippet).
+    fn with_keyboard(
+        &self,
+        send: impl FnOnce(&mut Keyboard) -> Result<(), InputError>,
+    ) -> Result<(), HostError> {
+        let mut slot = self.open_keyboard()?;
         let Some(keyboard) = slot.as_mut() else {
             return Err(HostError::KeysRefused);
         };
@@ -530,6 +581,7 @@ impl SystemHost {
 fn input_error(e: InputError) -> HostError {
     match e {
         InputError::Unavailable => HostError::KeysUnavailable,
+        InputError::NotAllowed => HostError::KeysNotAllowed,
         InputError::Refused => HostError::KeysRefused,
         InputError::NoSuchKey => HostError::NoSuchKey,
     }
@@ -542,7 +594,9 @@ fn stopped(stop: &Stop) -> HostError {
 impl Host for SystemHost {
     fn begin(&self) {
         // The modifiers of `Ctrl+Enter` or of a shortcut, released at once.
-        if flair_platform::input::can_send_keys()
+        // Wayland: the portal's session opens at the first key, not before.
+        if !flair_platform::input::uses_portal()
+            && flair_platform::input::can_send_keys()
             && let Ok(mut slot) = self.keyboard.lock()
             && let Ok(mut keyboard) = Keyboard::open()
         {
@@ -563,14 +617,27 @@ impl Host for SystemHost {
     }
 
     fn type_text(&self, text: &str, delay: Duration, stop: &Stop) -> Result<(), HostError> {
+        // Characters the keyboard cannot type (Wayland: missing from the
+        // layout) are pasted, together, before the next one it can.
+        let mut missing = String::new();
         for c in text.chars() {
             if stop.cause().is_some() {
                 return Err(stopped(stop));
+            }
+            if !self.can_type(c)? {
+                missing.push(c);
+                continue;
+            }
+            if !missing.is_empty() {
+                self.paste_missing(&std::mem::take(&mut missing))?;
             }
             self.with_keyboard(|k| k.char(c))?;
             if !delay.is_zero() {
                 stop.sleep(delay).map_err(HostError::Stopped)?;
             }
+        }
+        if !missing.is_empty() {
+            self.paste_missing(&missing)?;
         }
         if let Ok(mut slot) = self.keyboard.lock()
             && let Some(keyboard) = slot.as_mut()

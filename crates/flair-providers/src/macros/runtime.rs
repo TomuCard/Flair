@@ -123,8 +123,10 @@ impl Stop {
 /// What the system refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostError {
-    /// Keys cannot be simulated here (Wayland for now).
+    /// Keys cannot be simulated here (no XTEST, no portal).
     KeysUnavailable,
+    /// Wayland: the user refused the keyboard to Flair.
+    KeysNotAllowed,
     /// The active window runs as administrator: Windows drops the keys.
     Elevated,
     /// Flair's window is active.

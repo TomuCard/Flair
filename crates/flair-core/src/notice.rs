@@ -31,6 +31,8 @@ pub enum NoticeKind {
     MacroStopped,
     /// The global shortcut of a macro could not be registered.
     MacroHotkeyUnavailable,
+    /// Wayland: the user refused the keyboard to the macros.
+    KeyboardNotAllowed,
 }
 
 impl NoticeKind {

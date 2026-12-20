@@ -59,6 +59,11 @@ struct Cli {
     #[arg(long, conflicts_with_all = ["show", "stats", "quit"])]
     toggle: bool,
 
+    /// Play a macro in the active window, as its shortcut does (GNOME custom
+    /// shortcuts on Wayland). Starts Flair in the background if needed.
+    #[arg(long = "macro", value_name = "ID", conflicts_with_all = ["show", "toggle", "stats", "quit"])]
+    macro_id: Option<String>,
+
     /// Print resource statistics of the running instance.
     #[arg(long, conflicts_with_all = ["show", "quit"])]
     stats: bool,
@@ -214,6 +219,8 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
         Command::Quit
     } else if cli.toggle {
         Command::Toggle
+    } else if let Some(id) = &cli.macro_id {
+        Command::Macro(id.clone())
     } else if cli.uninstall {
         Command::Uninstall
     } else if let Some(n) = cli.notice.as_deref().and_then(notify::parse_uri) {
@@ -262,6 +269,7 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
     });
 
     let _log_guard = logging::init(&paths.log_dir(), config.log_level.as_str());
+    flair_platform::input::set_data_dir(paths.data_dir.clone());
     stats::mark_started(started);
     tracing::info!(
         version = build_info::VERSION,
@@ -291,8 +299,15 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
                 Command::Reload => reply_ok(External::Reload),
                 Command::Notice(n) => reply_ok(External::NoticeClicked(n)),
                 Command::Open(path) => reply_ok(External::Open(PathBuf::from(path))),
+                Command::Macro(id) => reply_ok(External::MacroHotkey(id)),
             })
             .context("cannot start the IPC thread")?;
+    }
+    // Started by a macro's shortcut: it plays once Flair is up.
+    if let Some(id) = cli.macro_id.clone()
+        && !dev
+    {
+        external::send(External::MacroHotkey(id));
     }
     sync_autostart(&config);
     flair_platform::install::identify_process();
@@ -354,7 +369,7 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
             awaiting_results: false,
             ready: false,
         },
-        start_visible: dev || !cli.background || cli.after_update,
+        start_visible: dev || !(cli.background || cli.macro_id.is_some()) || cli.after_update,
         wayland_hint: !dev && first_wayland_start(paths),
         config_path: paths.config_file(),
         paths: paths.clone(),

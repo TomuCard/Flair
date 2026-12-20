@@ -1,37 +1,89 @@
 //! Wayland: the XDG GlobalShortcuts portal (GNOME 48+, KDE Plasma 5.27+,
 //! Hyprland…). Applications cannot grab keys there: Flair asks the desktop to
-//! bind its shortcut (the desktop may show a confirmation and let the user
-//! choose another key), then listens to the `Activated` and `Deactivated`
+//! bind its shortcuts (the desktop may show a confirmation and let the user
+//! choose other keys), then listens to the `Activated` and `Deactivated`
 //! signals. The D-Bus task sleeps until a signal arrives.
+//!
+//! One session holds every shortcut of Flair: its own (`toggle`) and the
+//! macros' (`macro-<id>`). When the list changes, the session is closed and
+//! a new one binds the whole list (a moment later, so a burst of changes
+//! makes one session).
 
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use flair_core::settings::Hotkey;
 use futures_lite::StreamExt;
+use tokio::sync::watch;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use super::gnome::KeyRepeat;
 use super::{Callback, HotkeyError, keysym};
 
-const DESTINATION: &str = "org.freedesktop.portal.Desktop";
-const PATH: &str = "/org/freedesktop/portal/desktop";
-const INTERFACE: &str = "org.freedesktop.portal.GlobalShortcuts";
-/// Id of Flair's only shortcut.
-const SHORTCUT_ID: &str = "toggle";
-/// Application id for the portals: the name of Flair's `.desktop` file.
-const APP_ID: &str = "flair";
+use crate::portal::{DESTINATION, PATH, register_app_id, request};
 
-/// Kept while the shortcut is wanted; dropping it stops listening.
-pub struct Registration {
-    stop: Arc<AtomicBool>,
+const INTERFACE: &str = "org.freedesktop.portal.GlobalShortcuts";
+/// Id of Flair's own shortcut.
+const TOGGLE_ID: &str = "toggle";
+/// Changes this close together make one session.
+const SETTLE: Duration = Duration::from_millis(300);
+
+/// A shortcut wanted from the portal.
+#[derive(Clone)]
+struct Shortcut {
+    id: String,
+    hotkey: Hotkey,
+    description: String,
+    on_press: Callback,
 }
+
+/// The shortcuts wanted, and the generation of the list: a session ends as
+/// soon as a newer list exists.
+struct Wanted {
+    list: Mutex<Vec<Shortcut>>,
+    generation: watch::Sender<u64>,
+}
+
+fn wanted() -> &'static Wanted {
+    static WANTED: OnceLock<Wanted> = OnceLock::new();
+    WANTED.get_or_init(|| Wanted {
+        list: Mutex::new(Vec::new()),
+        generation: watch::channel(0).0,
+    })
+}
+
+/// Changes the list, then binds it again in a new session.
+fn change(edit: impl FnOnce(&mut Vec<Shortcut>)) {
+    let wanted = wanted();
+    let Ok(mut list) = wanted.list.lock() else {
+        return;
+    };
+    edit(&mut list);
+    let snapshot = list.clone();
+    drop(list);
+    let mut generation = 0;
+    wanted.generation.send_modify(|g| {
+        *g += 1;
+        generation = *g;
+    });
+    let Ok(runtime) = crate::dbus::runtime() else {
+        return;
+    };
+    let repeat = key_repeat();
+    runtime.spawn(async move {
+        if let Err(e) = session(snapshot, generation, repeat).await {
+            tracing::warn!(error = %e, "global shortcut portal");
+        }
+    });
+}
+
+/// Kept while Flair's shortcut is wanted; dropping it unbinds it.
+pub struct Registration;
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
+        change(|list| list.retain(|s| s.id != TOGGLE_ID));
     }
 }
 
@@ -55,49 +107,35 @@ pub fn trigger(hotkey: &Hotkey) -> String {
     parts.join("+")
 }
 
-/// Waits for the `Response` of a portal request: `(code, results)`.
-async fn request(
-    connection: &zbus::Connection,
-    token: &str,
-    call: impl std::future::Future<Output = zbus::Result<OwnedObjectPath>>,
-) -> zbus::Result<(u32, HashMap<String, OwnedValue>)> {
-    // The request object path is known in advance: subscribe first, so the
-    // answer cannot be missed.
-    let sender = connection
-        .unique_name()
-        .map(|n| n.trim_start_matches(':').replace('.', "_"))
-        .unwrap_or_default();
-    let path = format!("{PATH}/request/{sender}/{token}");
-    let proxy = zbus::Proxy::new(
-        connection,
-        DESTINATION,
-        path,
-        "org.freedesktop.portal.Request",
-    )
-    .await?;
-    let mut responses = proxy.receive_signal("Response").await?;
-    call.await?;
-    let message = responses
-        .next()
-        .await
-        .ok_or_else(|| zbus::Error::Failure("no portal response".into()))?;
-    message.body().deserialize()
+/// True while the list is still the one of `generation`.
+fn current(generation: u64) -> bool {
+    *wanted().generation.borrow() == generation
 }
 
-async fn bind(
-    hotkey: Hotkey,
-    description: String,
-    on_press: Callback,
+/// What woke the session up.
+enum Wake {
+    Signal(Option<zbus::Message>),
+    Deadline,
+    Replaced,
+}
+
+/// Binds `list` and calls the callbacks until a newer list replaces it.
+async fn session(
+    list: Vec<Shortcut>,
+    generation: u64,
     repeat: Option<(Duration, Duration)>,
-    stop: Arc<AtomicBool>,
 ) -> zbus::Result<()> {
+    tokio::time::sleep(SETTLE).await;
+    if !current(generation) || list.is_empty() {
+        return Ok(());
+    }
     let connection = zbus::Connection::session().await?;
     register_app_id(&connection).await;
     let portal = zbus::Proxy::new(&connection, DESTINATION, PATH, INTERFACE).await?;
     let pid = std::process::id();
 
     // 1. A session.
-    let token = format!("flair_session_{pid}");
+    let token = format!("flair_session_{pid}_{generation}");
     let mut options: HashMap<&str, Value<'_>> = HashMap::new();
     options.insert("handle_token", Value::from(token.as_str()));
     options.insert("session_handle_token", Value::from(token.as_str()));
@@ -105,21 +143,21 @@ async fn bind(
         portal.call("CreateSession", &(options,)).await
     })
     .await?;
-    let session: OwnedObjectPath = results
-        .get("session_handle")
-        .and_then(|v| v.try_clone().ok())
-        .and_then(|v| String::try_from(v).ok())
-        .and_then(|s| OwnedObjectPath::try_from(s).ok())
-        .filter(|_| code == 0)
-        .ok_or_else(|| zbus::Error::Failure(format!("session refused ({code})")))?;
+    let session = crate::portal::session_handle(code, &results)?;
 
-    // 2. The shortcut, with its preferred trigger (the desktop decides).
-    let token = format!("flair_bind_{pid}");
-    let mut shortcut: HashMap<&str, Value<'_>> = HashMap::new();
-    shortcut.insert("description", Value::from(description.as_str()));
-    let preferred = trigger(&hotkey);
-    shortcut.insert("preferred_trigger", Value::from(preferred.as_str()));
-    let shortcuts = vec![(SHORTCUT_ID, shortcut)];
+    // 2. The shortcuts, with their preferred triggers (the desktop decides).
+    let token = format!("flair_bind_{pid}_{generation}");
+    let triggers: Vec<String> = list.iter().map(|s| trigger(&s.hotkey)).collect();
+    let shortcuts: Vec<(&str, HashMap<&str, Value<'_>>)> = list
+        .iter()
+        .zip(&triggers)
+        .map(|(s, preferred)| {
+            let mut shortcut: HashMap<&str, Value<'_>> = HashMap::new();
+            shortcut.insert("description", Value::from(s.description.as_str()));
+            shortcut.insert("preferred_trigger", Value::from(preferred.as_str()));
+            (s.id.as_str(), shortcut)
+        })
+        .collect();
     let mut options: HashMap<&str, Value<'_>> = HashMap::new();
     options.insert("handle_token", Value::from(token.as_str()));
     let (code, _) = request(&connection, &token, async {
@@ -129,39 +167,55 @@ async fn bind(
     })
     .await?;
     if code != 0 {
-        return Err(zbus::Error::Failure(format!("shortcut refused ({code})")));
+        crate::portal::close_session(&connection, &session).await;
+        return Err(zbus::Error::Failure(format!("shortcuts refused ({code})")));
     }
-    tracing::info!(trigger = %preferred, "global shortcut bound through the portal");
+    // Ids only: the triggers are the user's shortcuts.
+    tracing::info!(count = list.len(), "global shortcuts bound through the portal");
 
-    // 3. Presses (`Activated`) and releases (`Deactivated`).
-    let mut presses = Presses::new(repeat);
+    // 3. Presses (`Activated`) and releases (`Deactivated`), until replaced.
+    let mut presses: HashMap<&str, Presses> = list
+        .iter()
+        .map(|s| (s.id.as_str(), Presses::new(repeat)))
+        .collect();
+    let callback = |id: &str| {
+        if let Some(s) = list.iter().find(|s| s.id == id) {
+            (s.on_press)();
+        }
+    };
     let mut signals = portal.receive_all_signals().await?;
+    let mut replaced = wanted().generation.subscribe();
     loop {
-        // A press waiting to be told from the first key repeat.
-        let next = match presses.deadline() {
-            Some(deadline) => {
-                let deadline = tokio::time::Instant::from_std(deadline);
-                match tokio::time::timeout_at(deadline, signals.next()).await {
-                    Ok(next) => next,
-                    Err(_) => {
-                        if presses.expired(Instant::now()) {
-                            on_press();
-                        }
-                        continue;
-                    }
+        let deadline = presses.values().filter_map(Presses::deadline).min();
+        let signal = async { Wake::Signal(signals.next().await) };
+        let timer = async {
+            match deadline {
+                Some(at) => {
+                    tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await;
+                    Wake::Deadline
+                }
+                None => std::future::pending().await,
+            }
+        };
+        let newer = async {
+            loop {
+                if replaced.changed().await.is_err() || *replaced.borrow() != generation {
+                    return Wake::Replaced;
                 }
             }
-            None => signals.next().await,
         };
-        let Some(message) = next else {
-            break;
+        let wake = futures_lite::future::or(newer, futures_lite::future::or(signal, timer)).await;
+        let now = Instant::now();
+        for (id, p) in &mut presses {
+            if p.expired(now) {
+                callback(id);
+            }
+        }
+        let message = match wake {
+            Wake::Replaced | Wake::Signal(None) => break,
+            Wake::Deadline => continue,
+            Wake::Signal(Some(message)) => message,
         };
-        if stop.load(Ordering::Acquire) {
-            break;
-        }
-        if presses.expired(Instant::now()) {
-            on_press();
-        }
         let header = message.header();
         let pressed = match header.member().map(|m| m.as_str()) {
             Some("Activated") => true,
@@ -175,43 +229,23 @@ async fn bind(
         else {
             continue;
         };
-        if from != session || id != SHORTCUT_ID {
+        if from != session {
             continue;
         }
+        let Some(p) = presses.get_mut(id.as_str()) else {
+            continue;
+        };
         let toggle = if pressed {
-            presses.pressed(Instant::now())
+            p.pressed(now)
         } else {
-            presses.released()
+            p.released()
         };
         if toggle {
-            on_press();
+            callback(&id);
         }
     }
+    crate::portal::close_session(&connection, &session).await;
     Ok(())
-}
-
-/// Tells the portal which application this connection belongs to.
-///
-/// Without it the portal guesses from the systemd scope, which only names the
-/// app when the desktop started Flair (session start, app grid): started from
-/// a terminal, Flair got `NotAllowed: An app id is required` and no shortcut.
-/// The id must name a `.desktop` file (`flair.desktop`, written by the
-/// installation). Must come before any other portal call on the connection;
-/// older portals lack the interface, and the scope's guess remains.
-async fn register_app_id(connection: &zbus::Connection) {
-    let options: HashMap<&str, Value<'_>> = HashMap::new();
-    if let Err(e) = connection
-        .call_method(
-            Some(DESTINATION),
-            PATH,
-            Some("org.freedesktop.host.portal.Registry"),
-            "Register",
-            &(APP_ID, options),
-        )
-        .await
-    {
-        tracing::debug!(error = %e, "portal app id not registered");
-    }
 }
 
 /// Tells real presses from key repeats.
@@ -298,49 +332,88 @@ impl Presses {
 
 /// The desktop's key repeat: GNOME's settings, or a usual one.
 fn key_repeat() -> Option<(Duration, Duration)> {
-    match super::gnome::key_repeat() {
+    static REPEAT: OnceLock<Option<(Duration, Duration)>> = OnceLock::new();
+    *REPEAT.get_or_init(|| match super::gnome::key_repeat() {
         Some(KeyRepeat::Off) => None,
         Some(KeyRepeat::On { delay, interval }) => Some((delay, interval)),
         None => Some(DEFAULT_REPEAT),
-    }
+    })
 }
 
-/// True when the desktop offers the GlobalShortcuts portal.
-async fn available() -> bool {
-    let Ok(connection) = zbus::Connection::session().await else {
-        return false;
-    };
-    let Ok(portal) = zbus::Proxy::new(&connection, DESTINATION, PATH, INTERFACE).await else {
-        return false;
-    };
-    portal.get_property::<u32>("version").await.is_ok()
+/// True when the desktop offers the GlobalShortcuts portal (asked once).
+pub fn available() -> bool {
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        crate::portal::block_on(
+            async {
+                let connection = zbus::Connection::session().await.ok()?;
+                crate::portal::version(&connection, INTERFACE).await
+            },
+            Some(Duration::from_millis(500)),
+        )
+        .flatten()
+        .is_some()
+    })
 }
 
-/// Asks the portal for the shortcut. Fails at once when there is no portal;
-/// the binding itself (maybe confirmed by the user) goes on in the background.
+/// Asks the portal for Flair's shortcut. Fails at once when there is no
+/// portal; the binding itself (maybe confirmed by the user) goes on in the
+/// background.
 pub fn register(
     hotkey: &Hotkey,
     on_press: Callback,
     description: &str,
 ) -> Result<Registration, HotkeyError> {
-    let runtime = crate::dbus::runtime().map_err(|e| HotkeyError::Failed(hotkey.to_string(), e))?;
-    let (tx, rx) = std::sync::mpsc::channel();
-    runtime.spawn(async move {
-        let _ = tx.send(available().await);
-    });
-    let present = rx.recv_timeout(Duration::from_millis(500)).unwrap_or(false);
-    if !present {
+    if !available() {
         return Err(HotkeyError::Unsupported);
     }
-    let stop = Arc::new(AtomicBool::new(false));
-    let (hotkey, description, flag) = (hotkey.clone(), description.to_owned(), Arc::clone(&stop));
-    let repeat = key_repeat();
-    runtime.spawn(async move {
-        if let Err(e) = bind(hotkey, description, on_press, repeat, flag).await {
-            tracing::warn!(error = %e, "global shortcut portal");
-        }
+    let shortcut = Shortcut {
+        id: TOGGLE_ID.to_owned(),
+        hotkey: hotkey.clone(),
+        description: description.to_owned(),
+        on_press,
+    };
+    change(|list| {
+        list.retain(|s| s.id != TOGGLE_ID);
+        list.insert(0, shortcut);
     });
-    Ok(Registration { stop })
+    Ok(Registration)
+}
+
+/// The macros' shortcuts, `(id, shortcut, description, callback)`: they
+/// replace the previous ones (Flair's own stays).
+pub fn set_macros(macros: Vec<(String, Hotkey, String, Callback)>) {
+    let unchanged = wanted().list.lock().is_ok_and(|list| {
+        let mut bound: Vec<String> = list
+            .iter()
+            .filter(|s| s.id != TOGGLE_ID)
+            .map(|s| format!("{}\u{1f}{}\u{1f}{}", s.id, s.hotkey, s.description))
+            .collect();
+        let mut asked: Vec<String> = macros
+            .iter()
+            .map(|(id, h, d, _)| format!("{}\u{1f}{h}\u{1f}{d}", macro_id(id)))
+            .collect();
+        bound.sort();
+        asked.sort();
+        bound == asked
+    });
+    if unchanged {
+        return;
+    }
+    change(move |list| {
+        list.retain(|s| s.id == TOGGLE_ID);
+        list.extend(macros.into_iter().map(|(id, hotkey, description, on_press)| Shortcut {
+            id: macro_id(&id),
+            hotkey,
+            description,
+            on_press,
+        }));
+    });
+}
+
+/// The portal id of a macro's shortcut.
+fn macro_id(id: &str) -> String {
+    format!("macro-{id}")
 }
 
 #[cfg(test)]
