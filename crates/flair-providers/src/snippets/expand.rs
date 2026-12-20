@@ -153,8 +153,7 @@ pub fn reads_clipboard(source: &str, snippet: &dyn Fn(&str) -> Option<String>) -
     found
 }
 
-/// The questions of the arguments screen, in the order of the text (at
-/// most [`flair_core::snippets::catalog::MAX_ARGUMENTS`]).
+/// The questions of the arguments screen, in the order of the text.
 pub fn arguments(source: &str, snippet: &dyn Fn(&str) -> Option<String>) -> Vec<Argument> {
     let inlined = inline(source, snippet);
     let empty = HashMap::new();
@@ -353,9 +352,6 @@ impl<'e, 'a> Eval<'e, 'a> {
             }
         };
         if !self.keys.contains(&key) {
-            if self.keys.len() >= flair_core::snippets::catalog::MAX_ARGUMENTS {
-                return None;
-            }
             self.keys.push(key.clone());
             self.questions.push(Argument {
                 key: key.clone(),

@@ -131,9 +131,6 @@ pub const MODIFIERS: &[&str] = &[
     "raw",
 ];
 
-/// Most distinct `{argument}` in a snippet (as Raycast).
-pub const MAX_ARGUMENTS: usize = 3;
-
 pub fn get(name: &str) -> Option<&'static Entry> {
     PLACEHOLDERS.iter().find(|e| e.name == name)
 }

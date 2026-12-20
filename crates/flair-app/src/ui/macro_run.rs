@@ -154,7 +154,7 @@ impl Flair {
             return self.start_macro(id, HashMap::new());
         }
         tracing::info!(%id, arguments = report.arguments.len(), "macro arguments asked");
-        self.ask_macro_arguments(id, &name, icon, &script, report.arguments)
+        self.ask_macro_arguments(id, &name, icon, report.arguments)
     }
 
     /// Hides Flair, gives the focus back and plays the macro.

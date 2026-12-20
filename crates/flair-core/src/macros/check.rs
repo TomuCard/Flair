@@ -95,7 +95,6 @@ pub enum ProblemKind {
     ArgumentName,
     ArgumentValue,
     ArgumentConflict(String),
-    TooManyArguments,
     // Warnings.
     UnknownFunction {
         name: String,
@@ -262,12 +261,6 @@ fn distinct(found: Vec<(Place, Argument)>, errors: &mut Vec<Problem>) -> Vec<Arg
         let bare = argument.default.is_none() && argument.choices.is_empty();
         let Some(known) = out.iter_mut().find(|a| a.key == argument.key) else {
             out.push(argument);
-            if out.len() == catalog::MAX_ARGUMENTS + 1 {
-                errors.push(Problem {
-                    place,
-                    kind: ProblemKind::TooManyArguments,
-                });
-            }
             continue;
         };
         if known.default.is_none() && known.choices.is_empty() {
@@ -689,10 +682,6 @@ impl Problem {
             ProblemKind::ArgumentConflict(name) => {
                 ta("macro-check-argument-conflict", &[("name", &cut(name))])
             }
-            ProblemKind::TooManyArguments => ta(
-                "macro-check-arguments",
-                &[("max", &catalog::MAX_ARGUMENTS.to_string())],
-            ),
             ProblemKind::UnknownFunction {
                 name,
                 suggestion: Some(suggestion),
@@ -763,6 +752,17 @@ mod tests {
     /// Errors and warnings of a script, as shown in French.
     fn shown(script: &str) -> (Vec<String>, Vec<String>) {
         let i18n = I18n::new(Lang::Fr);
+        let report = report(script);
+        let lines = |problems: &[Problem]| problems.iter().map(|p| p.line_message(&i18n)).collect();
+        (lines(&report.errors), lines(&report.warnings))
+    }
+
+    /// Arguments a script asks.
+    fn arguments(script: &str) -> usize {
+        report(script).arguments.len()
+    }
+
+    fn report(script: &str) -> Report {
         let hotkey = Hotkey::parse("Alt+Space").expect("valid");
         let hotkey = KeyCombo::from_hotkey(&hotkey).expect("a key");
         let cx = Context {
@@ -774,9 +774,7 @@ mod tests {
                 })
             }),
         };
-        let report = Checker::new().check(script, &cx);
-        let lines = |problems: &[Problem]| problems.iter().map(|p| p.line_message(&i18n)).collect();
-        (lines(&report.errors), lines(&report.warnings))
+        Checker::new().check(script, &cx)
     }
 
     fn error(script: &str) -> String {
@@ -1012,28 +1010,21 @@ for i in 0..3 {
                 "arg(\"a\", \"x\");\narg(\"a\", \"y\");",
                 "Ligne 2 : l'argument « a » a deux valeurs par défaut ou listes différentes",
             ),
-            (
-                "arg(\"a\"); arg(\"b\"); arg(\"c\");\narg(\"a\"); arg(\"d\");",
-                "Ligne 2 : 3 arguments au plus, ceux des snippets collés compris",
-            ),
         ] {
             assert_eq!(error(script), expected, "{script}");
         }
     }
 
     #[test]
-    fn arguments_of_pasted_snippets_count() {
+    fn arguments_of_pasted_snippets_count_without_a_limit() {
         // `client` is shared; the two unnamed ones are their own.
         assert_eq!(error("paste_snippet(\"Relance\");\narg(\"client\");"), "");
-        assert_eq!(
-            error("paste_snippet(\"Relance\");\narg(\"autre\");"),
-            "Ligne 2 : 3 arguments au plus, ceux des snippets collés compris"
-        );
+        let script = "paste_snippet(\"Relance\");\narg(\"autre\");\n\
+                      arg(\"a\"); arg(\"b\"); arg(\"c\"); arg(\"d\"); arg(\"e\");";
+        assert_eq!(error(script), "");
+        assert_eq!(arguments(script), 9);
         // Its text alone asks nothing.
-        assert_eq!(
-            error("paste(snippet(\"Relance\"));\narg(\"a\"); arg(\"b\"); arg(\"c\");"),
-            ""
-        );
+        assert_eq!(arguments("paste(snippet(\"Relance\"));\narg(\"a\");"), 1);
     }
 
     #[test]
@@ -1081,7 +1072,6 @@ for i in 0..3 {
             ProblemKind::ArgumentName,
             ProblemKind::ArgumentValue,
             ProblemKind::ArgumentConflict(name()),
-            ProblemKind::TooManyArguments,
             ProblemKind::UnknownFunction {
                 name: name(),
                 suggestion: None,

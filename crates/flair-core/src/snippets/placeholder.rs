@@ -244,8 +244,6 @@ pub enum Problem {
     UnknownModifier,
     /// `format` and `locale` together.
     FormatAndLocale,
-    /// A fourth distinct `{argument}`.
-    TooManyArguments,
 }
 
 /// Which question an `{argument}` asks: the same name shares one value;
@@ -409,7 +407,7 @@ pub fn analyze(text: &str) -> Vec<Found> {
         .into_iter()
         .map(|range| {
             let placeholder = parse(&text[range.clone()]);
-            let mut problem = match &placeholder {
+            let problem = match &placeholder {
                 None => Some(Problem::Syntax),
                 Some(p) => check(p),
             };
@@ -425,15 +423,9 @@ pub fn analyze(text: &str) -> Vec<Found> {
                     }
                 };
                 if !arguments.contains(&key) {
-                    if arguments.len() >= catalog::MAX_ARGUMENTS {
-                        problem = Some(Problem::TooManyArguments);
-                    } else {
-                        arguments.push(key.clone());
-                    }
+                    arguments.push(key.clone());
                 }
-                if problem.is_none() {
-                    argument = Some(key);
-                }
+                argument = Some(key);
             }
             Found {
                 range,
@@ -548,7 +540,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fourth_distinct_argument_is_invalid() {
+    fn arguments_have_no_limit() {
         let found =
             analyze("{argument name=a} {argument} {argument name=a} {argument} {argument name=d}");
         let keys: Vec<_> = found.iter().map(|f| f.argument.clone()).collect();
@@ -559,10 +551,10 @@ mod tests {
                 Some(ArgumentKey::Unnamed(1)),
                 Some(ArgumentKey::Named("a".into())),
                 Some(ArgumentKey::Unnamed(2)),
-                None,
+                Some(ArgumentKey::Named("d".into())),
             ]
         );
-        assert_eq!(found[4].problem, Some(Problem::TooManyArguments));
+        assert!(found.iter().all(|f| f.problem.is_none()));
     }
 
     #[test]

@@ -126,9 +126,6 @@ pub const FUNCTIONS: &[Function] = &[
     ),
 ];
 
-/// Most distinct arguments of a macro, those of the pasted snippets
-/// included.
-pub const MAX_ARGUMENTS: usize = 3;
 /// Repetitions of `key(combo, n)`.
 pub const KEY_REPEAT: std::ops::RangeInclusive<i64> = 1..=100;
 /// Milliseconds of `wait(ms)`: 10 ms to 5 minutes.

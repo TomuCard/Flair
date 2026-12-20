@@ -1,9 +1,10 @@
 //! Using a snippet: its placeholders evaluated off the interface thread,
 //! then pasted or copied (`snippet_paste`). A snippet with
 //! `{argument}` first opens the arguments screen (`PROMPT_SNIPPET.md`
-//! section 6.4): the field row shows the snippet and up to three small
-//! fields, the list below the live preview of the text, or the choices of
-//! an argument with `options`.
+//! section 6.4), laid out like the search: the header shows the snippet or
+//! the macro, the list one row per argument (its name, its field), the
+//! choices of the focused argument with `options` under it, and for a
+//! snippet the live preview of the text below the list.
 //!
 //! Privacy: values, the clipboard and the expanded text are never logged.
 
@@ -31,16 +32,42 @@ use crate::assets;
 use crate::design;
 use crate::style::Palette;
 
-/// Ids of the argument fields.
-pub const FIELD_IDS: [&str; 3] = ["snippet-arg-0", "snippet-arg-1", "snippet-arg-2"];
+/// The scrollable list of the arguments.
+const LIST_ID: &str = "snippet-args-list";
+
+/// Id of the field of an argument.
+fn field_id(index: usize) -> Id {
+    Id::from(format!("snippet-arg-{index}"))
+}
 
 #[derive(Debug, Clone)]
 pub enum ArgsMsg {
     Input(usize, String),
-    /// A choice of the list, clicked.
+    /// A choice of the focused argument, clicked.
     Pick(usize),
+    /// The row of an argument under the pointer (a click in its field
+    /// reaches only the field).
+    Hover(Option<usize>),
+    Scrolled(f32),
     /// A preview computed for a generation of the values.
     Preview(u64, String),
+}
+
+/// A row of the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Line {
+    Argument(usize),
+    /// A choice of the focused argument, under it.
+    Choice(usize),
+}
+
+impl Line {
+    fn height(self) -> f32 {
+        match self {
+            Self::Argument(_) => design::ROW_HEIGHT_SINGLE,
+            Self::Choice(_) => design::ARGS_CHOICE_HEIGHT,
+        }
+    }
 }
 
 /// Names and texts of the snippets, for `{snippet name="…"}`.
@@ -116,16 +143,20 @@ pub struct Args {
     clipboard: Option<String>,
     questions: Vec<Argument>,
     values: Vec<String>,
-    /// The field with the focus.
+    /// The argument with the focus.
     focus: usize,
-    /// Selected choice in the list of the focused argument.
-    choice: usize,
+    /// The choice of the focused argument selected with the arrows.
+    choice: Option<usize>,
+    /// The argument row under the pointer.
+    hovered: Option<usize>,
+    /// Offset of the list.
+    scroll: f32,
     /// A required argument left empty at `Enter`.
     missing: Option<usize>,
     preview: String,
     generation: u64,
     /// A macro asks them: the keys of its arguments, in the order of the
-    /// fields; the preview is the start of its script.
+    /// fields; no preview.
     for_macro: Option<Vec<MacroArgumentKey>>,
 }
 
@@ -142,7 +173,17 @@ impl std::fmt::Debug for Args {
 
 impl Args {
     pub(super) fn focused_field(&self) -> Id {
-        Id::new(FIELD_IDS[self.focus.min(FIELD_IDS.len() - 1)])
+        field_id(self.focus)
+    }
+
+    /// A snippet shows the preview of its text; a macro does not.
+    fn has_preview(&self) -> bool {
+        self.for_macro.is_none()
+    }
+
+    #[cfg(test)]
+    pub fn choice(&self) -> Option<usize> {
+        self.choice
     }
 
     #[cfg(test)]
@@ -182,6 +223,29 @@ impl Args {
         all.into_iter()
             .filter(|c| c.to_lowercase().contains(&typed))
             .collect()
+    }
+
+    /// The rows of the list: each argument, the choices of the focused one
+    /// under it.
+    fn lines(&self) -> Vec<Line> {
+        let mut lines = Vec::with_capacity(self.questions.len());
+        for i in 0..self.questions.len() {
+            lines.push(Line::Argument(i));
+            if i == self.focus {
+                lines.extend((0..self.choices().len()).map(Line::Choice));
+            }
+        }
+        lines
+    }
+
+    /// The row selected: a choice, or the focused argument.
+    fn selected(&self) -> Line {
+        self.choice.map_or(Line::Argument(self.focus), Line::Choice)
+    }
+
+    /// The last argument: `Enter` there uses the snippet or plays the macro.
+    fn on_last(&self) -> bool {
+        self.focus + 1 >= self.questions.len()
     }
 
     /// `Argument 1` for an unnamed one.
@@ -318,27 +382,28 @@ impl Flair {
             questions,
             values,
             focus: 0,
-            choice: 0,
+            choice: None,
+            hovered: None,
+            scroll: 0.0,
             missing: None,
             preview: String::new(),
             generation: 0,
             for_macro: None,
         }));
         Task::batch([
-            operation::focus(Id::new(FIELD_IDS[0])),
+            operation::focus(field_id(0)),
             self.refresh_preview(),
             self.resize(),
         ])
     }
 
-    /// The arguments of a macro, asked before it is played: the field row
-    /// shows the macro, the list below the start of its script.
+    /// The arguments of a macro, asked before it is played: the header
+    /// shows the macro, the list its arguments.
     pub(super) fn ask_macro_arguments(
         &mut self,
         id: &str,
         name: &str,
         icon: SnippetIcon,
-        script: &str,
         arguments: Vec<MacroArgument>,
     ) -> Task<Message> {
         let keys: Vec<MacroArgumentKey> = arguments.iter().map(|a| a.key.clone()).collect();
@@ -355,11 +420,6 @@ impl Flair {
                 choices: a.choices,
             })
             .collect();
-        let preview: Vec<&str> = script
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .take(design::ARGS_PREVIEW_LINES)
-            .collect();
         self.args = Some(Box::new(Args {
             id: id.to_owned(),
             row: format!("{}{id}", flair_providers::macros::ID_PREFIX),
@@ -373,13 +433,15 @@ impl Flair {
             values: vec![String::new(); questions.len()],
             questions,
             focus: 0,
-            choice: 0,
+            choice: None,
+            hovered: None,
+            scroll: 0.0,
             missing: None,
-            preview: preview.join("\n"),
+            preview: String::new(),
             generation: 0,
             for_macro: Some(keys),
         }));
-        Task::batch([operation::focus(Id::new(FIELD_IDS[0])), self.resize()])
+        Task::batch([operation::focus(field_id(0)), self.resize()])
     }
 
     /// Expands off the interface thread; [`Message::SnippetReady`] pastes.
@@ -476,7 +538,7 @@ impl Flair {
                 if let Some(v) = args.values.get_mut(i) {
                     *v = value;
                     args.focus = i;
-                    args.choice = 0;
+                    args.choice = None;
                     if args.missing == Some(i) {
                         args.missing = None;
                     }
@@ -485,9 +547,18 @@ impl Flair {
                 Task::none()
             }
             ArgsMsg::Pick(n) => {
-                args.choice = n;
+                args.choice = Some(n);
                 self.pick_choice();
-                Task::batch([self.refresh_preview(), self.resize()])
+                let next = self.next_argument();
+                Task::batch([self.refresh_preview(), next])
+            }
+            ArgsMsg::Hover(hovered) => {
+                args.hovered = hovered;
+                Task::none()
+            }
+            ArgsMsg::Scrolled(y) => {
+                args.scroll = y;
+                Task::none()
             }
             ArgsMsg::Preview(generation, plain) => {
                 if generation != args.generation {
@@ -505,10 +576,14 @@ impl Flair {
         let Some(args) = self.args.as_deref_mut() else {
             return false;
         };
-        let Some(choice) = args.choices().get(args.choice).map(|c| (*c).to_owned()) else {
+        let Some(choice) = args
+            .choice
+            .and_then(|n| args.choices().get(n).map(|c| (*c).to_owned()))
+        else {
             return false;
         };
         args.values[args.focus] = choice;
+        args.choice = None;
         if args.missing == Some(args.focus) {
             args.missing = None;
         }
@@ -518,9 +593,56 @@ impl Flair {
     fn focus_argument(&mut self, index: usize) -> Task<Message> {
         if let Some(args) = self.args.as_deref_mut() {
             args.focus = index;
-            args.choice = 0;
+            args.choice = None;
         }
-        Task::batch([operation::focus(Id::new(FIELD_IDS[index])), self.resize()])
+        Task::batch([
+            operation::focus(field_id(index)),
+            self.resize(),
+            self.args_visible(),
+        ])
+    }
+
+    /// To the next argument, if there is one.
+    fn next_argument(&mut self) -> Task<Message> {
+        match self.args.as_deref() {
+            Some(args) if !args.on_last() => self.focus_argument(args.focus + 1),
+            _ => self.resize(),
+        }
+    }
+
+    /// A click on the row of an argument (or in its field) focuses it.
+    pub(super) fn args_clicked(&mut self) -> Task<Message> {
+        match self.args.as_deref().and_then(|a| a.hovered) {
+            Some(i) => self.focus_argument(i),
+            None => Task::none(),
+        }
+    }
+
+    /// Scrolls the list so the selected row is visible.
+    fn args_visible(&self) -> Task<Message> {
+        let Some(args) = self.args.as_deref() else {
+            return Task::none();
+        };
+        let lines = args.lines();
+        let selected = args.selected();
+        let Some(index) = lines.iter().position(|l| *l == selected) else {
+            return Task::none();
+        };
+        let top: f32 = lines[..index].iter().map(|l| l.height()).sum();
+        let bottom = top + selected.height();
+        let viewport =
+            design::args_list_height(lines.iter().map(|l| l.height())) - 2.0 * design::LIST_PADDING;
+        let y = if top < args.scroll {
+            top
+        } else if bottom > args.scroll + viewport {
+            bottom - viewport
+        } else {
+            return Task::none();
+        };
+        operation::scroll_to(
+            Id::new(LIST_ID),
+            iced::widget::scrollable::AbsoluteOffset { x: 0.0, y },
+        )
     }
 
     /// The argument field with the focus (development screenshots).
@@ -553,19 +675,48 @@ impl Flair {
                 };
                 self.focus_argument(next)
             }
-            Key::Named(Named::ArrowDown) if choices > 0 => {
-                args.choice = (args.choice + 1).min(choices - 1);
-                Task::none()
-            }
-            Key::Named(Named::ArrowUp) if choices > 0 => {
-                args.choice = args.choice.saturating_sub(1);
-                Task::none()
-            }
-            Key::Named(Named::Enter) => {
-                if choices > 0 {
-                    self.pick_choice();
+            // The rows one after the other: an argument, its choices, the
+            // next argument.
+            Key::Named(Named::ArrowDown) => match args.choice {
+                None if choices > 0 => {
+                    args.choice = Some(0);
+                    self.args_visible()
                 }
-                self.submit_args()
+                Some(n) if n + 1 < choices => {
+                    args.choice = Some(n + 1);
+                    self.args_visible()
+                }
+                _ if args.focus + 1 < count => {
+                    let next = args.focus + 1;
+                    self.focus_argument(next)
+                }
+                _ => Task::none(),
+            },
+            Key::Named(Named::ArrowUp) => match args.choice {
+                Some(n) => {
+                    args.choice = n.checked_sub(1);
+                    self.args_visible()
+                }
+                None if args.focus > 0 => {
+                    let previous = args.focus - 1;
+                    self.focus_argument(previous)
+                }
+                None => Task::none(),
+            },
+            // `Enter` picks the selected choice and goes on to the next
+            // argument, the last one uses; `Ctrl+Enter` uses from anywhere.
+            Key::Named(Named::Enter) => {
+                let picked = self.pick_choice();
+                let last = self.args.as_deref().is_some_and(Args::on_last);
+                if modifiers.control() || last {
+                    return self.submit_args();
+                }
+                let next = self.next_argument();
+                if picked {
+                    Task::batch([self.refresh_preview(), next])
+                } else {
+                    next
+                }
             }
             _ => Task::none(),
         }
@@ -613,92 +764,175 @@ impl Flair {
         self.expand_snippet(job, &row, &id, mode, typed)
     }
 
-    /// Height of the arguments screen: the choices of the focused argument,
-    /// or the preview, as tall as its lines (no empty space under it).
+    /// Height of the arguments screen: the list (up to
+    /// `ARGS_VISIBLE_ROWS` rows, the rest scrolls) and for a snippet its
+    /// preview, as tall as its lines.
     pub(super) fn args_height(&self) -> f32 {
         let Some(a) = self.args.as_deref() else {
             return design::window_height([]);
         };
-        let choices = a.choices().len();
-        if choices > 0 {
-            design::window_height(std::iter::repeat_n(
-                design::ROW_HEIGHT_SINGLE,
-                choices.min(design::MAX_VISIBLE_ROWS),
-            ))
-        } else {
-            design::args_preview_window_height(super::fit::wrapped_lines(
+        let preview = a.has_preview().then(|| {
+            super::fit::wrapped_lines(
                 &a.preview,
                 INTER,
                 design::TITLE_SIZE,
                 design::ARGS_PREVIEW_LINE_HEIGHT,
                 design::args_preview_width(),
-            ))
-        }
+            )
+        });
+        design::args_window_height(a.lines().iter().map(|l| l.height()), preview)
+    }
+
+    /// `Ctrl+↵ Coller` in the header, the action of the screen.
+    fn args_action(&self, args: &Args) -> String {
+        let id = match (&args.for_macro, args.mode) {
+            (Some(_), _) => "action-play",
+            (None, SnippetMode::Copy) => "action-copy",
+            (None, _) => "action-paste",
+        };
+        self.i18n.t(id)
     }
 
     pub(super) fn args_view<'a>(&'a self, args: &'a Args, p: Palette) -> Element<'a, Message> {
+        let action = self.args_action(args);
         let icon = svg(assets::builtin(BuiltinIcon::Snippet(args.icon)))
             .width(design::LOGO_SIZE)
             .height(design::LOGO_SIZE)
             .style(move |_, _| Palette::tint(p.accent));
         let name = text(&args.name)
-            .size(design::TITLE_SIZE)
+            .size(design::INPUT_TEXT_SIZE)
             .font(INTER_MEDIUM)
             .color(p.text)
             .wrapping(iced::widget::text::Wrapping::None);
-        let mut line = row![icon, container(name).width(Fill).clip(true)]
-            .spacing(design::INPUT_GAP)
-            .align_y(alignment::Vertical::Center);
-        let word = self.i18n.t("snippet-args-argument");
-        // A field as tall as those of the editor.
-        let pad_y = ((design::EDITOR_FIELD_HEIGHT - design::TITLE_SIZE * 1.3) / 2.0).max(0.0);
-        for (i, q) in args.questions.iter().enumerate() {
-            let hint = q.default.clone().unwrap_or_else(|| args.label(i, &word));
-            let missing = args.missing == Some(i);
-            let field = text_input(&hint, &args.values[i])
-                .id(Id::new(FIELD_IDS[i]))
-                .on_input(move |v| Message::Args(ArgsMsg::Input(i, v)))
-                .size(design::TITLE_SIZE)
-                .font(INTER)
-                .padding(
-                    Padding::ZERO
-                        .top(pad_y)
-                        .bottom(pad_y)
-                        .left(design::EDITOR_FIELD_PADDING)
-                        .right(design::EDITOR_FIELD_PADDING),
-                )
-                .width(design::ARGS_FIELD_WIDTH)
-                .style(move |_, status| {
-                    let mut style = p.field_input(status);
-                    if missing {
-                        style.border.color = p.accent;
-                        style.placeholder = p.accent;
-                    }
-                    style
-                });
-            line = line.push(
-                container(field)
-                    .height(design::EDITOR_FIELD_HEIGHT)
-                    .center_y(design::EDITOR_FIELD_HEIGHT),
-            );
-        }
-        let header = container(line)
-            .padding(
-                Padding::ZERO
-                    .left(design::INPUT_PADDING_X)
-                    .right(design::INPUT_PADDING_X),
-            )
-            .height(design::INPUT_HEIGHT)
-            .center_y(design::INPUT_HEIGHT);
-        let separator = container(space())
-            .width(Fill)
-            .height(design::SEPARATOR_HEIGHT)
-            .style(move |_| p.separator());
+        let use_hint = text(format!("Ctrl+↵ {action}"))
+            .size(design::HINT_SIZE)
+            .font(INTER)
+            .color(p.text_muted);
+        let header = container(
+            row![icon, container(name).width(Fill).clip(true), use_hint]
+                .spacing(design::INPUT_GAP)
+                .align_y(alignment::Vertical::Center),
+        )
+        .padding(
+            Padding::ZERO
+                .left(design::INPUT_PADDING_X)
+                .right(design::INPUT_PADDING_X),
+        )
+        .height(design::INPUT_HEIGHT)
+        .center_y(design::INPUT_HEIGHT);
+        let separator = || {
+            container(space())
+                .width(Fill)
+                .height(design::SEPARATOR_HEIGHT)
+                .style(move |_| p.separator())
+        };
 
+        let lines = args.lines();
+        let list_height = design::args_list_height(lines.iter().map(|l| l.height()));
+        let selected = args.selected();
+        let word = self.i18n.t("snippet-args-argument");
+        let hint = |label: String| {
+            text(format!("↵ {label}"))
+                .size(design::HINT_SIZE)
+                .font(INTER)
+                .color(p.text_secondary)
+        };
+        let next = if args.on_last() {
+            action
+        } else {
+            self.i18n.t("snippet-args-next")
+        };
         let choices = args.choices();
-        let below: Element<'a, Message> = if choices.is_empty() {
-            // Wrapped like `fit::wrapped_lines` counts it: the window is as
-            // tall as the lines drawn.
+        let rows = lines.iter().map(|line| -> Element<'a, Message> {
+            let is_selected = *line == selected;
+            match *line {
+                Line::Argument(i) => {
+                    let missing = args.missing == Some(i);
+                    let label = text(args.label(i, &word))
+                        .size(design::TITLE_SIZE)
+                        .font(INTER_MEDIUM)
+                        .color(if missing { p.accent } else { p.text_secondary })
+                        .wrapping(iced::widget::text::Wrapping::None);
+                    let placeholder = args.questions[i].default.clone().unwrap_or_default();
+                    let field = text_input(&placeholder, &args.values[i])
+                        .id(field_id(i))
+                        .on_input(move |v| Message::Args(ArgsMsg::Input(i, v)))
+                        .size(design::TITLE_SIZE)
+                        .font(INTER)
+                        .padding(0)
+                        .style(move |_, _| p.input());
+                    let mut cells = row![
+                        container(label).width(design::ARGS_LABEL_WIDTH).clip(true),
+                        field
+                    ]
+                    .spacing(design::ROW_GAP)
+                    .align_y(alignment::Vertical::Center);
+                    if is_selected {
+                        cells = cells.push(hint(next.clone()));
+                    }
+                    // The focused argument stays marked while one of its
+                    // choices is selected.
+                    let marked =
+                        (i == args.focus && args.choice.is_some()) || args.hovered == Some(i);
+                    let row = container(cells)
+                        .padding(
+                            Padding::ZERO
+                                .left(design::ROW_PADDING)
+                                .right(design::ROW_PADDING),
+                        )
+                        .width(Fill)
+                        .height(design::ROW_HEIGHT_SINGLE)
+                        .center_y(Length::Fixed(design::ROW_HEIGHT_SINGLE))
+                        .style(move |_| p.row(is_selected, marked));
+                    mouse_area(row)
+                        .on_enter(Message::Args(ArgsMsg::Hover(Some(i))))
+                        .on_exit(Message::Args(ArgsMsg::Hover(None)))
+                        .into()
+                }
+                Line::Choice(n) => {
+                    let mut cells = row![
+                        text(choices.get(n).copied().unwrap_or_default().to_owned())
+                            .size(design::TITLE_SIZE)
+                            .font(INTER)
+                            .color(p.text)
+                            .width(Fill)
+                    ]
+                    .align_y(alignment::Vertical::Center);
+                    if is_selected {
+                        cells = cells.push(hint(self.i18n.t("snippet-args-pick")));
+                    }
+                    let row = container(cells)
+                        .padding(
+                            Padding::ZERO
+                                .left(design::args_choice_indent())
+                                .right(design::ROW_PADDING),
+                        )
+                        .width(Fill)
+                        .height(design::ARGS_CHOICE_HEIGHT)
+                        .center_y(Length::Fixed(design::ARGS_CHOICE_HEIGHT))
+                        .style(move |_| p.row(is_selected, false));
+                    mouse_area(row)
+                        .on_press(Message::Args(ArgsMsg::Pick(n)))
+                        .into()
+                }
+            }
+        });
+        let list = scrollable(column(rows).padding(design::LIST_PADDING))
+            .id(Id::new(LIST_ID))
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new()
+                    .width(design::SCROLLBAR_WIDTH)
+                    .scroller_width(design::SCROLLBAR_WIDTH),
+            ))
+            .on_scroll(|viewport| Message::Args(ArgsMsg::Scrolled(viewport.absolute_offset().y)))
+            .height(list_height)
+            .style(move |_, status| p.scrollable(status));
+        let mut screen = column![header, separator(), list];
+
+        // A snippet: the live preview of its text under the list. Wrapped
+        // like `fit::wrapped_lines` counts it: the window is as tall as the
+        // lines drawn; past `ARGS_PREVIEW_LINES` lines, the rest scrolls.
+        if args.has_preview() {
             let preview = text(args.preview.clone())
                 .size(design::TITLE_SIZE)
                 .line_height(iced::widget::text::LineHeight::Absolute(
@@ -707,7 +941,6 @@ impl Flair {
                 .font(INTER)
                 .color(p.text_secondary)
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph);
-            // Past `ARGS_PREVIEW_LINES` lines, the rest scrolls.
             let preview = container(preview)
                 .padding(
                     Padding::ZERO
@@ -717,41 +950,16 @@ impl Flair {
                         .right(design::INPUT_PADDING_X),
                 )
                 .width(Fill);
-            scrollable(preview)
+            let preview = scrollable(preview)
                 .direction(scrollable::Direction::Vertical(
                     scrollable::Scrollbar::new()
                         .width(design::SCROLLBAR_WIDTH)
                         .scroller_width(design::SCROLLBAR_WIDTH),
                 ))
                 .height(Fill)
-                .style(move |_, status| p.scrollable(status))
-                .into()
-        } else {
-            let rows = choices.into_iter().enumerate().map(|(n, c)| {
-                let selected = n == args.choice;
-                let label = text(c.to_owned())
-                    .size(design::TITLE_SIZE)
-                    .font(INTER)
-                    .color(p.text);
-                let row = container(label)
-                    .padding(
-                        Padding::ZERO
-                            .left(design::ROW_PADDING)
-                            .right(design::ROW_PADDING),
-                    )
-                    .width(Fill)
-                    .height(design::ROW_HEIGHT_SINGLE)
-                    .center_y(Length::Fixed(design::ROW_HEIGHT_SINGLE))
-                    .style(move |_| p.row(selected, false));
-                mouse_area(row)
-                    .on_press(Message::Args(ArgsMsg::Pick(n)))
-                    .into()
-            });
-            scrollable(column(rows).padding(design::LIST_PADDING))
-                .height(Fill)
-                .style(move |_, status| p.scrollable(status))
-                .into()
-        };
-        column![header, separator, below].into()
+                .style(move |_, status| p.scrollable(status));
+            screen = screen.push(separator()).push(preview);
+        }
+        screen.into()
     }
 }
