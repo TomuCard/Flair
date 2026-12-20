@@ -232,7 +232,7 @@ pub fn in_text_or_comment(text: &str, offset: usize) -> bool {
 }
 
 /// Whether a string or comment token is finished.
-fn closed(text: &str, token: &Token) -> bool {
+pub(crate) fn closed(text: &str, token: &Token) -> bool {
     let s = &text[token.range.clone()];
     match token.kind {
         Kind::Comment if s.starts_with("//") => false,

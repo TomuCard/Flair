@@ -170,7 +170,12 @@ impl Flair {
 
     /// Icon of a result: the real app icon in its colors, otherwise a
     /// monochrome one tinted with `color`.
-    fn icon<'a>(&self, item: &ResultItem, size: f32, color: Color) -> Element<'a, Message> {
+    pub(super) fn icon<'a>(
+        &self,
+        item: &ResultItem,
+        size: f32,
+        color: Color,
+    ) -> Element<'a, Message> {
         match self.icon_handles.get(&item.icon) {
             Some(handle) => image(handle.clone()).width(size).height(size).into(),
             None => {

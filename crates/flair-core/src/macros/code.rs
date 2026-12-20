@@ -160,6 +160,111 @@ pub fn closing(s: &Snapshot, c: char) -> Option<Snapshot> {
     Some(Snapshot::new(text, cursor, cursor))
 }
 
+/// What typing a bracket or a quote does, as in code editors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pairing {
+    /// Typed with its closing char after it, the cursor between them.
+    Open(char),
+    /// The selection put between the char and its closing one, still
+    /// selected.
+    Wrap(Snapshot),
+    /// The same closing char is right after the cursor: the cursor steps
+    /// over it.
+    Skip,
+    /// Typed as is.
+    Plain,
+}
+
+/// The closing char of an opening one.
+fn closer(c: char) -> Option<char> {
+    match c {
+        '(' => Some(')'),
+        '[' => Some(']'),
+        '{' => Some('}'),
+        '"' | '\'' => Some(c),
+        _ => None,
+    }
+}
+
+/// In a comment or a string at `offset`, on its line: no pairs there.
+/// Strings are counted by their quotes (`\` escapes the next char).
+fn in_text(text: &str, offset: usize) -> Option<char> {
+    let mut quote: Option<char> = None;
+    let mut chars = text[line_start(text, offset)..offset].chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(_) if c == '\\' => {
+                chars.next();
+            }
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '/' && chars.peek() == Some(&'/') => return Some('/'),
+            None if c == '"' || c == '\'' || c == '`' => quote = Some(c),
+            None => {}
+        }
+    }
+    quote
+}
+
+/// Typing `c`: an opening bracket or a quote closes itself when nothing
+/// sticks after the cursor, and wraps a selection; a closing one steps
+/// over the same char. Nothing in comments, nor in strings but their end.
+pub fn pairing(s: &Snapshot, c: char) -> Pairing {
+    let range = s.range();
+    let next = s.text[range.end..].chars().next();
+    let previous = s.text[..range.start].chars().next_back();
+    let inside = in_text(&s.text, range.start);
+    if inside == Some('/') {
+        return Pairing::Plain;
+    }
+    if range.is_empty() && next == Some(c) && matches!(c, ')' | ']' | '}' | '"' | '\'') {
+        // A quote steps over the end of its own string only.
+        let quote = matches!(c, '"' | '\'');
+        if !quote || inside == Some(c) {
+            return Pairing::Skip;
+        }
+    }
+    let Some(close) = closer(c) else {
+        return Pairing::Plain;
+    };
+    let quote = close == c;
+    if !range.is_empty() {
+        if inside.is_some() {
+            return Pairing::Plain;
+        }
+        let mut text = s.text.clone();
+        text.insert(range.end, close);
+        text.insert(range.start, c);
+        let shift = |offset: usize| offset + c.len_utf8();
+        return Pairing::Wrap(Snapshot::new(text, shift(s.anchor), shift(s.cursor)));
+    }
+    if inside.is_some() {
+        return Pairing::Plain;
+    }
+    let free_after =
+        next.is_none_or(|n| n.is_whitespace() || matches!(n, ')' | ']' | '}' | ';' | ','));
+    // `it's`, `x"`: a quote after a word is typed alone.
+    let free_before = !quote || previous.is_none_or(|p| !(p.is_alphanumeric() || p == '_'));
+    if free_after && free_before {
+        Pairing::Open(close)
+    } else {
+        Pairing::Plain
+    }
+}
+
+/// `Backspace` between an opening char and its closing one, nothing
+/// between them: both go.
+pub fn deletes_pair(s: &Snapshot) -> bool {
+    if !s.range().is_empty() {
+        return false;
+    }
+    let previous = s.text[..s.cursor].chars().next_back();
+    let next = s.text[s.cursor..].chars().next();
+    previous
+        .and_then(closer)
+        .is_some_and(|close| next == Some(close))
+}
+
 /// `Ctrl+/`: comments the lines of the selection out with `// `, at their
 /// smallest indentation; when all of them are comments, uncomments them.
 pub fn toggle_comment(s: &Snapshot) -> Snapshot {
@@ -232,6 +337,55 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn brackets_and_quotes_close_themselves() {
+        let typed = |marked: &str, c| pairing(&snap(marked), c);
+        assert_eq!(typed("key|", '('), Pairing::Open(')'));
+        assert_eq!(typed("key(|)", '"'), Pairing::Open('"'));
+        assert_eq!(typed("if x |", '{'), Pairing::Open('}'));
+        assert_eq!(typed("let a = |;", '['), Pairing::Open(']'));
+        // Something sticks after the cursor: typed alone.
+        assert_eq!(typed("|key()", '('), Pairing::Plain);
+        // A quote after a word, in a string, in a comment: alone.
+        assert_eq!(typed("print(\"it|", '\''), Pairing::Plain);
+        assert_eq!(typed("x|", '"'), Pairing::Plain);
+        assert_eq!(typed("key(\"a |", '('), Pairing::Plain);
+        assert_eq!(typed("// note |", '('), Pairing::Plain);
+        assert_eq!(typed("key(\"tab\"); // |", '"'), Pairing::Plain);
+    }
+
+    #[test]
+    fn a_closing_char_steps_over_the_same_one() {
+        let typed = |marked: &str, c| pairing(&snap(marked), c);
+        assert_eq!(typed("key(|)", ')'), Pairing::Skip);
+        assert_eq!(typed("key(\"tab|\")", '"'), Pairing::Skip);
+        assert_eq!(typed("{|}", '}'), Pairing::Skip);
+        // Before another char, or a quote opening a string: typed.
+        assert_eq!(typed("key(|", ')'), Pairing::Plain);
+        assert_eq!(typed("key(|\"a\")", '"'), Pairing::Plain);
+    }
+
+    #[test]
+    fn a_selection_is_wrapped() {
+        let Pairing::Wrap(after) = pairing(&snap("key(«tab»)"), '"') else {
+            panic!("wrap");
+        };
+        assert_eq!(show(&after), "key(\"«tab»\")");
+        let Pairing::Wrap(after) = pairing(&snap("»a+b«"), '(') else {
+            panic!("wrap");
+        };
+        assert_eq!(show(&after), "(»a+b«)");
+    }
+
+    #[test]
+    fn backspace_takes_an_empty_pair() {
+        assert!(deletes_pair(&snap("key(|)")));
+        assert!(deletes_pair(&snap("\"|\"")));
+        assert!(!deletes_pair(&snap("key(|a)")));
+        assert!(!deletes_pair(&snap("key|()")));
+        assert!(!deletes_pair(&snap("«()»")));
     }
 
     #[test]

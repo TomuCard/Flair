@@ -14,11 +14,12 @@ use iced::widget::{
     Id, column, container, mouse_area, opaque, rich_text, row, space, span, stack, svg, text,
     text_editor, text_input,
 };
-use iced::{Element, Fill, Font, Length, Padding, alignment, mouse};
+use iced::{Color, Element, Fill, Font, Length, Padding, alignment, mouse};
 
 use super::highlight::{self, Highlighter};
 use super::{
-    Editor, ICON_FILTER_ID, KEYWORD_ID, Msg, NAME_ID, PickerItem, TAGS_ID, TEXT_ID, TagChoice, Tool,
+    Editor, FooterButton, ICON_FILTER_ID, KEYWORD_ID, Msg, NAME_ID, PickerItem, Popup, TAGS_ID,
+    TEXT_ID, TagChoice, Tool,
 };
 use crate::assets::{self, EditorIcon};
 use crate::design;
@@ -30,6 +31,22 @@ const INTER_MEDIUM: Font = Font {
     weight: iced::font::Weight::Medium,
     ..INTER
 };
+
+const INTER_SEMIBOLD: Font = Font {
+    weight: iced::font::Weight::Semibold,
+    ..INTER
+};
+
+/// Tells the editor when the pointer is over `content`, a popup or the
+/// button that opens it, so that a click there keeps the popup open.
+pub(super) fn popup_area<'a>(
+    content: impl Into<Element<'a, Message>>,
+    popup: Popup,
+) -> iced::widget::MouseArea<'a, Message> {
+    mouse_area(content)
+        .on_enter(msg(Msg::PointerIn(Some(popup))))
+        .on_exit(msg(Msg::PointerIn(None)))
+}
 
 fn msg(m: Msg) -> Message {
     Message::Editor(m)
@@ -80,9 +97,31 @@ fn binding(press: KeyPress, picker_open: bool) -> Option<Binding<Message>> {
 /// Keys of the code of a macro: indentation, comments, the line of the
 /// problem, undo; no formatting. `Ctrl+Enter`, `Ctrl+Tab` and `Escape` are
 /// left to the window.
-pub(super) fn code_binding(press: KeyPress) -> Option<Binding<Message>> {
+/// What changes the keys of the code.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CodeKeys {
+    /// The completion takes the arrows, `Enter` and `Tab`.
+    pub completion: bool,
+    /// `Ctrl+Shift+K`: every key goes to the recording.
+    pub listening: bool,
+}
+
+pub(super) fn code_binding(press: KeyPress, keys: CodeKeys) -> Option<Binding<Message>> {
     let m = press.modifiers;
     let custom = |m: Msg| Some(Binding::Custom(msg(m)));
+    if keys.listening {
+        return None;
+    }
+    if keys.completion
+        && !m.command()
+        && !m.alt()
+        && matches!(
+            press.key.as_ref(),
+            Key::Named(Named::ArrowUp | Named::ArrowDown | Named::Enter | Named::Tab)
+        )
+    {
+        return None;
+    }
     if m.command() {
         // `Ctrl+/`: where `/` is printed, or the key of `/` on a US layout.
         let slash = matches!(press.key.as_ref(), Key::Character("/"))
@@ -97,8 +136,9 @@ pub(super) fn code_binding(press: KeyPress) -> Option<Binding<Message>> {
                 "z" => custom(Msg::Undo),
                 "y" => custom(Msg::Redo),
                 "g" => custom(Msg::GoToProblem),
-                // Formatting shortcuts of the snippets do nothing here.
-                "b" | "i" | "u" | "k" | "p" => None,
+                // Formatting shortcuts of the snippets do nothing here;
+                // `Ctrl+Shift+K`, `L` and `O` are the window's.
+                "b" | "i" | "u" | "k" | "p" | "l" | "o" => None,
                 _ => Binding::from_key_press(press),
             },
             Key::Named(Named::Enter | Named::Tab | Named::Space) => None,
@@ -138,14 +178,17 @@ impl Flair {
                 .height(Fill)
                 .into()
         };
-        column![
+        let page = column![
             self.editor_header(e, p),
             separator(),
             body,
             separator(),
             self.editor_footer(e, p)
-        ]
-        .into()
+        ];
+        match self.apps_popup(e, p) {
+            Some(popup) => stack![page, popup].into(),
+            None => page.into(),
+        }
     }
 
     fn editor_header<'a>(&'a self, e: &'a Editor, p: Palette) -> Element<'a, Message> {
@@ -171,8 +214,28 @@ impl Flair {
         let guide = mouse_area(rich_text([label]))
             .on_press(msg(Msg::Guide))
             .interaction(mouse::Interaction::Pointer);
+        let id = match &e.macro_part {
+            Some(m) if m.original.is_some() => "macro-editor-edit",
+            Some(_) => "macro-editor-create",
+            None if e.original.is_some() => "snippet-editor-edit",
+            None => "snippet-editor-create",
+        };
+        let title = row![
+            svg(assets::builtin(BuiltinIcon::Snippet(e.icon)))
+                .width(design::EDITOR_TOOL_ICON)
+                .height(design::EDITOR_TOOL_ICON)
+                .style(move |_, _| Palette::tint(p.text_secondary)),
+            text(self.i18n.t(id))
+                .size(design::EDITOR_TEXT_SIZE)
+                .font(INTER_MEDIUM)
+                .color(p.text),
+        ]
+        .spacing(design::INPUT_GAP)
+        .align_y(alignment::Vertical::Center);
         // The guide of the macros comes with milestone 5.
-        let mut line = row![back, space::horizontal()].align_y(alignment::Vertical::Center);
+        let mut line = row![back, title, space::horizontal()]
+            .spacing(design::EDITOR_COLUMN_GAP)
+            .align_y(alignment::Vertical::Center);
         if !e.is_macro() {
             line = line.push(guide);
         }
@@ -306,10 +369,13 @@ impl Flair {
             .size(design::EDITOR_TEXT_SIZE)
             .font(INTER_MEDIUM)
             .color(p.text_secondary);
-        mouse_area(container(glyph).center(Length::Fixed(design::EDITOR_TOOL_SIZE)))
-            .on_press(msg(Msg::Placeholders))
-            .interaction(mouse::Interaction::Pointer)
-            .into()
+        popup_area(
+            container(glyph).center(Length::Fixed(design::EDITOR_TOOL_SIZE)),
+            Popup::Placeholders,
+        )
+        .on_press(msg(Msg::Placeholders))
+        .interaction(mouse::Interaction::Pointer)
+        .into()
     }
 
     /// « Add {dynamic placeholders} for… », the braces part opening the
@@ -322,9 +388,12 @@ impl Flair {
                 .color(color)
                 .wrapping(Wrapping::None)
         };
-        let link = mouse_area(part("snippet-editor-hint-link", p.accent))
-            .on_press(msg(Msg::Placeholders))
-            .interaction(mouse::Interaction::Pointer);
+        let link = popup_area(
+            part("snippet-editor-hint-link", p.accent),
+            Popup::Placeholders,
+        )
+        .on_press(msg(Msg::Placeholders))
+        .interaction(mouse::Interaction::Pointer);
         container(row![
             part("snippet-editor-hint-before", p.text_secondary),
             link,
@@ -430,7 +499,7 @@ impl Flair {
         // typed, usually near the top, stays visible.
         column![
             space().height(Fill),
-            container(opaque(popup))
+            container(popup_area(opaque(popup), Popup::Placeholders))
                 .padding(design::EDITOR_SMALL_GAP)
                 .width(Fill),
             space().height(design::EDITOR_TOOLBAR_HEIGHT),
@@ -544,10 +613,11 @@ impl Flair {
                     p.text_muted
                 })
             });
-        let picker = mouse_area(
+        let picker = popup_area(
             row![chosen, chevron]
                 .spacing(design::EDITOR_SMALL_GAP)
                 .align_y(alignment::Vertical::Center),
+            Popup::Icons,
         )
         .on_press(msg(Msg::ToggleIcons))
         .interaction(mouse::Interaction::Pointer);
@@ -625,7 +695,7 @@ impl Flair {
             .padding(0)
             .style(move |_, _| p.input());
         let focused = e.has_focus(TAGS_ID);
-        container(line.push(input))
+        let field = container(line.push(input))
             .padding(
                 Padding::ZERO
                     .left(design::EDITOR_FIELD_PADDING)
@@ -633,8 +703,8 @@ impl Flair {
             )
             .height(design::EDITOR_FIELD_HEIGHT)
             .center_y(design::EDITOR_FIELD_HEIGHT)
-            .style(move |_| p.field(focused))
-            .into()
+            .style(move |_| p.field(focused));
+        popup_area(field, Popup::Tags).into()
     }
 
     /// The icon grid, under the name field, over the column.
@@ -703,7 +773,7 @@ impl Flair {
             .style(move |_| p.popup());
         column![
             space().height(top - design::EDITOR_GROUP_GAP + design::EDITOR_SMALL_GAP),
-            opaque(popup)
+            popup_area(opaque(popup), Popup::Icons)
         ]
         .into()
     }
@@ -745,7 +815,7 @@ impl Flair {
             .style(move |_| p.popup());
         column![
             space().height(top - design::EDITOR_GROUP_GAP + design::EDITOR_SMALL_GAP),
-            opaque(popup)
+            popup_area(opaque(popup), Popup::Tags)
         ]
         .into()
     }
@@ -766,57 +836,103 @@ impl Flair {
 
     /// Footer: what the editor does (or its message), and « Save Ctrl ↵ ».
     fn editor_footer<'a>(&'a self, e: &'a Editor, p: Palette) -> Element<'a, Message> {
-        let left: Element<'a, Message> = match &e.footer {
-            Some(message) => text(message.clone())
-                .size(design::HINT_SIZE)
-                .font(INTER_MEDIUM)
-                .color(p.accent)
-                .into(),
-            None => {
-                let id = match &e.macro_part {
-                    Some(m) if m.original.is_some() => "macro-editor-edit",
-                    Some(_) => "macro-editor-create",
-                    None if e.original.is_some() => "snippet-editor-edit",
-                    None => "snippet-editor-create",
-                };
-                row![
-                    svg(assets::builtin(BuiltinIcon::Snippet(e.icon)))
-                        .width(design::EDITOR_TOOL_ICON)
-                        .height(design::EDITOR_TOOL_ICON)
-                        .style(move |_, _| Palette::tint(p.text_secondary)),
-                    text(self.i18n.t(id))
-                        .size(design::HINT_SIZE)
-                        .font(INTER_MEDIUM)
-                        .color(p.text_secondary),
-                ]
-                .spacing(design::INPUT_GAP)
-                .align_y(alignment::Vertical::Center)
-                .into()
-            }
+        // `Ctrl+Shift+K` takes the place of the message while it listens.
+        let part = e.macro_part.as_deref();
+        let listening = part.is_some_and(|m| m.listening == super::Listening::On);
+        let message = if listening {
+            Some(self.i18n.t("macro-editor-listening"))
+        } else {
+            e.footer.clone()
         };
-        let keycap = |key: String| Self::keycap(key, p);
-        let save = mouse_area(
-            row![
-                text(self.i18n.t("snippet-editor-save"))
+        let left: Element<'a, Message> = match message {
+            Some(message) => container(
+                text(message)
                     .size(design::HINT_SIZE)
                     .font(INTER_MEDIUM)
-                    .color(p.text),
-                keycap("Ctrl".to_owned()),
-                keycap("↵".to_owned()),
+                    .color(p.accent)
+                    .wrapping(Wrapping::None),
+            )
+            .width(Fill)
+            .clip(true)
+            .into(),
+            None => space::horizontal().into(),
+        };
+        let keycap = |key: String| Self::keycap(key, p);
+        // Under the pointer, a button is brighter and bolder.
+        let button = |which: FooterButton, label: String, keys: Vec<String>, rest: Color| {
+            let hovered = e.hover == Some(which);
+            let mut line = row![
+                text(label)
+                    .size(design::HINT_SIZE)
+                    .font(if hovered {
+                        INTER_SEMIBOLD
+                    } else {
+                        INTER_MEDIUM
+                    })
+                    .color(if hovered { p.text } else { rest })
             ]
             .spacing(design::EDITOR_SMALL_GAP)
-            .align_y(alignment::Vertical::Center),
-        )
-        .on_press(msg(Msg::Save))
-        .interaction(mouse::Interaction::Pointer);
-        container(row![left, space::horizontal(), save].align_y(alignment::Vertical::Center))
-            .padding(
-                Padding::ZERO
-                    .left(design::INPUT_PADDING_X)
-                    .right(design::INPUT_PADDING_X),
+            .align_y(alignment::Vertical::Center);
+            for key in keys {
+                line = line.push(keycap(key));
+            }
+            let pressed = match which {
+                FooterButton::Console => Msg::ToggleConsole,
+                FooterButton::Try => Msg::Try,
+                FooterButton::Save => Msg::Save,
+            };
+            mouse_area(line)
+                .on_press(msg(pressed))
+                .on_enter(msg(Msg::Hover(Some(which))))
+                .on_exit(msg(Msg::Hover(None)))
+                .interaction(mouse::Interaction::Pointer)
+        };
+        let save = button(
+            FooterButton::Save,
+            self.i18n.t("snippet-editor-save"),
+            vec!["Ctrl".to_owned(), "↵".to_owned()],
+            p.text,
+        );
+        // After a trial that printed: « Console (n) », `Ctrl+Shift+O`.
+        let console: Element<'a, Message> = match part.map(|m| m.console.len()) {
+            Some(count) if count > 0 => button(
+                FooterButton::Console,
+                self.i18n
+                    .t_args("macro-editor-console", &[("count", &count.to_string())]),
+                Vec::new(),
+                p.text_secondary,
             )
-            .height(design::EDITOR_FOOTER_HEIGHT)
-            .center_y(design::EDITOR_FOOTER_HEIGHT)
+            .into(),
+            _ => space().into(),
+        };
+        // A macro: « Essayer Ctrl Maj ↵ » before.
+        let try_it: Element<'a, Message> = if e.is_macro() {
+            button(
+                FooterButton::Try,
+                self.i18n.t("macro-editor-try"),
+                vec![
+                    "Ctrl".to_owned(),
+                    self.i18n.t("macro-editor-shift"),
+                    "↵".to_owned(),
+                ],
+                p.text_secondary,
+            )
             .into()
+        } else {
+            space().into()
+        };
+        container(
+            row![left, console, try_it, save]
+                .spacing(design::EDITOR_COLUMN_GAP)
+                .align_y(alignment::Vertical::Center),
+        )
+        .padding(
+            Padding::ZERO
+                .left(design::INPUT_PADDING_X)
+                .right(design::INPUT_PADDING_X),
+        )
+        .height(design::EDITOR_FOOTER_HEIGHT)
+        .center_y(design::EDITOR_FOOTER_HEIGHT)
+        .into()
     }
 }

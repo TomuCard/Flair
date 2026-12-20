@@ -125,8 +125,26 @@ pub const MACRO_KEYWORD_WIDTH: f32 = 120.0;
 pub const MACRO_HOTKEY_WIDTH: f32 = 136.0;
 /// The code, in JetBrains Mono.
 pub const MACRO_CODE_SIZE: f32 = 13.0;
+/// A line of the code.
+pub const MACRO_CODE_LINE: f32 = MACRO_CODE_SIZE * 1.3;
+/// The completion list under the cursor.
+pub const MACRO_COMPLETION_WIDTH: f32 = 400.0;
+pub const MACRO_COMPLETION_ROWS: usize = 6;
+/// The application list (`Ctrl+Shift+L`).
+pub const MACRO_APPS_WIDTH: f32 = 320.0;
+pub const MACRO_APPS_ROWS: usize = 6;
+/// The numbers of the lines, left of the code, and the gap after them.
+pub const MACRO_GUTTER_WIDTH: f32 = 40.0;
+pub const MACRO_GUTTER_GAP: f32 = 8.0;
+/// Between the end of a line and the message of its problem.
+pub const MACRO_MARK_GAP: f32 = 24.0;
+/// The `!` on a field with a problem, and its tooltip.
+pub const EDITOR_BANG_SIZE: f32 = 16.0;
+pub const EDITOR_TOOLTIP_WIDTH: f32 = 280.0;
+/// The console of a trial: lines of `print`.
+pub const MACRO_CONSOLE_HEIGHT: f32 = 96.0;
+pub const MACRO_CONSOLE_LINE: f32 = 16.0;
 
-#[cfg(test)]
 /// Height of the editor body, between the header and the footer, inside
 /// the window border (the window is as tall as it can be).
 pub fn editor_body_height() -> f32 {
@@ -291,6 +309,15 @@ mod tests {
             EDITOR_LABEL_GAP,
             EDITOR_GROUP_GAP,
             EDITOR_FIELD_HEIGHT,
+            MACRO_COMPLETION_WIDTH,
+            MACRO_APPS_WIDTH,
+            MACRO_CONSOLE_HEIGHT,
+            MACRO_CONSOLE_LINE,
+            MACRO_GUTTER_WIDTH,
+            MACRO_GUTTER_GAP,
+            MACRO_MARK_GAP,
+            EDITOR_BANG_SIZE,
+            EDITOR_TOOLTIP_WIDTH,
             ARGS_FIELD_WIDTH,
             ARGS_PREVIEW_LINE_HEIGHT,
             ARGS_PREVIEW_PADDING,

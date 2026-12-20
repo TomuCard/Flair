@@ -569,8 +569,9 @@ impl Flair {
             Message::WindowUnfocused => {
                 tracing::debug!("unfocused");
                 // Only after a first focus: some compositors send a spurious
-                // unfocus while the window is being mapped.
-                if self.was_focused && !self.dialog_open {
+                // unfocus while the window is being mapped. A development
+                // screenshot is taken anyway (WSLg moves the focus away).
+                if self.was_focused && !self.dialog_open && self.dev.screenshot.is_none() {
                     self.hide()
                 } else {
                     Task::none()
@@ -645,6 +646,8 @@ impl Flair {
                 Task::none()
             }
             Message::External(event) => self.on_external(event),
+            // `Alt+F4` recorded in the macro editor is not a close.
+            Message::CloseRequested if self.close_while_listening() => Task::none(),
             Message::CloseRequested => self.hide(),
             Message::Done(done) => self.on_done(done),
             Message::Editor(message) => self.on_editor(message),
@@ -997,7 +1000,7 @@ impl Flair {
         }
         if let Some(e) = self.editor.as_deref() {
             if !e.guide {
-                return self.editor_key(key, modifiers);
+                return self.editor_key(key, physical, modifiers);
             }
             // The guide, opened from the editor: `Escape` goes back to it.
             if matches!(key, Key::Named(Named::Escape)) {
@@ -1154,10 +1157,17 @@ impl Flair {
 
     /// Renderer handles for the app icons of the results and the bar.
     /// Monochrome icons: no handle, the generic tinted icon is drawn.
-    fn update_icon_handles(&mut self) {
+    pub(super) fn update_icon_handles(&mut self) {
         if self.config.theme.icons == flair_core::settings::config::IconStyle::Color {
+            let apps = self
+                .editor
+                .as_deref()
+                .and_then(|e| e.macro_part.as_ref())
+                .and_then(|m| m.apps.as_ref())
+                .map(|a| a.items.as_slice())
+                .unwrap_or_default();
             self.icon_handles
-                .update(self.results.iter().chain(&self.favorite_items));
+                .update(self.results.iter().chain(&self.favorite_items).chain(apps));
         } else {
             self.icon_handles.update([]);
         }
@@ -2834,6 +2844,8 @@ pub(super) mod tests {
             id: id.clone(),
             name: "Ticket".into(),
             outcome,
+            took: std::time::Duration::from_secs(1),
+            console: Vec::new(),
         };
         // Silent: finished, stop() without a message, the stop key.
         for outcome in [
@@ -2987,11 +2999,21 @@ pub(super) mod tests {
         }
     }
 
-    fn status(app: &Flair) -> Option<editor::Status> {
+    /// The problems drawn on the lines of the code.
+    fn marks(app: &Flair) -> Vec<editor::Mark> {
         app.editor
             .as_deref()
             .and_then(|e| e.macro_part.as_ref())
-            .and_then(|m| m.status.clone())
+            .map(|m| m.marks.clone())
+            .unwrap_or_default()
+    }
+
+    /// The `!` on a field, and its message.
+    fn field_problem(app: &Flair) -> Option<(flair_core::macros::Field, String)> {
+        app.editor
+            .as_deref()
+            .and_then(|e| e.macro_part.as_ref())
+            .and_then(|m| m.field_problem.clone())
     }
 
     #[test]
@@ -2999,16 +3021,21 @@ pub(super) mod tests {
         let mut app = app();
         let _ = app.new_macro();
         let _ = app.update(Message::Editor(editor::Msg::Name("Ticket".into())));
-        // Indentation follows the braces.
-        type_code(&mut app, "for i in 0..2 {\nkey(\"tab\");\n}");
+        // Indentation follows the braces, closed as they open.
+        type_code(&mut app, "for i in 0..2 {\nkey(\"tab\");");
         let e = app.editor.as_deref().expect("editor");
         assert_eq!(e.text(), "for i in 0..2 {\n    key(\"tab\");\n}");
-        assert_eq!(status(&app), None);
-        type_code(&mut app, "\nlet c = arg(\"client\");");
-        assert_eq!(
-            status(&app).map(|s| (s.text, s.error)),
-            Some(("1 argument : client".to_owned(), false))
+        assert_eq!(marks(&app), []);
+        assert_eq!(field_problem(&app), None);
+        // After the block, closed with it.
+        edit(
+            &mut app,
+            editor::Msg::Text(iced::widget::text_editor::Action::Move(
+                iced::widget::text_editor::Motion::DocumentEnd,
+            )),
         );
+        type_code(&mut app, "\nlet c = arg(\"client\");");
+        assert_eq!(marks(&app), [], "the arguments are not a problem");
         let _ = app.update(Message::Editor(editor::Msg::Keyword("!t".into())));
 
         // The shortcut field records the keys; `Backspace` empties it.
@@ -3031,8 +3058,11 @@ pub(super) mod tests {
             Modifiers::ALT,
         );
         assert_eq!(
-            status(&app).map(|s| (s.text, s.error)),
-            Some(("C'est le raccourci de Flair".to_owned(), true))
+            field_problem(&app),
+            Some((
+                flair_core::macros::Field::Hotkey,
+                "C'est le raccourci de Flair".to_owned()
+            ))
         );
         press(&mut app, Key::Character("t".into()), Code::KeyT, ctrl_alt);
         // `Tab` keeps its role in this field.
@@ -3057,10 +3087,11 @@ pub(super) mod tests {
         let _ = app.new_macro();
         let _ = app.update(Message::Editor(editor::Msg::Name("Copie".into())));
         type_code(&mut app, "key(\"ctrl+c\");\nkey(\"ctlr+v\");");
-        let problem = status(&app).expect("status");
+        let problems = marks(&app);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        let problem = &problems[0];
         assert!(problem.error);
-        assert_eq!(problem.line, Some(2));
-        assert!(problem.text.starts_with("Ligne 2 : "), "{}", problem.text);
+        assert_eq!(problem.line, 2);
         // Elsewhere, then saved: refused, the cursor on the line.
         let _ = app.update(Message::Editor(editor::Msg::Text(
             iced::widget::text_editor::Action::Move(
@@ -3069,11 +3100,14 @@ pub(super) mod tests {
         )));
         save(&mut app);
         let e = editor(&app);
-        assert_eq!(e.footer.as_deref(), Some(problem.text.as_str()));
+        assert_eq!(
+            e.footer.clone(),
+            Some(format!("Ligne 2 : {}", problem.text))
+        );
         assert_eq!(e.content.cursor().position.line, 1);
         assert!(app.macros.store().expect("store").items().is_empty());
 
-        // A name already taken: said under the code too.
+        // A name already taken: a `!` on the name.
         add_macro(&app, "Autre", "key(\"tab\");", None);
         let _ = app.update(Message::Editor(editor::Msg::Name("autre".into())));
         let _ = app.update(Message::Editor(editor::Msg::Text(
@@ -3081,9 +3115,107 @@ pub(super) mod tests {
         )));
         type_code(&mut app, "key(\"ctrl+v\");");
         assert_eq!(
-            status(&app).map(|s| s.text),
-            Some("Une macro s'appelle déjà « Autre »".to_owned())
+            field_problem(&app),
+            Some((
+                flair_core::macros::Field::Name,
+                "Une macro s'appelle déjà « Autre »".to_owned()
+            ))
         );
+        assert_eq!(marks(&app), []);
+    }
+
+    #[test]
+    fn a_click_on_the_shortcut_field_gives_it_the_keys() {
+        use iced::widget::Id;
+        let mut app = app();
+        let _ = app.new_macro();
+        // The code had the focus and still thinks so: the field clicked
+        // is the other one.
+        let id = |name: &'static str| Id::new(name);
+        edit(
+            &mut app,
+            editor::Msg::Clicked(
+                vec![id(editor::HOTKEY_ID), id(editor::TEXT_ID)],
+                Some(id(editor::TEXT_ID)),
+            ),
+        );
+        assert!(editor(&app).has_focus(editor::HOTKEY_ID));
+        press(
+            &mut app,
+            Key::Character("e".into()),
+            Code::KeyE,
+            Modifiers::CTRL,
+        );
+        assert_eq!(
+            editor(&app).hotkey().map(ToString::to_string).as_deref(),
+            Some("Ctrl+E")
+        );
+        // A click on the same field again keeps it.
+        edit(
+            &mut app,
+            editor::Msg::Clicked(vec![id(editor::HOTKEY_ID)], Some(id(editor::HOTKEY_ID))),
+        );
+        assert!(editor(&app).has_focus(editor::HOTKEY_ID));
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_code() {
+        use iced::widget::text_editor::Action;
+        let mut app = app();
+        let _ = app.new_macro();
+        let script: Vec<String> = (0..60).map(|i| format!("wait({i});")).collect();
+        type_code(&mut app, &script.join("\n"));
+        let scroll = |app: &Flair| editor(app).macro_part.as_ref().map_or(0.0, |m| m.scroll);
+        // At the end of the script: scrolled to its bottom.
+        let bottom = scroll(&app);
+        assert!(bottom > 0.0);
+        edit(&mut app, editor::Msg::Text(Action::Scroll { lines: -4 }));
+        let up = scroll(&app);
+        assert!((bottom - up - 4.0 * crate::design::MACRO_CODE_LINE).abs() < 0.01);
+        // Never above the top nor under the bottom.
+        edit(&mut app, editor::Msg::Text(Action::Scroll { lines: -1000 }));
+        assert!(scroll(&app).abs() < f32::EPSILON);
+        edit(&mut app, editor::Msg::Text(Action::Scroll { lines: 1000 }));
+        assert!((scroll(&app) - bottom).abs() < 0.01);
+    }
+
+    #[test]
+    fn brackets_and_quotes_are_typed_in_pairs() {
+        let mut app = app();
+        let _ = app.new_macro();
+        type_code(&mut app, "key(\"tab");
+        assert_eq!(editor(&app).text(), "key(\"tab\")");
+        // The closing chars typed step over the ones already there.
+        type_code(&mut app, "\");");
+        assert_eq!(editor(&app).text(), "key(\"tab\");");
+        // `Backspace` in an empty pair takes both.
+        type_code(&mut app, " wait(");
+        edit(
+            &mut app,
+            editor::Msg::Text(iced::widget::text_editor::Action::Edit(
+                iced::widget::text_editor::Edit::Backspace,
+            )),
+        );
+        assert_eq!(editor(&app).text(), "key(\"tab\"); wait");
+        // Undone in one step.
+        type_code(&mut app, "(");
+        edit(&mut app, editor::Msg::Undo);
+        assert_eq!(editor(&app).text(), "key(\"tab\"); wait");
+    }
+
+    #[test]
+    fn ctrl_g_goes_from_problem_to_problem() {
+        let mut app = app();
+        let _ = app.new_macro();
+        type_code(&mut app, "key(\"ctlr+v\");\nwait(10);\nkeys(\"tab\");");
+        let lines: Vec<usize> = marks(&app).iter().map(|m| m.line).collect();
+        assert_eq!(lines, [1, 3]);
+        let line = |app: &Flair| editor(app).content.cursor().position.line + 1;
+        // From the last line: back to the first problem, then the next.
+        edit(&mut app, editor::Msg::GoToProblem);
+        assert_eq!(line(&app), 1);
+        edit(&mut app, editor::Msg::GoToProblem);
+        assert_eq!(line(&app), 3);
     }
 
     #[test]
@@ -3109,6 +3241,220 @@ pub(super) mod tests {
         // `Tab` in the code stays there (the field indents).
         named(&mut app, Named::Tab, Code::Tab);
         assert!(editor(&app).has_focus(editor::TEXT_ID));
+    }
+
+    fn completion_labels(app: &Flair) -> Vec<String> {
+        app.editor
+            .as_deref()
+            .and_then(|e| e.macro_part.as_ref())
+            .and_then(|m| m.completion.as_ref())
+            .map(|c| c.items.iter().map(|i| i.label.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_completion_follows_what_is_typed() {
+        let mut app = app();
+        let _ = app.new_macro();
+        // One letter: not yet; two: the functions.
+        type_code(&mut app, "k");
+        assert!(completion_labels(&app).is_empty());
+        type_code(&mut app, "e");
+        assert_eq!(completion_labels(&app)[0], "key");
+        named(&mut app, Named::Enter, Code::Enter);
+        assert_eq!(editor(&app).text(), "key()");
+        assert!(completion_labels(&app).is_empty());
+        // In the string of `key`: the key names, after the `+` too.
+        type_code(&mut app, "\"ctrl+sh");
+        assert_eq!(completion_labels(&app), ["shift"]);
+        named(&mut app, Named::Tab, Code::Tab);
+        assert_eq!(editor(&app).text(), "key(\"ctrl+shift\")");
+        // `Ctrl+Space`: everything, with nothing typed; `Escape` closes it
+        // and keeps the editor.
+        let _ = app.update(Message::Editor(editor::Msg::Text(
+            iced::widget::text_editor::Action::Move(iced::widget::text_editor::Motion::DocumentEnd),
+        )));
+        type_code(&mut app, "\n");
+        press(
+            &mut app,
+            Key::Named(Named::Space),
+            Code::Space,
+            Modifiers::CTRL,
+        );
+        assert!(completion_labels(&app).len() > 20);
+        named(&mut app, Named::ArrowDown, Code::ArrowDown);
+        named(&mut app, Named::Escape, Code::Escape);
+        assert!(completion_labels(&app).is_empty());
+        assert!(app.editor.is_some());
+        // A name of the script, and snippets in `paste_snippet("`.
+        type_code(&mut app, "let client = 1;\ncl");
+        assert!(completion_labels(&app).contains(&"client".to_owned()));
+        app.snippets
+            .store()
+            .expect("store")
+            .add(flair_core::snippets::Snippet::new("Adresse", "1 rue X"))
+            .expect("valid");
+        named(&mut app, Named::Escape, Code::Escape);
+        type_code(&mut app, "ient;\npaste_snippet(\"");
+        assert_eq!(completion_labels(&app), ["Adresse"]);
+    }
+
+    #[test]
+    fn a_click_outside_a_popup_closes_it() {
+        use editor::{Msg, Popup};
+        let mut app = app();
+        let _ = app.new_macro();
+        let apps_open = |app: &Flair| {
+            editor(app)
+                .macro_part
+                .as_ref()
+                .is_some_and(|m| m.apps.is_some())
+        };
+        let _ = app.open_apps();
+        let _ = app.update(Message::Editor(Msg::ToggleIcons));
+        assert!(apps_open(&app) && editor(&app).icons.is_some());
+        // A click on the list keeps it; the other popup closes.
+        let _ = app.update(Message::Editor(Msg::PointerIn(Some(Popup::Apps))));
+        let _ = app.update(Message::MousePressed);
+        assert!(apps_open(&app), "the list under the pointer stays");
+        assert!(editor(&app).icons.is_none(), "the icons close");
+        // The button that opens a popup counts as the popup.
+        let _ = app.update(Message::Editor(Msg::PointerIn(Some(Popup::Icons))));
+        let _ = app.update(Message::Editor(Msg::ToggleIcons));
+        let _ = app.update(Message::MousePressed);
+        assert!(editor(&app).icons.is_some(), "the toggle opened the icons");
+        // Anywhere else: every popup closes.
+        let _ = app.update(Message::Editor(Msg::PointerIn(None)));
+        let _ = app.update(Message::MousePressed);
+        assert!(!apps_open(&app) && editor(&app).icons.is_none());
+    }
+
+    #[test]
+    fn a_combination_is_recorded_as_a_key_call() {
+        let mut app = app();
+        let _ = app.new_macro();
+        let ctrl_shift = Modifiers::CTRL | Modifiers::SHIFT;
+        let listen = |app: &mut Flair| {
+            press(app, Key::Character("k".into()), Code::KeyK, ctrl_shift);
+            assert_eq!(
+                status_listening(app),
+                editor::Listening::On,
+                "listening after Ctrl+Shift+K"
+            );
+        };
+        listen(&mut app);
+        // A modifier alone waits; the next key ends the combination.
+        press(
+            &mut app,
+            Key::Named(Named::Control),
+            Code::ControlLeft,
+            Modifiers::CTRL,
+        );
+        press(&mut app, Key::Character("t".into()), Code::KeyT, ctrl_shift);
+        assert_eq!(editor(&app).text(), "key(\"ctrl+shift+t\");");
+        // `Tab` and `Escape` are recorded too.
+        listen(&mut app);
+        named(&mut app, Named::Tab, Code::Tab);
+        listen(&mut app);
+        named(&mut app, Named::Escape, Code::Escape);
+        assert_eq!(
+            editor(&app).text(),
+            "key(\"ctrl+shift+t\");key(\"tab\");key(\"escape\");"
+        );
+        // The close request of `Alt+F4`: recorded, the window stays.
+        listen(&mut app);
+        let _ = app.update(Message::CloseRequested);
+        assert!(editor(&app).text().ends_with("key(\"alt+f4\");"));
+        assert!(app.editor.is_some());
+        assert_eq!(status_listening(&app), editor::Listening::Off);
+    }
+
+    fn status_listening(app: &Flair) -> editor::Listening {
+        app.editor
+            .as_deref()
+            .and_then(|e| e.macro_part.as_ref())
+            .map_or(editor::Listening::Off, |m| m.listening)
+    }
+
+    #[test]
+    fn a_trial_says_how_it_ended_and_what_it_printed() {
+        use flair_providers::macros::runtime::{Outcome, RunError};
+        let mut trial = self::app();
+        let _ = trial.new_macro();
+        type_code(&mut trial, "print(\"a\");\nkey(\"tab\");");
+        // A trial with an argument asks it first, over the editor.
+        let mut with_argument = self::app();
+        let _ = with_argument.new_macro();
+        type_code(&mut with_argument, "let c = arg(\"client\");");
+        press(
+            &mut with_argument,
+            Key::Named(Named::Enter),
+            Code::Enter,
+            Modifiers::CTRL | Modifiers::SHIFT,
+        );
+        assert!(with_argument.args.is_some());
+        assert!(with_argument.editor.is_some());
+
+        let done = |outcome, console: Vec<String>| MacroDone {
+            id: macro_run::TRIAL_ID.into(),
+            name: "Essai".into(),
+            outcome,
+            took: std::time::Duration::from_millis(3200),
+            console,
+        };
+        let _ = trial.update(Message::External(External::MacroDone(Box::new(done(
+            Outcome::Finished,
+            vec!["a".into()],
+        )))));
+        assert_eq!(
+            editor(&trial).footer.as_deref(),
+            Some("Essai terminé en 3,2 s")
+        );
+        let part = editor(&trial).macro_part.as_ref().expect("macro");
+        assert_eq!(part.console, ["a"]);
+        assert!(part.console_open);
+        press(
+            &mut trial,
+            Key::Character("o".into()),
+            Code::KeyO,
+            Modifiers::CTRL | Modifiers::SHIFT,
+        );
+        assert!(
+            !editor(&trial)
+                .macro_part
+                .as_ref()
+                .expect("macro")
+                .console_open
+        );
+
+        // An error: in the footer and on its line, the cursor there.
+        let _ = trial.update(Message::External(External::MacroDone(Box::new(done(
+            Outcome::Failed {
+                error: RunError::EndlessLoop,
+                line: Some(2),
+                function: None,
+            },
+            (0..30).map(|i| i.to_string()).collect(),
+        )))));
+        let e = editor(&trial);
+        let part = e.macro_part.as_ref().expect("macro");
+        let footer = e.footer.clone().unwrap_or_default();
+        assert!(footer.starts_with("Ligne 2 : "), "{footer}");
+        let mark = part.trial_mark.clone().expect("mark");
+        assert!(mark.error && mark.line == 2);
+        assert!(footer.ends_with(&mark.text));
+        assert_eq!(e.content.cursor().position.line, 1);
+        assert_eq!(part.console.len(), editor::CONSOLE_LINES);
+        assert_eq!(part.console[0], "10");
+        // The next edit: the check again.
+        type_code(&mut trial, " ");
+        assert_eq!(
+            editor(&trial)
+                .macro_part
+                .as_ref()
+                .and_then(|m| m.trial_mark.clone()),
+            None
+        );
     }
 
     #[test]

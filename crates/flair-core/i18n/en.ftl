@@ -464,7 +464,7 @@ keys-snippet-link = Ctrl+K
 keys-snippet-link-desc = In the editor: make a link of the selection
 keys-snippet-clear = Ctrl+Space
 keys-snippet-clear-desc = In the editor: remove the formatting of the selection
-keys-snippet-undo = Ctrl+Z, Ctrl+Shift+Z
+keys-snippet-undo = Ctrl+Z, Ctrl+Y
 keys-snippet-undo-desc = In the editor: undo, redo
 snippet-new = Create a snippet
 snippet-new-desc = Name, formatted text, icon, keyword and tags
@@ -608,11 +608,26 @@ macro-editor-edit = Edit the macro
 macro-editor-name-placeholder = Macro name
 macro-editor-keyword-placeholder = Keyword
 macro-editor-hotkey-placeholder = Shortcut
-macro-editor-code-placeholder = Script of the macro, for example key("ctrl+t");
-macro-editor-arguments = { $count ->
-    [one] 1 argument: { $names }
-   *[other] { $count } arguments: { $names }
-}
+macro-editor-code-placeholder =
+    Ctrl+Space: functions
+    Ctrl+Shift+K: record a combination
+    Ctrl+Shift+L: choose an application
+macro-editor-try = Try
+macro-editor-shift = Shift
+macro-editor-listening = Press the combination…
+macro-editor-console = Console ({ $count })
+macro-editor-console-empty = No line of print
+macro-editor-apps-placeholder = Search an application
+macro-editor-apps-none = No application found
+macro-complete-keyword = keyword
+macro-complete-name = of the script
+macro-complete-key = key
+macro-complete-app = application
+macro-complete-snippet = snippet
+macro-trial-name = Trial
+macro-trial-done = Trial finished in { $seconds } s
+macro-trial-stopped = Trial stopped
+macro-trial-stopped-line = Trial stopped at line { $line }
 macro-saved = Saved
 macro-hotkey-refused = { $hotkey } is already used by another application
 macro-hotkey-unavailable-row = Shortcut unavailable

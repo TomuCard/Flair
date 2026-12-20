@@ -1,18 +1,20 @@
-//! The editor on a macro (macros spec, section 4): opening it, the line
-//! under the code, the shortcut field, saving.
+//! The editor on a macro (macros spec, section 4): opening it, the check
+//! drawn on the lines of the code, the shortcut field, saving.
 //!
 //! Privacy: ids, lines and kinds of problems in the logs, never the script,
 //! the name nor the shortcut.
 
+use std::sync::Arc;
+
 use flair_core::ProviderKind;
-use flair_core::macros::check::{ArgumentKey, Checker};
+use flair_core::macros::check::Checker;
 use flair_core::macros::{self as core_macros, Field, Invalid, Macro, Taken};
 use flair_core::settings::Hotkey;
 use iced::Task;
-use iced::keyboard::key::Named;
+use iced::keyboard::key::{Named, Physical};
 use iced::keyboard::{Key, Modifiers};
 
-use super::{Editor, HOTKEY_ID, KEYWORD_ID, NAME_ID, Status, TAGS_ID, TEXT_ID};
+use super::{Editor, HOTKEY_ID, KEYWORD_ID, Mark, NAME_ID, TAGS_ID, TEXT_ID, code_layout};
 use crate::sources::flair_combo;
 use crate::ui::{FAVORITE_FLASH, FavoriteFlash, Flair, Message, after};
 
@@ -28,16 +30,21 @@ fn field_id(field: Field) -> &'static str {
 }
 
 /// The shortcut of a key pressed in the shortcut field; letters are
-/// logical keys. `None` for a key a shortcut cannot hold (a letter
-/// without modifier, a modifier alone).
-pub fn hotkey_of(key: &Key, modifiers: Modifiers) -> Option<Hotkey> {
+/// logical keys (where they are printed). A char that is no letter nor
+/// digit comes from the physical key: digits of AZERTY (`&` is `1`), and
+/// `Ctrl+Alt`, which is `AltGr` there (`Ctrl+Alt+E` types `€`). `None`
+/// for a key a shortcut cannot hold (a letter without modifier, a
+/// modifier alone).
+pub fn hotkey_of(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Hotkey> {
     let name = match key.as_ref() {
         Key::Character(c) => {
             let mut chars = c.chars();
             match (chars.next(), chars.next()) {
                 (Some('`'), None) => "Backquote".to_owned(),
                 (Some(c), None) if c.is_ascii_alphanumeric() => c.to_ascii_uppercase().to_string(),
-                _ => return None,
+                _ => super::macro_tools::physical_char(physical)?
+                    .to_ascii_uppercase()
+                    .to_string(),
             }
         }
         Key::Named(named) => match named {
@@ -159,8 +166,8 @@ impl Flair {
         Task::batch([self.resize(), self.focus_field(TEXT_ID)])
     }
 
-    /// The line under the code, after each change: the first error of the
-    /// script or of a field, else its first warning, else its arguments.
+    /// The check, after each change: the problems of the script on their
+    /// lines, the first problem of the fields on its field.
     pub(in crate::ui) fn refresh_macro_status(&mut self) {
         let Some(e) = self.editor.as_deref().filter(|e| e.is_macro()) else {
             return;
@@ -184,56 +191,51 @@ impl Flair {
             candidate.script = "-".into();
         }
         let invalid = self.validate_macro(&mut candidate).err();
-        let status = if script.trim().is_empty() {
-            // Said when saving, not while starting to type.
-            None
-        } else if let Some(p) = report.errors.first() {
-            Some(Status {
-                text: p.line_message(&self.i18n),
-                error: true,
-                line: Some(p.place.line),
-            })
-        } else if let Some(invalid) = invalid {
-            Some(Status {
-                text: self.macro_invalid_message(&invalid),
-                error: true,
-                line: None,
-            })
-        } else if let Some(p) = report.warnings.first() {
-            Some(Status {
-                text: p.line_message(&self.i18n),
-                error: false,
-                line: Some(p.place.line),
-            })
-        } else if report.arguments.is_empty() {
-            None
-        } else {
-            let names: Vec<String> = report
-                .arguments
-                .iter()
-                .map(|a| match &a.key {
-                    ArgumentKey::Named(name) => name.clone(),
-                    ArgumentKey::Unnamed { snippet, index } => format!("{snippet} {index}"),
-                })
-                .collect();
-            Some(Status {
-                text: self.i18n.t_args(
-                    "macro-editor-arguments",
-                    &[
-                        ("count", &names.len().to_string()),
-                        ("names", &names.join(", ")),
-                    ],
-                ),
-                error: false,
-                line: None,
-            })
-        };
+        let field_problem = invalid
+            .filter(|i| i.field() != Field::Script)
+            .map(|i| (i.field(), self.macro_invalid_message(&i)));
+        // Each problem on its line, the last line for those after it; one a
+        // line, errors first.
+        let lines = script.split('\n').count();
+        let mut marks: Vec<Mark> = Vec::new();
+        // An empty script is said when saving, not while starting to type.
+        let empty = script.trim().is_empty();
+        let problems = report
+            .errors
+            .iter()
+            .map(|p| (p, true))
+            .chain(report.warnings.iter().map(|p| (p, false)));
+        for (problem, error) in problems.filter(|_| !empty) {
+            let line = problem.place.line.clamp(1, lines);
+            if marks.iter().all(|m| m.line != line) {
+                marks.push(Mark {
+                    line,
+                    error,
+                    text: problem.message(&self.i18n),
+                });
+            }
+        }
+        marks.sort_by_key(|m| m.line);
         if let Some(part) = self
             .editor
             .as_deref_mut()
             .and_then(|e| e.macro_part.as_deref_mut())
         {
-            part.status = status;
+            part.marks = marks;
+            part.field_problem = field_problem;
+        }
+        self.refresh_code_layout();
+    }
+
+    /// The rows of the code, for the line numbers and the marks.
+    pub(in crate::ui) fn refresh_code_layout(&mut self) {
+        let Some(e) = self.editor.as_deref_mut() else {
+            return;
+        };
+        let text = e.text();
+        if let Some(part) = e.macro_part.as_deref_mut() {
+            let width = super::macro_view::code_text_width();
+            part.layout = Arc::new(code_layout::measure(&text, width));
         }
     }
 
@@ -260,20 +262,37 @@ impl Flair {
         self.i18n.t_args(invalid.message_id(), &args)
     }
 
-    /// `Ctrl+G`: the cursor on the line under the code.
+    /// `Ctrl+G`: the cursor on the next problem after its line, the first
+    /// one after the last.
     pub(in crate::ui) fn go_to_problem(&mut self) -> Task<Message> {
         let Some(e) = self.editor.as_deref_mut() else {
             return Task::none();
         };
-        let line = e
+        let current = e.content.cursor().position.line + 1;
+        let lines: Vec<usize> = e
             .macro_part
             .as_ref()
-            .and_then(|m| m.status.as_ref())
-            .and_then(|s| s.line);
-        if let Some(line) = line {
+            .map(|m| m.shown_marks().iter().map(|m| m.line).collect())
+            .unwrap_or_default();
+        let next = lines
+            .iter()
+            .find(|&&l| l > current)
+            .or_else(|| lines.first());
+        if let Some(&line) = next {
             e.go_to_line(line);
         }
-        self.focus_field(TEXT_ID)
+        Task::batch([self.focus_field(TEXT_ID), self.follow_cursor()])
+    }
+
+    /// The first error of the script, with its line, as the footer says it.
+    pub(in crate::ui) fn first_code_error(&self) -> Option<(usize, String)> {
+        let part = self.editor.as_deref()?.macro_part.as_deref()?;
+        let mark = part.marks.iter().find(|m| m.error)?;
+        let text = self.i18n.t_args(
+            "macro-line-message",
+            &[("line", &mark.line.to_string()), ("message", &mark.text)],
+        );
+        Some((mark.line, text))
     }
 
     /// A key in the shortcut field: it records the combination. `Tab`,
@@ -282,13 +301,14 @@ impl Flair {
     pub(in crate::ui) fn hotkey_field_key(
         &mut self,
         key: &Key,
+        physical: Physical,
         modifiers: Modifiers,
     ) -> Option<Task<Message>> {
         let plain = !modifiers.control() && !modifiers.alt() && !modifiers.logo();
         let hotkey = match key.as_ref() {
             Key::Named(Named::Tab | Named::Escape) if plain => return None,
             Key::Named(Named::Backspace | Named::Delete) => None,
-            _ => Some(hotkey_of(key, modifiers)?),
+            _ => Some(hotkey_of(key, physical, modifiers)?),
         };
         self.set_macro_hotkey(hotkey);
         Some(Task::none())
@@ -318,20 +338,14 @@ impl Flair {
         };
         let mut candidate = e.macro_candidate();
         let editing = e.macro_part.as_ref().is_some_and(|m| m.original.is_some());
-        let status = e.macro_part.as_ref().and_then(|m| m.status.clone());
         // An error of the script first: the cursor on its line.
-        if let Some(Status {
-            text,
-            error: true,
-            line: Some(line),
-        }) = status
-        {
+        if let Some((line, text)) = self.first_code_error() {
             tracing::info!(line, "macro not saved: error in the script");
             if let Some(e) = self.editor.as_deref_mut() {
                 e.footer = Some(text);
                 e.go_to_line(line);
             }
-            return self.focus_field(TEXT_ID);
+            return Task::batch([self.focus_field(TEXT_ID), self.follow_cursor()]);
         }
         if let Err(invalid) = self.validate_macro(&mut candidate) {
             return self.macro_not_saved(&invalid);
@@ -407,12 +421,17 @@ impl Flair {
 
 #[cfg(test)]
 mod tests {
+    use iced::keyboard::key::{Code, NativeCode};
+
     use super::*;
 
     #[test]
     fn keys_make_shortcuts() {
         let ctrl_alt = Modifiers::CTRL | Modifiers::ALT;
-        let shortcut = |key: Key, m: Modifiers| hotkey_of(&key, m).map(|h| h.to_string());
+        let shortcut = |key: Key, m: Modifiers| {
+            hotkey_of(&key, Physical::Unidentified(NativeCode::Unidentified), m)
+                .map(|h| h.to_string())
+        };
         assert_eq!(
             shortcut(Key::Character("t".into()), ctrl_alt).as_deref(),
             Some("Ctrl+Alt+T")
@@ -436,5 +455,32 @@ mod tests {
         );
         assert_eq!(shortcut(Key::Named(Named::Control), Modifiers::CTRL), None);
         assert_eq!(shortcut(Key::Character("é".into()), ctrl_alt), None);
+    }
+
+    #[test]
+    fn azerty_and_altgr_keys_make_shortcuts_by_their_place() {
+        let ctrl_alt = Modifiers::CTRL | Modifiers::ALT;
+        let shortcut = |key: &str, code: Code, m: Modifiers| {
+            hotkey_of(&Key::Character(key.into()), Physical::Code(code), m).map(|h| h.to_string())
+        };
+        // `Ctrl+Alt` is `AltGr` in AZERTY: `€`, `#` are typed.
+        assert_eq!(
+            shortcut("€", Code::KeyE, ctrl_alt).as_deref(),
+            Some("Ctrl+Alt+E")
+        );
+        assert_eq!(
+            shortcut("#", Code::Digit3, ctrl_alt).as_deref(),
+            Some("Ctrl+Alt+3")
+        );
+        // Digits without `Shift`: `&` is on `1`.
+        assert_eq!(
+            shortcut("&", Code::Digit1, Modifiers::CTRL).as_deref(),
+            Some("Ctrl+1")
+        );
+        // Letters stay where they are printed (`a` on the `Q` place).
+        assert_eq!(
+            shortcut("a", Code::KeyQ, ctrl_alt).as_deref(),
+            Some("Ctrl+Alt+A")
+        );
     }
 }

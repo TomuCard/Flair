@@ -24,7 +24,10 @@ pub fn rows(rest: &str, cx: &Context<'_>) -> Vec<Row> {
         ),
         completion: Some(format!(
             "{typed} {}",
-            cx.words.argument_shown("new").unwrap_or_default()
+            cx.words
+                .argument_shown("new_feminine")
+                .or_else(|| cx.words.argument_shown("new"))
+                .unwrap_or_default()
         )),
     };
     if cx.words.is_argument(rest, "new") {

@@ -15,6 +15,7 @@
 pub mod catalog;
 pub mod check;
 pub mod code;
+pub mod complete;
 pub mod engine;
 pub mod keys;
 pub mod lexer;

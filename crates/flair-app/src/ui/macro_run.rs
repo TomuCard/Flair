@@ -45,6 +45,9 @@ const FOCUS_WAIT: Duration = Duration::from_secs(2);
 #[cfg(target_os = "linux")]
 const OWN_KEYS_DELAY: Duration = Duration::from_millis(20);
 
+/// The id of a trial from the editor: its script is the draft.
+pub const TRIAL_ID: &str = "trial";
+
 /// The macro being played.
 pub struct Running {
     id: String,
@@ -62,11 +65,24 @@ impl Running {
 }
 
 /// The end of a macro, sent to the interface.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MacroDone {
     pub id: String,
     pub name: String,
     pub outcome: Outcome,
+    pub took: Duration,
+    /// What `print` said, for a trial (never logged).
+    pub console: Vec<String>,
+}
+
+impl std::fmt::Debug for MacroDone {
+    // Neither the name nor the console (privacy).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MacroDone")
+            .field("id", &self.id)
+            .field("took", &self.took)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Flair {
@@ -143,10 +159,15 @@ impl Flair {
         if self.running.is_some() {
             return Task::none();
         }
-        let found = self
-            .macros
-            .store()
-            .and_then(|mut store| store.get(id).map(|m| (m.script.clone(), m.name.clone())));
+        let trial = id == TRIAL_ID;
+        let found = if trial {
+            let name = self.trial_name();
+            self.editor.as_deref().map(|e| (e.text(), name))
+        } else {
+            self.macros
+                .store()
+                .and_then(|mut store| store.get(id).map(|m| (m.script.clone(), m.name.clone())))
+        };
         let Some((script, name)) = found else {
             return Task::none();
         };
@@ -154,7 +175,9 @@ impl Flair {
             // UI tests never type into the user's windows.
             return self.hide();
         };
-        sources.record_launch(&format!("{ID_PREFIX}{id}"));
+        if !trial {
+            sources.record_launch(&format!("{ID_PREFIX}{id}"));
+        }
         if self.visible
             && let Some(target) = self.macro_target
         {
@@ -180,7 +203,7 @@ impl Flair {
             timing: Timing::new(config),
             hotkey: flair_combo(&self.config),
             loop_limit: runtime::LOOP_LIMIT,
-            console: false,
+            console: trial,
         };
         let services = self.macro_services();
         let stop_key = Hotkey::parse_single(&config.stop_key).ok();
@@ -204,6 +227,8 @@ impl Flair {
                     id: thread_id,
                     name: thread_name,
                     outcome: report.outcome,
+                    took: report.took,
+                    console: report.console,
                 })));
             });
         match spawned {
@@ -233,9 +258,14 @@ impl Flair {
         let stopped = matches!(done.outcome, Outcome::Stopped { .. });
         let failed = matches!(done.outcome, Outcome::Failed { .. });
         crate::stats::count_macro(stopped, failed);
+        let trial = if done.id == TRIAL_ID {
+            self.trial_done(&done)
+        } else {
+            Task::none()
+        };
         match self.macro_notice(&done) {
-            Some(notice) => self.notify(notice),
-            None => Task::none(),
+            Some(notice) => Task::batch([trial, self.notify(notice)]),
+            None => trial,
         }
     }
 
@@ -291,7 +321,7 @@ impl Flair {
     }
 
     /// One sentence, in the interface language.
-    fn run_error_message(&self, error: &RunError) -> String {
+    pub(super) fn run_error_message(&self, error: &RunError) -> String {
         let t = |id: &str| self.i18n.t(id);
         let problem = |kind: ProblemKind| {
             capitalize(

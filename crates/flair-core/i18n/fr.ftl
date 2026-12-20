@@ -473,7 +473,7 @@ keys-snippet-link = Ctrl+K
 keys-snippet-link-desc = Dans l'éditeur : faire un lien de la sélection
 keys-snippet-clear = Ctrl+Espace
 keys-snippet-clear-desc = Dans l'éditeur : retirer la mise en forme de la sélection
-keys-snippet-undo = Ctrl+Z, Ctrl+Maj+Z
+keys-snippet-undo = Ctrl+Z, Ctrl+Y
 keys-snippet-undo-desc = Dans l'éditeur : annuler, rétablir
 snippet-new = Créer un snippet
 snippet-new-desc = Nom, texte mis en forme, icône, mot-clé et tags
@@ -617,11 +617,26 @@ macro-editor-edit = Modifier la macro
 macro-editor-name-placeholder = Nom de la macro
 macro-editor-keyword-placeholder = Mot-clé
 macro-editor-hotkey-placeholder = Raccourci
-macro-editor-code-placeholder = Script de la macro, par exemple key("ctrl+t");
-macro-editor-arguments = { $count ->
-    [one] 1 argument : { $names }
-   *[other] { $count } arguments : { $names }
-}
+macro-editor-code-placeholder =
+    Ctrl+Espace : fonctions
+    Ctrl+Maj+K : enregistrer une combinaison
+    Ctrl+Maj+L : choisir une application
+macro-editor-try = Essayer
+macro-editor-shift = Maj
+macro-editor-listening = Appuyez sur la combinaison…
+macro-editor-console = Console ({ $count })
+macro-editor-console-empty = Aucune ligne de print
+macro-editor-apps-placeholder = Chercher une application
+macro-editor-apps-none = Aucune application trouvée
+macro-complete-keyword = mot-clé
+macro-complete-name = du script
+macro-complete-key = touche
+macro-complete-app = application
+macro-complete-snippet = snippet
+macro-trial-name = Essai
+macro-trial-done = Essai terminé en { $seconds } s
+macro-trial-stopped = Essai arrêté
+macro-trial-stopped-line = Essai arrêté ligne { $line }
 macro-saved = Enregistrée
 macro-hotkey-refused = { $hotkey } est déjà pris par une autre application
 macro-hotkey-unavailable-row = Raccourci indisponible

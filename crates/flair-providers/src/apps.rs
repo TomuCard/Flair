@@ -160,6 +160,16 @@ impl AppsProvider {
             .map(|e| e.app.title(&texts.lang).to_owned())
     }
 
+    /// Every application, by name (the list of the macro editor).
+    pub fn all(&self) -> Vec<ResultItem> {
+        let (Ok(texts), Ok(index)) = (self.shared.texts.read(), self.shared.index.read()) else {
+            return Vec::new();
+        };
+        let mut items: Vec<ResultItem> = index.entries.iter().map(|e| result(e, &texts)).collect();
+        items.sort_by_key(|i| flair_core::rank::fold_text(&i.title));
+        items
+    }
+
     /// Time since the last completed scan, if any.
     pub fn age(&self) -> Option<Duration> {
         self.shared

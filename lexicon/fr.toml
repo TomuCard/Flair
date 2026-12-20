@@ -855,6 +855,8 @@ uninstall = ["désinstaller"]
 test = ["test", "essai"]
 expansion = ["expansion"]
 new = ["nouveau", "nouvelle", "nouvel", "créer", "ajouter un"]
+# Shown after `> macro` (feminine); `new` accepts it too.
+new_feminine = ["nouvelle"]
 on = ["oui", "activer", "activé", "vrai"]
 off = ["non", "désactiver", "désactivé", "faux"]
 add = ["ajouter", "ajoute"]
