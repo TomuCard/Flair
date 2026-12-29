@@ -140,7 +140,7 @@ pub fn snapshot() -> Snapshot {
         ram_bytes: flair_platform::memory::resident_bytes(),
         // File change batches wake Flair up too.
         wakeups: wakeups() + files.map_or(0, |f| f.events),
-        last_show_ms: (last_show > 0).then(|| last_show as f64 / 1000.0),
+        last_show_ms: (last_show > 0).then_some(last_show as f64 / 1000.0),
         renderer: flair_platform::renderer::active_name(),
         visible: VISIBLE.load(Ordering::Relaxed),
         hotkey: HOTKEY.lock().map(|h| h.clone()).unwrap_or_default(),
