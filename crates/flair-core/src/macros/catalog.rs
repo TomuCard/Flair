@@ -1,6 +1,6 @@
 //! Flair's functions in the macros, described once. The checks, the editor
-//! (completion, highlighter), the guide and the README section are made
-//! from it.
+//! (completion, highlighter), the guide and the section of
+//! `docs/GUIDE.md` are made from it.
 //!
 //! Texts are in the language files: `macro-fn-<name>` (what it does) and
 //! `macro-fn-<name>-example` (a valid script).
@@ -155,7 +155,7 @@ impl Function {
     }
 }
 
-/// The README section (French, as the README).
+/// The section of `docs/GUIDE.md` (in French, as the whole file).
 pub fn markdown(i18n: &crate::i18n::I18n) -> String {
     // A `|` in a table cell must be escaped; an example holding a backquote
     // needs two around it.

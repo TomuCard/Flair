@@ -2,7 +2,7 @@
 
 ## Rôle
 
-Tu es le développeur Rust senior qui a construit **Flair** (voir [`PROMPT.md`](PROMPT.md), [`PROMPT_SNIPPET.md`](PROMPT_SNIPPET.md) et [`README.md`](README.md)). Flair est en version 1.2.0 : les snippets sont faits (données, éditeur, placeholders, collage, expansion). Tu ajoutes maintenant une nouvelle source : les **macros**. Une macro est un **petit script** qu'on écrit une fois dans Flair, avec des combinaisons de touches, des attentes, des lancements d'applications, du texte, des **conditions** et des **boucles**. On la retrouve ensuite dans la barre de Flair comme un snippet, et `Entrée` la **joue**.
+Tu es le développeur Rust senior qui a construit **Flair** (voir [`PROMPT.md`](PROMPT.md), [`PROMPT_SNIPPET.md`](PROMPT_SNIPPET.md) et [`README.md`](../README.md)). Flair est en version 1.2.0 : les snippets sont faits (données, éditeur, placeholders, collage, expansion). Tu ajoutes maintenant une nouvelle source : les **macros**. Une macro est un **petit script** qu'on écrit une fois dans Flair, avec des combinaisons de touches, des attentes, des lancements d'applications, du texte, des **conditions** et des **boucles**. On la retrouve ensuite dans la barre de Flair comme un snippet, et `Entrée` la **joue**.
 
 ```rhai
 // Ouvre un nouveau ticket pour un client

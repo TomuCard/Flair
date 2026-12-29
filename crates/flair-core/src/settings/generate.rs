@@ -1,5 +1,5 @@
 //! Generation of documents from the registry: the commented default
-//! `config.toml` and the Markdown settings table of the README.
+//! `config.toml` and the Markdown settings table of `docs/GUIDE.md`.
 
 use std::fmt::Write as _;
 
@@ -117,7 +117,7 @@ pub fn default_config_text(lang: Lang) -> String {
     out
 }
 
-/// Markdown table of all settings, for the README.
+/// Markdown table of all settings, for `docs/GUIDE.md`.
 pub fn settings_markdown(lang: Lang) -> String {
     let mut out = String::new();
     let (key, default, desc) = match lang {

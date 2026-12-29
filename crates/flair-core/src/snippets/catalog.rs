@@ -1,6 +1,6 @@
 //! Every placeholder, its options and the modifiers, described once. The
 //! analysis, the editor picker, the `{` proposal, the highlighter, the guide
-//! (`> aide snippets`) and the README section are made from it.
+//! (`> aide snippets`) and the section of `docs/GUIDE.md` are made from it.
 //!
 //! Texts are in the language files: `placeholder-<name>` (short
 //! description), `placeholder-<name>-help` (what it gives, its options),
@@ -154,8 +154,8 @@ impl Entry {
     }
 }
 
-/// The README section: the placeholders, then the modifiers (French, as
-/// the README).
+/// The section of `docs/GUIDE.md`: the placeholders, then the modifiers (in
+/// French, as the whole file).
 pub fn markdown(i18n: &crate::i18n::I18n) -> String {
     // A `|` in a table cell must be escaped.
     let cell = |text: String| text.replace('|', "\\|");

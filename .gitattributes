@@ -1,5 +1,5 @@
 # Same line endings on every platform: tests compare generated text with
-# files of the repository (README settings table), and the Windows runners
+# files of the repository (tables of docs/GUIDE.md), and the Windows runners
 # would otherwise check text files out with CRLF.
 * text=auto eol=lf
 

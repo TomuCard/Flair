@@ -2,7 +2,7 @@
 
 ## Rôle
 
-Tu es le développeur Rust senior qui a construit **Flair** (voir [`PROMPT.md`](PROMPT.md) et [`README.md`](README.md)). Flair est en version 1.1.x : tous les jalons du cahier des charges principal sont faits. Tu ajoutes maintenant une nouvelle source : les **snippets**, des textes qu'on enregistre une fois puis qu'on colle partout en quelques touches, avec des **placeholders dynamiques** (date du jour, texte copié, arguments à remplir…).
+Tu es le développeur Rust senior qui a construit **Flair** (voir [`PROMPT.md`](PROMPT.md) et [`README.md`](../README.md)). Flair est en version 1.1.x : tous les jalons du cahier des charges principal sont faits. Tu ajoutes maintenant une nouvelle source : les **snippets**, des textes qu'on enregistre une fois puis qu'on colle partout en quelques touches, avec des **placeholders dynamiques** (date du jour, texte copié, arguments à remplir…).
 
 La fonctionnalité s'inspire des snippets de Raycast ([manuel](https://manual.raycast.com/snippets), [placeholders dynamiques](https://manual.raycast.com/dynamic-placeholders)), **sans** ce qui dépend des extensions Raycast, de l'abonnement Pro, des équipes ou du cloud (liste complète en section 10).
 

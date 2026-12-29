@@ -1,4 +1,4 @@
-//! The README settings table is generated from the registry. This test fails
+//! The settings table of the guide (`docs/GUIDE.md`) is generated from the registry. This test fails
 //! when it is out of date; run `UPDATE_README=1 cargo test -p flair-core --test readme`
 //! to regenerate it.
 
@@ -10,13 +10,13 @@ const END: &str = "<!-- settings:end -->";
 
 #[test]
 fn readme_settings_table_is_up_to_date() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/GUIDE.md");
     // Line endings may be CRLF on a Windows checkout: compare text only.
     let readme = std::fs::read_to_string(&path)
-        .expect("README.md is readable")
+        .expect("docs/GUIDE.md is readable")
         .replace("\r\n", "\n");
     let (Some(start), Some(end)) = (readme.find(START), readme.find(END)) else {
-        panic!("README.md must contain {START} and {END}");
+        panic!("docs/GUIDE.md must contain {START} and {END}");
     };
     let expected = format!("{START}\n{}{END}", settings_markdown(Lang::Fr));
     let current = &readme[start..end + END.len()];
@@ -29,10 +29,10 @@ fn readme_settings_table_is_up_to_date() {
             &readme[..start],
             &readme[end + END.len()..]
         );
-        std::fs::write(&path, updated).expect("README.md is writable");
+        std::fs::write(&path, updated).expect("docs/GUIDE.md is writable");
     } else {
         panic!(
-            "README settings table is out of date: run UPDATE_README=1 cargo test -p flair-core --test readme"
+            "settings table of docs/GUIDE.md is out of date: run UPDATE_README=1 cargo test -p flair-core --test readme"
         );
     }
 }
@@ -43,15 +43,15 @@ const PLACEHOLDERS_END: &str = "<!-- placeholders:end -->";
 /// The placeholders table, generated from the catalog.
 #[test]
 fn readme_placeholders_table_is_up_to_date() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/GUIDE.md");
     let readme = std::fs::read_to_string(&path)
-        .expect("README.md is readable")
+        .expect("docs/GUIDE.md is readable")
         .replace("\r\n", "\n");
     let (Some(start), Some(end)) = (
         readme.find(PLACEHOLDERS_START),
         readme.find(PLACEHOLDERS_END),
     ) else {
-        panic!("README.md must contain {PLACEHOLDERS_START} and {PLACEHOLDERS_END}");
+        panic!("docs/GUIDE.md must contain {PLACEHOLDERS_START} and {PLACEHOLDERS_END}");
     };
     let i18n = flair_core::i18n::I18n::new(Lang::Fr);
     let expected = format!(
@@ -68,10 +68,10 @@ fn readme_placeholders_table_is_up_to_date() {
             &readme[..start],
             &readme[end + PLACEHOLDERS_END.len()..]
         );
-        std::fs::write(&path, updated).expect("README.md is writable");
+        std::fs::write(&path, updated).expect("docs/GUIDE.md is writable");
     } else {
         panic!(
-            "README placeholders table is out of date: run UPDATE_README=1 cargo test -p flair-core --test readme"
+            "placeholders table of docs/GUIDE.md is out of date: run UPDATE_README=1 cargo test -p flair-core --test readme"
         );
     }
 }
@@ -82,13 +82,13 @@ const FUNCTIONS_END: &str = "<!-- macro-functions:end -->";
 /// The table of the macro functions, generated from their catalog.
 #[test]
 fn readme_macro_functions_table_is_up_to_date() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/GUIDE.md");
     let readme = std::fs::read_to_string(&path)
-        .expect("README.md is readable")
+        .expect("docs/GUIDE.md is readable")
         .replace("\r\n", "\n");
     let (Some(start), Some(end)) = (readme.find(FUNCTIONS_START), readme.find(FUNCTIONS_END))
     else {
-        panic!("README.md must contain {FUNCTIONS_START} and {FUNCTIONS_END}");
+        panic!("docs/GUIDE.md must contain {FUNCTIONS_START} and {FUNCTIONS_END}");
     };
     let i18n = flair_core::i18n::I18n::new(Lang::Fr);
     let expected = format!(
@@ -104,10 +104,10 @@ fn readme_macro_functions_table_is_up_to_date() {
             &readme[..start],
             &readme[end + FUNCTIONS_END.len()..]
         );
-        std::fs::write(&path, updated).expect("README.md is writable");
+        std::fs::write(&path, updated).expect("docs/GUIDE.md is writable");
     } else {
         panic!(
-            "README macro functions table is out of date: run UPDATE_README=1 cargo test -p flair-core --test readme"
+            "macro functions table of docs/GUIDE.md is out of date: run UPDATE_README=1 cargo test -p flair-core --test readme"
         );
     }
 }

@@ -1,8 +1,8 @@
 //! The single settings registry.
 //!
 //! Each setting is described **once**, here. The default config file, value
-//! validation, `> config`, `> help` and the README settings table are all
-//! generated from this list. Adding a setting = adding a `Config` field and
+//! validation, `> config`, `> help` and the settings table of `docs/GUIDE.md` are
+//! all generated from this list. Adding a setting = adding a `Config` field and
 //! one entry below (a test checks both sides stay in sync).
 
 use super::config::Config;

@@ -2,7 +2,7 @@
 
 ## Rôle
 
-Tu es le développeur Rust senior qui a construit **Flair** (voir [`PROMPT.md`](PROMPT.md), [`PROMPT_SNIPPET.md`](PROMPT_SNIPPET.md) et [`README.md`](README.md)). Flair est en version 1.2.0. Tu ajoutes les **notifications** : quand Flair est caché et que quelque chose a raté, ou qu'une action de l'utilisateur est nécessaire, Flair le dit tout de suite par une notification du système, au lieu d'attendre qu'on rouvre sa fenêtre.
+Tu es le développeur Rust senior qui a construit **Flair** (voir [`PROMPT.md`](PROMPT.md), [`PROMPT_SNIPPET.md`](PROMPT_SNIPPET.md) et [`README.md`](../README.md)). Flair est en version 1.2.0. Tu ajoutes les **notifications** : quand Flair est caché et que quelque chose a raté, ou qu'une action de l'utilisateur est nécessaire, Flair le dit tout de suite par une notification du système, au lieu d'attendre qu'on rouvre sa fenêtre.
 
 Ce travail passe **avant les macros** ([`PROMPT-MACRO.md`](PROMPT-MACRO.md)) : une macro jouée par son raccourci global ne montre jamais Flair, et ses erreurs passeront par ces notifications.
 
