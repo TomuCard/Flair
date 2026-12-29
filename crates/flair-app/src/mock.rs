@@ -266,7 +266,7 @@ fn fuzzy(query: &str, title: &str) -> Option<(f32, Vec<u32>)> {
             qi += 1;
         }
     }
-    (qi == q.len()).then(|| (len as f32 / t.len() as f32, indices))
+    (qi == q.len()).then_some((len as f32 / t.len() as f32, indices))
 }
 
 #[cfg(test)]
