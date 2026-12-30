@@ -175,6 +175,27 @@ fn a_snippet_is_pasted_and_the_clipboard_restored() {
     assert_eq!(clipboard::text().as_deref(), Some("entre-temps"));
     editor.keys();
 
+    // A password copied before: put back as a password, out of the
+    // histories, and still cleared in time.
+    let password = zeroize::Zeroizing::new(String::from("PASS-zebre"));
+    assert!(clipboard::set_secret(password, Duration::from_secs(3)));
+    let copied = Instant::now();
+    let paster = std::thread::spawn(move || paste::paste(&target, job(0)));
+    let keys = editor.keys();
+    assert_eq!(paster.join().expect("thread"), Ok(()));
+    let v = keys.iter().find(|k| k.0 == V).expect("Ctrl+V received");
+    assert_eq!(v.2.as_deref(), Some("Bonjour  !"));
+    let raw = || arboard::Clipboard::new().ok()?.get_text().ok();
+    // First: answered once the clipboard was put back.
+    assert_eq!(clipboard::text(), None, "hidden from the rest of Flair");
+    assert_eq!(raw().as_deref(), Some("PASS-zebre"));
+    assert!(
+        copied.elapsed() < Duration::from_secs(3),
+        "too slow to tell"
+    );
+    std::thread::sleep(Duration::from_secs(4).saturating_sub(copied.elapsed()));
+    assert!(raw().unwrap_or_default().is_empty());
+
     // A terminal takes the focus: nothing is typed there for the editor,
     // and the snippet stays in the clipboard.
     let terminal = TestWindow::open("kitty");

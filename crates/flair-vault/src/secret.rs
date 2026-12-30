@@ -18,6 +18,11 @@ impl SecretText {
         &self.0
     }
 
+    /// The text itself, still erased when dropped.
+    pub fn into_zeroizing(self) -> Zeroizing<String> {
+        self.0
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

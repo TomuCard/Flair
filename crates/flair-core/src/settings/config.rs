@@ -30,6 +30,7 @@ pub struct Config {
     pub providers: ProvidersConfig,
     pub snippets: SnippetsConfig,
     pub macros: MacrosConfig,
+    pub vault: VaultConfig,
     pub notifications: NotificationsConfig,
     pub update: UpdateConfig,
     pub web: Vec<WebEngine>,
@@ -55,6 +56,7 @@ impl Default for Config {
             providers: ProvidersConfig::default(),
             snippets: SnippetsConfig::default(),
             macros: MacrosConfig::default(),
+            vault: VaultConfig::default(),
             notifications: NotificationsConfig::default(),
             update: UpdateConfig::default(),
             web: WebEngine::defaults(),
@@ -249,6 +251,7 @@ pub struct ProvidersConfig {
     pub system: bool,
     pub snippets: bool,
     pub macros: bool,
+    pub vault: bool,
 }
 
 impl Default for ProvidersConfig {
@@ -260,6 +263,7 @@ impl Default for ProvidersConfig {
             system: true,
             snippets: true,
             macros: true,
+            vault: true,
         }
     }
 }
@@ -345,6 +349,101 @@ impl Default for MacrosConfig {
             stop_key: "Escape".into(),
             launch_blind_wait: 2000,
             restore_clipboard: true,
+        }
+    }
+}
+
+/// The password vault.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VaultConfig {
+    /// Path of the vault; empty: `vault/flair.kdbx` of the data folder.
+    pub file: String,
+    /// Seconds before a copied password is cleared.
+    pub clipboard_clear: u32,
+    /// Ctrl+V also presses Enter at the end.
+    pub type_enter: bool,
+    /// Closes the vault with the session or when the computer sleeps.
+    pub lock_with_session: bool,
+    /// Minutes without use before closing the vault; 0: never.
+    pub lock_after: u32,
+    /// The last choices of the generator page.
+    pub generator: GeneratorConfig,
+}
+
+impl Default for VaultConfig {
+    fn default() -> Self {
+        Self {
+            file: String::new(),
+            clipboard_clear: 30,
+            type_enter: false,
+            lock_with_session: false,
+            lock_after: 0,
+            generator: GeneratorConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GeneratorConfig {
+    pub mode: GeneratorMode,
+    pub length: u8,
+    pub symbols: bool,
+    pub uppercase: bool,
+    pub digits: bool,
+    /// Without `0 O o 1 l I`.
+    pub avoid_ambiguous: bool,
+    pub words: u8,
+    pub separator: Separator,
+    pub capitalize: bool,
+    pub add_digit: bool,
+}
+
+impl Default for GeneratorConfig {
+    fn default() -> Self {
+        Self {
+            mode: GeneratorMode::Characters,
+            length: 24,
+            symbols: true,
+            uppercase: true,
+            digits: true,
+            avoid_ambiguous: true,
+            words: 6,
+            separator: Separator::Dash,
+            capitalize: false,
+            add_digit: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GeneratorMode {
+    Characters,
+    Words,
+}
+
+/// Between the words of a passphrase. Named, so that `> config` can show and
+/// read a space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Separator {
+    Dash,
+    Dot,
+    Underscore,
+    Space,
+}
+
+impl Separator {
+    pub const ALL: [Self; 4] = [Self::Dash, Self::Dot, Self::Underscore, Self::Space];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Dash => "-",
+            Self::Dot => ".",
+            Self::Underscore => "_",
+            Self::Space => " ",
         }
     }
 }

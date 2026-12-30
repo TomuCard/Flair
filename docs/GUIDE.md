@@ -507,6 +507,7 @@ Réglages (table générée depuis le registre, `UPDATE_README=1 cargo test -p f
 | `providers.system` | `true` | Verrouiller, éteindre, redémarrer… |
 | `providers.snippets` | `true` | Rechercher dans les snippets |
 | `providers.macros` | `true` | Rechercher dans les macros |
+| `providers.vault` | `true` | Rechercher dans le coffre de mots de passe avec * |
 | `snippets.primary_action` | `"paste"` | Ce que fait Entrée sur un snippet : coller ou copier (copier sous Wayland) (paste \| copy) |
 | `snippets.restore_clipboard` | `true` | Remettre l'ancien texte du presse-papier après un collage |
 | `snippets.paste_delay` | `50` | Millisecondes entre le retour du focus et Ctrl+V (0 à 1000) |
@@ -522,6 +523,21 @@ Réglages (table générée depuis le registre, `UPDATE_README=1 cargo test -p f
 | `macros.stop_key` | `"Escape"` | Touche qui arrête la macro en cours (Escape, Pause, Ctrl+Escape…) |
 | `macros.launch_blind_wait` | `2000` | Millisecondes d'attente de launch() quand Flair ne voit pas les fenêtres (Wayland sans l'extension) (0 à 60000) |
 | `macros.restore_clipboard` | `true` | Remettre le texte du presse-papier après la macro |
+| `vault.file` | `""` | Fichier KeePass (.kdbx) du coffre ; vide : le coffre du dossier de données |
+| `vault.clipboard_clear` | `30` | Secondes avant d'effacer un mot de passe copié (10 à 300) |
+| `vault.type_enter` | `false` | Ctrl+V appuie aussi sur Entrée après avoir écrit le mot de passe |
+| `vault.lock_with_session` | `false` | Fermer le coffre quand la session se verrouille ou que l'ordinateur se met en veille |
+| `vault.lock_after` | `0` | Minutes sans utilisation avant de fermer le coffre ; 0 : jamais (0 à 1440) |
+| `vault.generator.mode` | `"characters"` | Dernier onglet du générateur : caractères ou mots (characters \| words) |
+| `vault.generator.length` | `24` | Nombre de caractères d'un mot de passe généré (8 à 64) |
+| `vault.generator.symbols` | `true` | Mettre des symboles dans un mot de passe généré |
+| `vault.generator.uppercase` | `true` | Mettre des majuscules dans un mot de passe généré |
+| `vault.generator.digits` | `true` | Mettre des chiffres dans un mot de passe généré |
+| `vault.generator.avoid_ambiguous` | `true` | Ne jamais tirer 0 O o 1 l I, faciles à confondre |
+| `vault.generator.words` | `6` | Nombre de mots d'une phrase générée (3 à 12) |
+| `vault.generator.separator` | `"dash"` | Entre les mots d'une phrase générée : tiret, point, tiret bas ou espace (dash \| dot \| underscore \| space) |
+| `vault.generator.capitalize` | `false` | Commencer chaque mot d'une phrase générée par une majuscule |
+| `vault.generator.add_digit` | `false` | Ajouter un chiffre à un mot de la phrase, pour les sites qui l'exigent |
 | `notifications.enabled` | `true` | Notifier les problèmes quand Flair est caché |
 | `update.channel` | `"stable"` | beta : pré-versions, à chaque nouveauté ; stable : versions taguées (beta \| stable) |
 | `update.auto_check` | `true` | Vérifier au plus une fois par jour, à l'ouverture de Flair |

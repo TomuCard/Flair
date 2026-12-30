@@ -54,6 +54,7 @@ svg_handle!(RESTART, "../../../assets/ui-icons/rotate-ccw.svg");
 svg_handle!(LOG_OUT, "../../../assets/ui-icons/log-out.svg");
 svg_handle!(TRASH, "../../../assets/ui-icons/trash-2.svg");
 svg_handle!(KEYBOARD, "../../../assets/ui-icons/keyboard.svg");
+svg_handle!(KEY, "../../../assets/ui-icons/key-round.svg");
 
 // Icons a snippet or a macro can have (`SnippetIcon`).
 svg_handle!(SNIPPET_FILE_TEXT, "../../../assets/ui-icons/file-text.svg");
@@ -158,6 +159,7 @@ pub fn builtin(icon: BuiltinIcon) -> svg::Handle {
         BuiltinIcon::LogOut => &LOG_OUT,
         BuiltinIcon::Trash => &TRASH,
         BuiltinIcon::Keyboard => &KEYBOARD,
+        BuiltinIcon::Key => &KEY,
         BuiltinIcon::Snippet(icon) => snippet_icon(icon),
     };
     (*handle).clone()

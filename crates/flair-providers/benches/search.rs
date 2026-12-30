@@ -1,7 +1,8 @@
 //! Benchmarks of the hot paths: one keystroke must answer within 16 ms for
 //! apps and calculations, 50 ms for files (spec, section 3); 2 ms for 5 000
-//! snippets (`PROMPT_SNIPPET.md`, section 3.1) and for 2 000 macros
-//! (`PROMPT-MACRO.md`, section 5.5).
+//! snippets (`PROMPT_SNIPPET.md`, section 3.1), for 2 000 macros
+//! (`PROMPT-MACRO.md`, section 5.5) and for 2 000 accounts of the vault
+//! (`PROMPT-MOTS-DE-PASSE.md`, section 3).
 //!
 //! `cargo bench -p flair-providers`
 
@@ -181,5 +182,41 @@ fn macros(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, calculator, files, apps, snippets, macros);
+fn vault(c: &mut Criterion) {
+    use flair_core::Query;
+    use flair_core::i18n::{I18n, Lang};
+    use flair_core::provider::Provider;
+    use flair_providers::vault::{Texts, Vault, VaultProvider};
+    use flair_vault::{Draft, Session};
+
+    let dir = std::env::temp_dir().join(format!("flair-bench-vault-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("bench.kdbx");
+    let session = Session::create_for_tests(&path, &"correct horse battery".into()).unwrap();
+    let drafts = (0..2000)
+        .map(|i| Draft {
+            name: format!("Compte numéro {i} de démonstration"),
+            user: format!("jeanne.martin{i}@exemple.fr"),
+            url: format!("https://connexion.site{i}.exemple.fr/compte"),
+            password: "correct horse battery".into(),
+            ..Draft::default()
+        })
+        .collect();
+    session.add_for_tests(drafts).unwrap();
+    let vault = Vault::new(path);
+    vault.open(session);
+    let provider = VaultProvider::new(vault, Texts::new(&I18n::new(Lang::Fr)), false);
+    let cancel = CancellationToken::new();
+    let mut group = c.benchmark_group("vault_2000");
+    for input in ["*", "* compte", "* site42", "* jeanne démo", "* zzz"] {
+        let query = Query::parse(input);
+        group.bench_function(input, |b| {
+            b.iter(|| provider.query(black_box(&query), &cancel))
+        });
+    }
+    group.finish();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+criterion_group!(benches, calculator, files, apps, snippets, macros, vault);
 criterion_main!(benches);

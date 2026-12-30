@@ -25,6 +25,7 @@ use flair_providers::files::{self, FilesProvider};
 use flair_providers::macros::{self, MacrosProvider, SharedMacros};
 use flair_providers::snippets::{self as snippets, SharedSnippets, SnippetsProvider};
 use flair_providers::system::{self, SystemProvider};
+use flair_providers::vault::{self, Vault, VaultProvider};
 use flair_providers::web::{self, Engine, WebProvider};
 
 #[derive(Clone)]
@@ -38,11 +39,14 @@ pub struct Sources {
     pub snippets: SharedSnippets,
     /// The user's macros, read at the first use.
     pub macros: SharedMacros,
+    /// The password vault, open or closed.
+    pub vault: Vault,
     /// Snippets can be pasted into the window used before Flair (updated at
     /// each show).
     pub can_paste: Arc<AtomicBool>,
     rates: Arc<RatesStore>,
     lexicon_dir: PathBuf,
+    data_dir: PathBuf,
 }
 
 /// Exchange rates older than this are fetched again (the ECB publishes
@@ -192,6 +196,21 @@ impl RatesStore {
     }
 }
 
+/// The file of the vault: the setting, or the one of the data folder.
+pub fn vault_file(config: &Config, data_dir: &std::path::Path) -> PathBuf {
+    let file = config.vault.file.trim();
+    if file.is_empty() {
+        data_dir.join(VAULT_DIR).join(VAULT_NAME)
+    } else {
+        // An absolute path stays as it is.
+        data_dir.join(file)
+    }
+}
+
+/// Folder of the vault in the data folder, and its name there.
+pub const VAULT_DIR: &str = "vault";
+const VAULT_NAME: &str = "flair.kdbx";
+
 /// Flair's global shortcut, which no macro may press.
 pub fn flair_combo(config: &Config) -> Option<KeyCombo> {
     Hotkey::parse(&config.hotkey)
@@ -318,9 +337,11 @@ impl Sources {
             history,
             snippets,
             macros,
+            vault: Vault::new(vault_file(config, &paths.data_dir)),
             can_paste: Arc::default(),
             rates,
             lexicon_dir,
+            data_dir: paths.data_dir.clone(),
         }
     }
 
@@ -342,6 +363,13 @@ impl Sources {
         }
         if config.providers.macros {
             sources.push(Arc::new(self.macros_provider(i18n, config)));
+        }
+        if config.providers.vault {
+            sources.push(Arc::new(VaultProvider::new(
+                self.vault.clone(),
+                vault::Texts::new(i18n),
+                !config.vault.file.trim().is_empty(),
+            )));
         }
         if config.providers.system {
             sources.push(Arc::new(SystemProvider::new(
@@ -422,6 +450,9 @@ impl Sources {
     pub fn reload(&self, config: &Config, i18n: &I18n) {
         self.apps.set_texts(texts(i18n));
         self.files.reconfigure(files_settings(config));
+        if self.vault.set_file(&vault_file(config, &self.data_dir)) {
+            tracing::info!("vault closed: another file");
+        }
         if config.calc.currency {
             self.rates.enable();
         }

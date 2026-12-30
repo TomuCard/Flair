@@ -233,6 +233,9 @@ impl Flair {
         if let Some(args) = self.args.as_deref() {
             return operation::focus(args.focused_field());
         }
+        if let Some(gate) = self.vault.gate.as_deref() {
+            return operation::focus(gate.focused_field());
+        }
         match self.editor.as_deref() {
             Some(e) => operation::focus(e.focus.clone().unwrap_or_else(|| Id::new(TEXT_ID))),
             None => operation::focus(Id::new(INPUT_ID)),

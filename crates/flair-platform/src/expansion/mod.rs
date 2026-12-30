@@ -10,7 +10,7 @@
 //! memory; nothing is written or logged. In the excluded applications they
 //! are not even kept.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use flair_core::settings::Hotkey;
@@ -31,8 +31,11 @@ static KEYSTROKES: AtomicU64 = AtomicU64::new(0);
 /// Changes whenever something is typed or clicked in another application:
 /// the text before the cursor is then no longer the keyword.
 static ACTIVITY: AtomicU64 = AtomicU64::new(0);
-/// Flair is simulating keys.
-static SUSPENDED: AtomicBool = AtomicBool::new(false);
+/// Parts of Flair simulating keys now: nothing is observed.
+static SUSPENDED: AtomicUsize = AtomicUsize::new(0);
+/// Parts of Flair that keep the keywords from being followed: a secret is
+/// typed. The stop key still works.
+static MUTED: AtomicUsize = AtomicUsize::new(0);
 /// Observers running for the keyword expansion.
 static OBSERVERS: AtomicUsize = AtomicUsize::new(0);
 /// The key that stops the running macro.
@@ -217,7 +220,7 @@ pub fn watch_stop_key(key: &Hotkey, on_press: Arc<dyn Fn() + Send + Sync>) -> Op
 
 /// A key pressed by the user (never one Flair simulates).
 pub(crate) fn key_down(code: u32, mods: Mods) {
-    if SUSPENDED.load(Ordering::SeqCst) {
+    if SUSPENDED.load(Ordering::SeqCst) > 0 {
         return;
     }
     let on_press = STOP_KEY.lock().ok().and_then(|key| {
@@ -230,17 +233,31 @@ pub(crate) fn key_down(code: u32, mods: Mods) {
     }
 }
 
-/// No key is counted while this lives (Flair types).
-pub struct Suspension;
+/// While this lives, keys are not observed. Several may live at once: each
+/// only ends its own.
+pub struct Suspension(&'static AtomicUsize);
 
+/// No key is counted while this lives (Flair types).
 pub fn suspend() -> Suspension {
-    SUSPENDED.store(true, Ordering::SeqCst);
-    Suspension
+    Suspension::new(&SUSPENDED)
+}
+
+/// No keyword is looked for while this lives (a secret is being typed, by
+/// the user or by Flair); the stop key of the macros still works.
+pub fn mute_keywords() -> Suspension {
+    Suspension::new(&MUTED)
+}
+
+impl Suspension {
+    fn new(count: &'static AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
 }
 
 impl Drop for Suspension {
     fn drop(&mut self) {
-        SUSPENDED.store(false, Ordering::SeqCst);
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -312,7 +329,7 @@ impl Tracker {
     }
 
     fn key(&mut self, key: Key) {
-        if SUSPENDED.load(Ordering::SeqCst) {
+        if SUSPENDED.load(Ordering::SeqCst) > 0 || MUTED.load(Ordering::SeqCst) > 0 {
             self.clear();
             return;
         }
@@ -469,5 +486,33 @@ mod tests {
         t.focus_changed(false, Some(Target::Elevated), &[]);
         typed(&mut t);
         assert!(take().is_empty());
+
+        // Nor while Flair types, nor while a secret is typed: two reasons at
+        // once, until the last one ends.
+        t.focus_changed(false, window, &[]);
+        let stops = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&stops);
+        *STOP_KEY.lock().expect("lock") = Some(StopKey {
+            code: 9,
+            mods: Mods::default(),
+            on_press: Arc::new(move || {
+                count.fetch_add(1, Ordering::SeqCst);
+            }),
+        });
+        let (muted, suspended) = (mute_keywords(), suspend());
+        let second = suspend();
+        drop(suspended);
+        typed(&mut t);
+        key_down(9, Mods::default());
+        assert_eq!(stops.load(Ordering::SeqCst), 0);
+        drop(second);
+        typed(&mut t);
+        assert!(take().is_empty());
+        key_down(9, Mods::default());
+        assert_eq!(stops.load(Ordering::SeqCst), 1, "the stop key still works");
+        drop(muted);
+        typed(&mut t);
+        assert_eq!(take().len(), 1);
+        *STOP_KEY.lock().expect("lock") = None;
     }
 }

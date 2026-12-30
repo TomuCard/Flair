@@ -162,7 +162,8 @@ impl Flair {
             && self.input.trim().is_empty()
             && self.screen_rows.is_empty()
             && self.editor.is_none()
-            && self.args.is_none();
+            && self.args.is_none()
+            && self.vault.gate.is_none();
         if seen && let Some((_, notice)) = self.waiting.notice.take() {
             // A lasting problem already has its row.
             if !notice.kind.is_lasting() {

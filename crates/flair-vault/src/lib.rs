@@ -12,6 +12,7 @@ pub mod generate;
 mod header;
 mod secret;
 mod session;
+pub mod words;
 
 pub use autotype::Sequence;
 pub use entry::{AccountId, AccountInfo, Draft, Field};
@@ -21,6 +22,11 @@ pub use session::{Change, Saved, Session};
 
 /// Shortest master password accepted for a new vault.
 pub const MIN_MASTER_LEN: usize = 12;
+
+/// Checks that a file is a vault Flair can open, without its password.
+pub fn check(path: &std::path::Path) -> Result<(), VaultError> {
+    header::check(&file::read(path)?).map(|_| ())
+}
 
 /// Never holds a path, an account or a password: these messages are logged.
 #[derive(Debug, thiserror::Error)]

@@ -410,7 +410,10 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
     for font in assets::fonts() {
         app = app.font(font);
     }
-    app.run().context("the user interface failed")?;
+    let ended = app.run();
+    // Windows keeps the clipboard after the end of a program.
+    flair_platform::clipboard::forget_secret();
+    ended.context("the user interface failed")?;
     tracing::info!("Flair stopped");
     Ok(ExitCode::SUCCESS)
 }

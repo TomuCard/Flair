@@ -22,12 +22,20 @@ impl Query {
     /// | `/` or `~` | files and paths (the prefix is kept: it is part of the path) |
     /// | `>` | commands |
     /// | `?` | web search |
+    /// | `*` | accounts of the password vault |
     pub fn parse(raw: &str) -> Self {
+        Self::parse_with(raw, true)
+    }
+
+    /// Without the `vault` (`providers.vault = false`), `*` is an ordinary
+    /// character.
+    pub fn parse_with(raw: &str, vault: bool) -> Self {
         let trimmed = raw.trim_start();
         let (filter, text) = match trimmed.chars().next() {
             Some('=') => (Some(ProviderKind::Calculator), &trimmed[1..]),
             Some('>') => (Some(ProviderKind::Command), &trimmed[1..]),
             Some('?') => (Some(ProviderKind::Web), &trimmed[1..]),
+            Some('*') if vault => (Some(ProviderKind::Vault), &trimmed[1..]),
             // Paths keep their leading character: `/etc` and `~/Doc` are real paths.
             Some('/' | '~') => (Some(ProviderKind::File), trimmed),
             _ => (None, trimmed),
@@ -44,9 +52,13 @@ impl Query {
         self.text.is_empty()
     }
 
-    /// True if the given source may answer this query.
+    /// True if the given source may answer this query. The accounts of the
+    /// vault only answer their own prefix.
     pub fn accepts(&self, kind: ProviderKind) -> bool {
-        self.filter.is_none_or(|f| f == kind)
+        match self.filter {
+            Some(filter) => filter == kind,
+            None => kind != ProviderKind::Vault,
+        }
     }
 }
 
@@ -83,6 +95,23 @@ mod tests {
         assert_eq!(q.filter, Some(ProviderKind::File));
         assert_eq!(q.text, "~/Doc");
         assert_eq!(Query::parse("/etc/").text, "/etc/");
+    }
+
+    #[test]
+    fn accounts_only_answer_their_prefix() {
+        for (raw, text) in [("* google", "google"), ("*google", "google"), (" *", "")] {
+            let q = Query::parse(raw);
+            assert_eq!(q.filter, Some(ProviderKind::Vault), "{raw}");
+            assert_eq!(q.text, text);
+            assert!(q.accepts(ProviderKind::Vault) && !q.accepts(ProviderKind::App));
+        }
+        assert!(!Query::parse("google").accepts(ProviderKind::Vault));
+        // Only the first character counts: still calculations.
+        assert_eq!(Query::parse("3 * 4").filter, None);
+        assert_eq!(Query::parse("2 ** 8").filter, None);
+        assert_eq!(Query::parse("$100").filter, None);
+        let off = Query::parse_with("* google", false);
+        assert_eq!((off.filter, off.text.as_str()), (None, "* google"));
     }
 
     #[test]

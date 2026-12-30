@@ -62,17 +62,15 @@ pub fn set_in_text(text: &str, key: &str, value: &toml::Value) -> Result<String,
     }
     let new_value = to_edit_value(value).ok_or_else(|| EditError::UnknownKey(key.to_owned()))?;
 
-    let table: &mut Table = match desc.section() {
-        None => doc.as_table_mut(),
-        Some(section) => {
-            if !doc.contains_key(section) {
-                doc.insert(section, Item::Table(Table::new()));
-            }
-            doc[section]
-                .as_table_mut()
-                .ok_or_else(|| EditError::Syntax(format!("[{section}] is not a table")))?
-        }
-    };
+    let mut table: &mut Table = doc.as_table_mut();
+    // `[vault.generator]` is a table inside `[vault]`.
+    for part in desc.section().into_iter().flat_map(|s| s.split('.')) {
+        table = table
+            .entry(part)
+            .or_insert_with(|| Item::Table(Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| EditError::Syntax(format!("[{part}] is not a table")))?;
+    }
     let leaf = desc.leaf();
     match table.get_mut(leaf).and_then(Item::as_value_mut) {
         // Keep the comment and spacing around the existing value.
@@ -135,6 +133,23 @@ mod tests {
         let config = parse_config(&updated).config;
         assert_eq!(config.theme.opacity, 0.9);
         assert_eq!(config.theme.mode, crate::settings::config::ThemeMode::Dark);
+    }
+
+    #[test]
+    fn a_section_inside_a_section() {
+        let length = toml::Value::Integer(32);
+        let updated = set_in_text("", "vault.generator.length", &length).expect("ok");
+        assert_eq!(parse_config(&updated).config.vault.generator.length, 32);
+        // In the generated file, on its own line and with its comment.
+        let text = generate::default_config_text(Lang::Fr);
+        let updated = set_in_text(&text, "vault.generator.length", &length).expect("ok");
+        assert_eq!(
+            updated.lines().filter(|l| l.starts_with("length")).count(),
+            1
+        );
+        let parsed = parse_config(&updated);
+        assert_eq!(parsed.config.vault.generator.length, 32);
+        assert!(parsed.issues.is_empty());
     }
 
     #[test]

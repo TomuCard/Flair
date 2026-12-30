@@ -131,6 +131,8 @@ impl Flair {
         // The arguments first: a keyword may ask them over a draft.
         if let Some(args) = self.args.as_deref() {
             content = column![self.args_view(args, p)];
+        } else if let Some(gate) = self.vault.gate.as_deref() {
+            content = column![self.gate_view(gate, p)];
         } else if let Some(editor) = self.editor.as_deref().filter(|e| !e.guide) {
             content = column![self.editor_view(editor, p)];
         } else if self.favorites_shown() {

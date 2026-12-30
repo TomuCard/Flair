@@ -261,6 +261,15 @@ impl Session {
         self.update(None, |db| apply(db, change))
     }
 
+    /// Many accounts in one writing.
+    #[cfg(feature = "test-support")]
+    pub fn add_for_tests(&self, drafts: Vec<Draft>) -> Result<(), VaultError> {
+        let changes: Vec<Change> = drafts.into_iter().map(Change::Add).collect();
+        self.update(None, |db| {
+            changes.iter().try_for_each(|c| apply(db, c).map(|_| ()))
+        })
+    }
+
     /// Replaces the master password. The backups still open with the old
     /// one: see [`Self::delete_backups`].
     pub fn change_master(&self, old: &SecretText, new: &SecretText) -> Result<(), VaultError> {

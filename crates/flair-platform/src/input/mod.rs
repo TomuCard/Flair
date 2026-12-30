@@ -95,6 +95,11 @@ macro_rules! each {
     };
 }
 
+/// True while Caps Lock is on; false when the system does not tell.
+pub fn caps_lock() -> bool {
+    imp::caps_lock().unwrap_or(false)
+}
+
 /// Sends keys for as long as it lives. Every key it pressed is released when
 /// it is dropped, even after an error or a panic: no `Ctrl` stays held.
 pub struct Keyboard {

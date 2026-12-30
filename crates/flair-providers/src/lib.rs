@@ -9,6 +9,7 @@ pub mod macros;
 mod saved;
 pub mod snippets;
 pub mod system;
+pub mod vault;
 pub mod web;
 
 use std::sync::Arc;
@@ -44,9 +45,23 @@ impl Provider for Providers {
     }
 
     fn query(&self, q: &Query, cancel: &CancellationToken) -> Vec<ResultItem> {
-        // `=` alone lists the calculation history.
-        if q.is_empty() && q.filter != Some(ProviderKind::Calculator) {
+        // `=` alone lists the calculation history, `*` alone the accounts.
+        if q.is_empty()
+            && !matches!(
+                q.filter,
+                Some(ProviderKind::Calculator | ProviderKind::Vault)
+            )
+        {
             return Vec::new();
+        }
+        // A list of its own: nothing else sees the query, all the rows stay.
+        if q.filter == Some(ProviderKind::Vault) {
+            return self
+                .sources
+                .iter()
+                .filter(|s| s.kind() == ProviderKind::Vault)
+                .flat_map(|s| s.query(q, cancel))
+                .collect();
         }
         let mut out: Vec<ResultItem> = Vec::new();
         for source in &self.sources {

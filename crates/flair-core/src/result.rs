@@ -13,6 +13,8 @@ pub enum ProviderKind {
     Command,
     Snippet,
     Macro,
+    /// The accounts of the password vault, only with `*`.
+    Vault,
 }
 
 impl ProviderKind {
@@ -25,7 +27,8 @@ impl ProviderKind {
             Self::Snippet | Self::Macro => 1.5,
             Self::Command | Self::System => 1.0,
             Self::File => 0.5,
-            Self::Web => 0.0,
+            // The vault is never mixed with the other sources.
+            Self::Web | Self::Vault => 0.0,
         }
     }
 }
@@ -64,6 +67,8 @@ pub enum BuiltinIcon {
     LogOut,
     Trash,
     Keyboard,
+    /// An account of the vault.
+    Key,
     /// The icon chosen for a snippet or a macro.
     Snippet(crate::snippets::SnippetIcon),
 }
@@ -111,6 +116,33 @@ pub enum SnippetMode {
     PastePlain,
 }
 
+/// The screens of the password vault opened by a result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VaultScreen {
+    /// Asks for the master password.
+    Unlock,
+    Create,
+    /// Chooses an existing KeePass file.
+    ChooseFile,
+    /// A new account, named after the query.
+    NewAccount,
+}
+
+/// What to do with an account of the password vault.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VaultUse {
+    CopyPassword,
+    CopyUser,
+    /// Opens the site, and copies the password.
+    OpenSite,
+    /// Types the identifier then the password in the window used before.
+    Type,
+    /// Types the password alone.
+    TypePassword,
+    /// Opens the account in the editor.
+    Edit,
+}
+
 /// Something a result can do. `actions[0]` is the main (`Enter`) action.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -150,6 +182,13 @@ pub enum Action {
     Macro {
         id: String,
     },
+    /// Uses an account of the vault. Carries its id, never a value: the
+    /// password is only read when it is used.
+    Vault {
+        id: String,
+        what: VaultUse,
+    },
+    VaultScreen(VaultScreen),
 }
 
 impl Action {
@@ -168,6 +207,17 @@ impl Action {
             Self::Snippet { .. } => "action-paste",
             Self::SystemCommand(_) | Self::Internal { .. } => "action-run",
             Self::Macro { .. } => "action-play",
+            Self::Vault { what, .. } => match what {
+                VaultUse::CopyPassword | VaultUse::CopyUser => "action-copy",
+                VaultUse::OpenSite => "action-open",
+                VaultUse::Type | VaultUse::TypePassword => "action-type",
+                VaultUse::Edit => "action-edit",
+            },
+            Self::VaultScreen(screen) => match screen {
+                VaultScreen::Unlock | VaultScreen::ChooseFile => "action-open",
+                VaultScreen::Create => "action-create",
+                VaultScreen::NewAccount => "action-add",
+            },
         }
     }
 }
@@ -201,6 +251,10 @@ impl ResultItem {
 
     /// Text copied by `Ctrl+C`: the path or value behind the result.
     pub fn copy_text(&self) -> String {
+        // Copied by its own protected path, never as an ordinary text.
+        if self.provider == ProviderKind::Vault {
+            return String::new();
+        }
         for action in &self.actions {
             match action {
                 Action::CopyToClipboard { text } => return text.clone(),
@@ -255,5 +309,15 @@ mod tests {
             ..item
         };
         assert_eq!(file.copy_text(), "/tmp/a.txt");
+        let account = ResultItem {
+            title: "Google".into(),
+            actions: vec![Action::Vault {
+                id: "1".into(),
+                what: VaultUse::CopyPassword,
+            }],
+            provider: ProviderKind::Vault,
+            ..file
+        };
+        assert_eq!(account.copy_text(), "");
     }
 }
