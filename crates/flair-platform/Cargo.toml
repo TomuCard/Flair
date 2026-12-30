@@ -20,6 +20,7 @@ png.workspace = true
 resvg.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+zeroize.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.18.0", default-features = false }
@@ -36,6 +37,10 @@ windows = { version = "0.62.2", features = [
     "Win32_Globalization",
     "Win32_Security",
     "Win32_System_Com",
+    # Crash reports without the memory (opened vault).
+    "Win32_System_ErrorReporting",
+    # Locked page of the vault key.
+    "Win32_System_Memory",
     # Identity (AUMID) of the Start menu shortcut.
     "Win32_Storage_EnhancedStorage",
     "Win32_System_Com_StructuredStorage",
