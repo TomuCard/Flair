@@ -65,20 +65,39 @@ fn export(vault: &str) -> Vec<String> {
     comparable(&cli(&["export", "-q", "-f", "xml", vault], &[MASTER]))
 }
 
-/// Without the two dates that change by themselves: the one of the master
-/// password, and `_LAST_MODIFIED`. KeePassXC 2.7.10 gives this last one the
-/// time it is reading the file (`CustomData::set`), whoever wrote it: two
-/// exports of the same file differ.
+/// Without what changes from one export to the next of the same file: the
+/// date of the master password, which Flair is meant to change, and what
+/// KeePassXC 2.7.10 does to the custom data when it reads them. It gives
+/// `_LAST_MODIFIED` the time of the reading, whoever wrote it, and lists the
+/// items in the order of a hash table, another one each time it runs.
 fn comparable(xml: &str) -> Vec<String> {
-    let mut now = false;
-    xml.lines()
-        .filter(|line| {
-            let time_of_reading = now && line.contains("<Value>");
-            now = line.contains("<Key>_LAST_MODIFIED</Key>");
-            !time_of_reading && !line.contains("<MasterKeyChanged>")
-        })
-        .map(str::to_owned)
-        .collect()
+    let mut lines = Vec::new();
+    let mut items: Vec<Vec<String>> = Vec::new();
+    let mut item: Option<Vec<String>> = None;
+    for line in xml.lines().map(str::to_owned) {
+        match line.trim() {
+            "<Item>" => item = Some(vec![line]),
+            "</Item>" => {
+                let mut whole = item.take().unwrap();
+                whole.push(line);
+                if !whole.iter().any(|l| l.contains("<Key>_LAST_MODIFIED<")) {
+                    items.push(whole);
+                }
+            }
+            "</CustomData>" => {
+                items.sort();
+                lines.extend(items.drain(..).flatten());
+                lines.push(line);
+            }
+            text if text.starts_with("<MasterKeyChanged>") => {}
+            _ => item.as_mut().unwrap_or(&mut lines).push(line),
+        }
+    }
+    assert!(
+        item.is_none() && items.is_empty(),
+        "an item out of its place"
+    );
+    lines
 }
 
 fn open(path: &Path) -> Session {
@@ -86,15 +105,30 @@ fn open(path: &Path) -> Session {
 }
 
 #[test]
-fn only_the_time_of_reading_is_left_out_of_the_comparison() {
-    let export = |time: &str, slug: &str| {
+fn the_comparison_only_leaves_out_what_changes_by_itself() {
+    let item = |key: &str, value: &str| {
+        format!("<Item>\n<Key>{key}</Key>\n<Value>{value}</Value>\n</Item>\n")
+    };
+    let export = |items: &[String]| {
+        let items = items.concat();
         comparable(&format!(
-            "<Item>\n<Key>_LAST_MODIFIED</Key>\n<Value>{time}</Value>\n</Item>\n\
-             <Item>\n<Key>KPXC_RANDOM_SLUG</Key>\n<Value>{slug}</Value>\n</Item>"
+            "<Meta>\n<CustomData>\n{items}</CustomData>\n</Meta>"
         ))
     };
-    assert_eq!(export("14:42:40", "a"), export("14:42:42", "a"));
-    assert_ne!(export("14:42:40", "a"), export("14:42:40", "b"));
+    let (now, later) = (
+        item("_LAST_MODIFIED", "14:42:40"),
+        item("_LAST_MODIFIED", "14:42:42"),
+    );
+    let (a, b) = (item("a", "1"), item("b", "2"));
+    let before = export(&[now.clone(), a.clone(), b.clone()]);
+    assert_eq!(before, export(&[b.clone(), later, a.clone()]));
+    // A value changed, exchanged or lost is seen.
+    assert_ne!(before, export(&[now.clone(), a.clone(), item("b", "3")]));
+    assert_ne!(
+        before,
+        export(&[now.clone(), item("a", "2"), item("b", "1")])
+    );
+    assert_ne!(before, export(&[now, a]));
 }
 
 #[test]
