@@ -441,6 +441,7 @@ Mesuré sous WSLg (Wayland et X11 via XWayland, rendu logiciel), build release. 
 | Affichage de la fenêtre (raccourci → première image) | X11 : 2,6 à 4,4 ms (fenêtre gardée chaude) ; Wayland : 12 à 15 ms (fenêtre recréée) | < 50 ms |
 | Premier affichage au lancement (démarrage du processus compris) | 17 à 20 ms | — |
 | RAM fenêtre cachée, sans index | 24 Mo | < 40 Mo |
+| RAM fenêtre cachée, coffre de mots de passe ouvert (X11, sans index) | 37 Mo (36 Mo avant de l'ouvrir) ; aucun réveil ni changement de contexte en 20 s | < 40 Mo |
 | Réveils en 30 s fenêtre cachée (compteur interne) | 0, index de fichiers et surveillance actifs | 0 |
 | 200 fichiers écrits d'un coup dans un dossier surveillé | 2 réveils | une poignée |
 | Changements de contexte en 30 s, tous threads confondus | 0 | 0 |

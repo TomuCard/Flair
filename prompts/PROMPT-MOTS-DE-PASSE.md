@@ -10,6 +10,17 @@ Tu es le développeur Rust senior qui a construit **Flair** (voir [`PROMPT.md`](
 
 Avant d'écrire du code, **lis le code existant** concerné, au minimum : `flair-core/src/{query,result,provider,archive,json_store}.rs`, `flair-core/src/settings/{registry,config}.rs`, `flair-providers/src/{lib,saved}.rs`, `flair-providers/src/{snippets/,macros/runtime.rs}`, `flair-platform/src/{clipboard,memory,install,paths,window}.rs`, `flair-platform/src/{paste,expansion,input,focus}/mod.rs`, `flair-app/src/ui/{mod,screens,view,key_guard,snippet_args,snippet_paste,macro_run}.rs`, `flair-app/src/ui/editor/`, `flair-app/src/{sources,logging,updater,platform_window}.rs`.
 
+### État (30/12/2026)
+
+C1 à C5 sont écrits. Ce qui demande un vrai Windows ou un vrai bureau Ubuntu reste à essayer : [`TESTS-MOTS-DE-PASSE.md`](TESTS-MOTS-DE-PASSE.md). C6 n'est pas commencé. Différences avec ce document :
+
+- **Séparateur** : `vault.generator.separator` vaut `dash`, `dot`, `underscore` ou `space`, et l'absence de séparateur n'est pas proposée (des mots collés se relisent mal, et perdent du hasard).
+- **Mots** : une liste française et une anglaise de 7 776 mots, avec leurs licences dans `crates/flair-vault/src/words/LICENSE.txt` (accord de Tomu, 30/12).
+- **En plus** : `> coffre renforcer`, et la suppression des copies de sauvegarde proposée aussi dans `> coffre` jusqu'à la fermeture de Flair.
+- **Session verrouillée sous Linux** : `LockedHint` en plus du signal `Lock`, car GNOME et KDE se verrouillent sans émettre ce signal.
+- **Journaux** : les bibliothèques sont bloquées au niveau `info`, même avec `FLAIR_LOG=trace` : `cosmic_text` écrit tout ce qui est affiché, mots de passe compris. La fin d'une saisie est dite à un temps arrondi, qui ne donne pas la longueur du mot de passe.
+- **`cargo audit`** : `chrono`, tiré par `keepass`, est signalé sans mainteneur, sans faille connue. À suivre.
+
 ### Décisions de Tomu (29/12/2026)
 
 - `*` ouvre la recherche des comptes ; `Entrée` copie le mot de passe ; `Ctrl+E` modifie.

@@ -64,7 +64,7 @@ Il faut Rust stable. Pour Windows, WSL et les tests d'intégration : [compiler e
 | `docs/` | Le [guide complet](docs/GUIDE.md) et les [notes de version](docs/releases) |
 | `prompts/` | Les cahiers des charges, écrits pour Claude Code |
 
-**Cahiers des charges** : [Flair](prompts/PROMPT.md), [snippets](prompts/PROMPT_SNIPPET.md), [macros](prompts/PROMPT-MACRO.md), [notifications](prompts/PROMPT-NOTIFICATIONS.md), et le prochain, pas encore codé : [coffre de mots de passe](prompts/PROMPT-MOTS-DE-PASSE.md).
+**Cahiers des charges** : [Flair](prompts/PROMPT.md), [snippets](prompts/PROMPT_SNIPPET.md), [macros](prompts/PROMPT-MACRO.md), [notifications](prompts/PROMPT-NOTIFICATIONS.md), [coffre de mots de passe](prompts/PROMPT-MOTS-DE-PASSE.md) (codé, pas encore dans une version : [essais à faire](prompts/TESTS-MOTS-DE-PASSE.md)).
 
 ## Limitations connues
 
