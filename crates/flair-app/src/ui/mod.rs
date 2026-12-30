@@ -82,6 +82,8 @@ enum Undo {
     Snippet,
     /// A deleted macro (kept by the store).
     Macro,
+    /// An account in the recycle bin, and how to take it out.
+    Vault(Box<flair_vault::Change>),
 }
 
 pub struct Flair {
@@ -647,7 +649,7 @@ impl Flair {
                     // next drawing, and the text editor only shows its text
                     // in the drawing that follows its layout: the editor is
                     // drawn again first.
-                    Some(id) if self.editor.is_some() => {
+                    Some(id) if self.editor.is_some() || self.vault.vault.is_open() => {
                         after(std::time::Duration::from_millis(300), Message::DevRedraw)
                             .chain(window::screenshot(id).map(Message::Screenshot))
                     }
@@ -680,6 +682,8 @@ impl Flair {
             }
             Message::MousePressed if self.args.is_some() => self.args_clicked(),
             Message::MousePressed if self.vault.gate.is_some() => self.gate_clicked(),
+            Message::MousePressed if self.vault.generator.is_some() => self.generator_clicked(),
+            Message::MousePressed if self.vault.editor.is_some() => self.account_clicked(),
             Message::MousePressed => self.editor_clicked(),
         }
     }
@@ -805,6 +809,7 @@ impl Flair {
         }
         let previous_target = self.paste_target;
         self.note_paste_target();
+        self.vault_shown();
         self.visible = true;
         crate::stats::set_visible(true);
         // A pending memory release is dropped; the efficiency mode ends.
@@ -855,7 +860,7 @@ impl Flair {
         tasks.push(window::set_mode(id, window::Mode::Windowed));
         tasks.push(window::gain_focus(id));
         tasks.push(self.focus_main());
-        if keep && self.editor.is_none() {
+        if keep && self.editor.is_none() && !self.vault_covers() {
             tasks.push(operation::select_all(Id::new(INPUT_ID)));
         }
         tasks.push(auto_check);
@@ -1038,6 +1043,12 @@ impl Flair {
         }
         if self.vault.gate.is_some() {
             return self.gate_key(key, modifiers);
+        }
+        if self.vault.generator.is_some() {
+            return self.generator_key(key, physical, modifiers);
+        }
+        if self.vault.editor.is_some() {
+            return self.account_key(key, physical, modifiers);
         }
         let back_key = matches!(key.as_ref(), Key::Named(Named::Escape | Named::ArrowLeft))
             && !modifiers.control()
@@ -1331,6 +1342,10 @@ impl Flair {
         let hint = match item.provider {
             ProviderKind::Snippet => "snippet-delete-again",
             ProviderKind::Macro => "macro-delete-again",
+            ProviderKind::Vault => {
+                let item = item.clone();
+                return self.recycle_account(&item);
+            }
             _ => return Task::none(),
         };
         let row_id = item.id.clone();
@@ -1791,6 +1806,10 @@ impl Flair {
             self.args_height()
         } else if let Some(gate) = self.vault.gate.as_deref() {
             self.gate_height(gate)
+        } else if let Some(page) = self.vault.generator.as_deref() {
+            self.generator_height(page)
+        } else if self.vault.editor.is_some() {
+            design::max_window_height()
         } else if self.editor.as_deref().is_some_and(|e| !e.guide) {
             // Fixed: the window does not jump while typing.
             design::max_window_height()

@@ -110,7 +110,15 @@ svg_handle!(
 );
 svg_handle!(CHEVRON_DOWN, "../../../assets/ui-icons/chevron-down.svg");
 
-/// Icons of the snippet editor (Lucide).
+// Password vault.
+svg_handle!(EYE, "../../../assets/ui-icons/eye.svg");
+svg_handle!(EYE_OFF, "../../../assets/ui-icons/eye-off.svg");
+svg_handle!(COPY, "../../../assets/ui-icons/copy.svg");
+svg_handle!(REFRESH, "../../../assets/ui-icons/refresh-cw.svg");
+svg_handle!(SHIELD_CHECK, "../../../assets/ui-icons/shield-check.svg");
+svg_handle!(SHIELD_ALERT, "../../../assets/ui-icons/shield-alert.svg");
+
+/// Icons of the editors (Lucide).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorIcon {
     Back,
@@ -121,6 +129,12 @@ pub enum EditorIcon {
     Link,
     ClearFormatting,
     ChevronDown,
+    Eye,
+    EyeOff,
+    Copy,
+    Refresh,
+    ShieldCheck,
+    ShieldAlert,
 }
 
 pub fn editor(icon: EditorIcon) -> svg::Handle {
@@ -133,6 +147,12 @@ pub fn editor(icon: EditorIcon) -> svg::Handle {
         EditorIcon::Link => &SNIPPET_LINK,
         EditorIcon::ClearFormatting => &REMOVE_FORMATTING,
         EditorIcon::ChevronDown => &CHEVRON_DOWN,
+        EditorIcon::Eye => &EYE,
+        EditorIcon::EyeOff => &EYE_OFF,
+        EditorIcon::Copy => &COPY,
+        EditorIcon::Refresh => &REFRESH,
+        EditorIcon::ShieldCheck => &SHIELD_CHECK,
+        EditorIcon::ShieldAlert => &SHIELD_ALERT,
     };
     (*handle).clone()
 }

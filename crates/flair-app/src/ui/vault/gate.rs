@@ -173,6 +173,7 @@ impl Flair {
 
     fn close_gate(&mut self) -> Task<Message> {
         self.vault.gate = None;
+        self.vault.waiting = None;
         self.back_to_search()
     }
 
@@ -312,7 +313,10 @@ impl Flair {
                 self.vault.vault.open(session);
                 self.vault.looked = true;
                 self.vault.gate = None;
-                self.back_to_search()
+                match self.vault.waiting.take() {
+                    Some(password) if self.visible => self.new_account(String::new(), password),
+                    _ => self.back_to_search(),
+                }
             }
             Err(failure) => {
                 let Some(gate) = self.vault.gate.as_deref_mut() else {

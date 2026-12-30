@@ -4,7 +4,7 @@
 //! read back and compared before the file on the disk is replaced, and the
 //! previous versions are kept in `backups/`, next to the vault.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -226,7 +226,7 @@ fn replace(from: &Path, to: &Path) -> io::Result<()> {
     // Makes the rename itself last through a power cut.
     #[cfg(unix)]
     if let Some(folder) = to.parent()
-        && let Ok(folder) = File::open(folder)
+        && let Ok(folder) = fs::File::open(folder)
     {
         let _ = folder.sync_all();
     }

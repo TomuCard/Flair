@@ -1,12 +1,16 @@
 //! The password vault in the interface: opening and creating it (`gate`),
-//! and using its accounts from the list. The rows come from
+//! using its accounts from the list, editing them (`editor`) and making
+//! passwords (`generator`). The rows come from
 //! `flair_providers::vault`.
 //!
 //! Privacy: neither the name of an account, nor an identifier, a site, a
 //! query or the path of the vault is ever logged. Secrets travel in
 //! `SecretText`, whose `Debug` shows nothing.
 
+mod dev;
+mod editor;
 mod gate;
+mod generator;
 #[cfg(test)]
 mod tests;
 
@@ -21,7 +25,9 @@ use flair_providers::vault::Vault;
 use flair_vault::{AccountId, SecretText, Session, VaultError};
 
 use super::{FAVORITE_FLASH, FavoriteFlash, Flair, INPUT_ID, Message, Which, after};
+pub use editor::Editor;
 pub use gate::Gate;
+pub use generator::Generator;
 
 /// Folder dialogs only show these files.
 const EXTENSION: &str = "kdbx";
@@ -31,6 +37,13 @@ pub struct State {
     pub vault: Vault,
     /// The screen asking for the master password, instead of the search.
     pub gate: Option<Box<Gate>>,
+    /// The page of the generator, over the editor or alone.
+    pub generator: Option<Box<Generator>>,
+    /// The account being edited. Kept when Flair hides, like a snippet:
+    /// its new password is often pasted in a site before it is saved.
+    pub editor: Option<Box<Editor>>,
+    /// A password made before the vault was open, for a new account.
+    waiting: Option<SecretText>,
     /// The file was looked at since Flair was shown.
     looked: bool,
     /// UI tests: what was copied, instead of the clipboard.
@@ -43,6 +56,9 @@ impl State {
         Self {
             vault,
             gate: None,
+            generator: None,
+            editor: None,
+            waiting: None,
             looked: false,
             #[cfg(test)]
             copied: Vec::new(),
@@ -90,6 +106,8 @@ pub enum Msg {
     /// The file was read again, or was the same.
     Reread(Result<bool, Failure>),
     FilePicked(Option<PathBuf>),
+    Account(editor::Msg),
+    Generator(generator::Msg),
 }
 
 /// Runs `work` on its own thread; the answer comes back as a message.
@@ -126,6 +144,8 @@ impl Flair {
             // The list stays as it was; saving will say more.
             Msg::Reread(Err(_)) => Task::none(),
             Msg::FilePicked(path) => self.vault_file_picked(path),
+            Msg::Account(message) => self.on_account(message),
+            Msg::Generator(message) => self.on_generator(message),
         }
     }
 
@@ -167,8 +187,47 @@ impl Flair {
     /// Flair hides: nothing typed is kept, and the file is looked at again
     /// next time.
     pub(super) fn vault_hidden(&mut self) {
+        self.save_generator();
         self.vault.gate = None;
+        self.vault.waiting = None;
         self.vault.looked = false;
+        self.vault.generator = self.vault.generator.take().filter(|page| !page.alone());
+        if let Some(page) = self.vault.generator.as_deref_mut() {
+            page.erase();
+        }
+        if let Some(editor) = self.vault.editor.as_deref_mut() {
+            editor.hidden();
+        }
+    }
+
+    /// Flair shows again, on the account being edited if there is one.
+    pub(super) fn vault_shown(&mut self) {
+        if let Some(page) = self.vault.generator.as_deref_mut() {
+            page.draw();
+        }
+        if let Some(editor) = self.vault.editor.as_deref_mut() {
+            editor.displayed();
+        }
+    }
+
+    /// A screen of the vault takes the place of the search.
+    pub(super) fn vault_covers(&self) -> bool {
+        self.vault.gate.is_some() || self.vault.generator.is_some() || self.vault.editor.is_some()
+    }
+
+    /// The text of a failure.
+    fn failure(&self, Failure(id): Failure) -> String {
+        let count = flair_vault::MIN_MASTER_LEN.to_string();
+        self.i18n.t_args(id, &[("count", &count)])
+    }
+
+    /// `Mot de passe copié, effacé dans 30 s`, or that it did not work.
+    fn copied_message(&self, copied: bool) -> String {
+        if !copied {
+            return self.i18n.t("vault-copy-failed");
+        }
+        let seconds = self.config.vault.clipboard_clear.to_string();
+        self.i18n.t_args("vault-copied", &[("seconds", &seconds)])
     }
 
     /// `Enter`, `Ctrl+Enter` or `Alt+Enter` on a row of the vault.
@@ -227,7 +286,8 @@ impl Flair {
                 open_site(&url);
                 self.hide()
             }
-            VaultUse::Type | VaultUse::TypePassword | VaultUse::Edit => Task::none(),
+            VaultUse::Edit => self.edit_account(item, false),
+            VaultUse::Type | VaultUse::TypePassword => Task::none(),
         }
     }
 
@@ -239,8 +299,7 @@ impl Flair {
         if !self.copy_password(id) {
             return self.flash_row(&item.id, "vault-copy-failed");
         }
-        let seconds = self.config.vault.clipboard_clear.to_string();
-        let message = self.i18n.t_args("vault-copied", &[("seconds", &seconds)]);
+        let message = self.copied_message(true);
         self.flash_message(&item.id, message)
     }
 
@@ -304,7 +363,10 @@ impl Flair {
             VaultScreen::Unlock => self.open_gate(gate::Kind::Unlock),
             VaultScreen::Create => self.open_gate(gate::Kind::Create),
             VaultScreen::ChooseFile => self.pick_vault(),
-            VaultScreen::NewAccount => Task::none(),
+            VaultScreen::NewAccount => {
+                let name = self.query(&self.input).text.trim().to_owned();
+                self.new_account(name, SecretText::default())
+            }
         }
     }
 
@@ -356,6 +418,14 @@ impl Flair {
             operation::focus(Id::new(INPUT_ID)),
         ])
     }
+}
+
+/// The account of a row.
+fn account_id(item: &ResultItem) -> Option<AccountId> {
+    item.actions.iter().find_map(|action| match action {
+        Action::Vault { id, .. } => id.parse().ok(),
+        _ => None,
+    })
 }
 
 /// The account of a row, if it can be used that way.

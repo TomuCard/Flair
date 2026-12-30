@@ -11,9 +11,10 @@ use flair_providers::Providers;
 use flair_providers::vault::{Texts, VaultProvider};
 use flair_vault::{Change, Draft, SecretText, Session};
 
+use super::super::Undo;
 use super::super::tests::{app, ctrl, named, press, type_text};
 use super::super::{Flair, Message, Which};
-use super::{Failure, Msg};
+use super::{Editor, Failure, Generator, Msg, editor};
 
 const MASTER: &str = "correct horse battery staple";
 
@@ -105,6 +106,46 @@ impl Trial {
     fn notes(&self) -> Vec<String> {
         let gate = self.app.vault.gate.as_deref().expect("gate");
         self.app.gate_lines_text(gate)
+    }
+
+    fn editor(&self) -> &Editor {
+        self.app.vault.editor.as_deref().expect("editor")
+    }
+
+    fn page(&self) -> &Generator {
+        self.app.vault.generator.as_deref().expect("page")
+    }
+
+    fn account(&mut self, message: editor::Msg) {
+        let _ = self.app.update(Message::Vault(Msg::Account(message)));
+    }
+
+    /// Types in a field of the editor.
+    fn edit(&mut self, row: usize, text: &str) {
+        self.account(editor::Msg::Input(row, text.into()));
+    }
+
+    fn save(&mut self) {
+        ctrl_named(self, Named::Enter, Code::Enter);
+    }
+
+    /// The change being written by a thread, and its answer.
+    fn wait_for(&mut self, done: impl Fn(&Session) -> bool) {
+        let session = self.app.vault.vault.session().expect("open");
+        for _ in 0..200 {
+            if done(&session) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("never written");
+    }
+
+    /// What the vault holds under a name.
+    fn saved(&self, name: &str) -> Option<Draft> {
+        let session = self.app.vault.vault.session().expect("open");
+        let id = session.accounts().iter().find(|a| a.name == name)?.id;
+        session.draft(id)
     }
 
     fn says(&self, id: &str) -> bool {
@@ -331,4 +372,346 @@ fn messages_never_show_a_secret() {
     let session = t.app.vault.vault.session().expect("open");
     let message = format!("{:?}", Message::Vault(Msg::Opened(Ok(session))));
     assert!(!message.contains("Google") && !message.contains("kdbx"));
+}
+
+fn ctrl_named(t: &mut Trial, key: Named, code: Code) {
+    press(&mut t.app, Key::Named(key), code, Modifiers::CTRL);
+}
+
+fn ctrl_shift(t: &mut Trial, key: &str, code: Code) {
+    let modifiers = Modifiers::CTRL | Modifiers::SHIFT;
+    press(&mut t.app, Key::Character(key.into()), code, modifiers);
+}
+
+const NAME: usize = 0;
+const USER: usize = 1;
+const PASSWORD: usize = 2;
+const SEQUENCE: usize = 4;
+
+#[test]
+fn ctrl_e_edits_and_saves_once_written() {
+    let mut t = Trial::open();
+    type_text(&mut t.app, "* google");
+    ctrl(&mut t.app, "e", Code::KeyE);
+    assert_eq!(t.editor().draft_now().password.expose(), "PASS-google");
+    assert!(!t.editor().is_shown() && !t.editor().is_new());
+    assert_eq!(t.editor().row(), NAME);
+    t.edit(USER, "  autre@gmail.com ");
+    t.edit(PASSWORD, "PASS-new");
+    t.save();
+    // Still there until the file is written and read again.
+    assert!(t.editor().is_saving());
+    t.edit(NAME, "ignored");
+    named(&mut t.app, Named::Escape, Code::Escape);
+    assert!(t.editor().is_saving());
+    t.wait_for(|s| s.accounts().iter().any(|a| a.user == "autre@gmail.com"));
+    let saved = t.saved("Google").expect("kept");
+    assert_eq!(saved.password.expose(), "PASS-new");
+    let id = t.app.vault.vault.session().expect("open").accounts()[1].id;
+    let done = flair_vault::Saved { id, undo: None };
+    t.account(editor::Msg::Saved(Ok(done)));
+    assert!(t.app.vault.editor.is_none());
+    assert_eq!(t.app.input, "* google");
+}
+
+#[test]
+fn a_failed_save_keeps_the_draft() {
+    let mut t = Trial::open();
+    type_text(&mut t.app, "* google");
+    ctrl(&mut t.app, "e", Code::KeyE);
+    t.edit(NAME, " ");
+    t.save();
+    assert_eq!(t.editor().footer(), Some("Donnez un nom au compte"));
+    assert_eq!(t.editor().row(), NAME);
+    t.edit(NAME, "Google perso");
+    t.save();
+    assert!(t.editor().is_saving());
+    t.account(editor::Msg::Saved(Err(Failure("vault-busy"))));
+    assert!(!t.editor().is_saving());
+    let busy = t.app.i18n.t("vault-busy");
+    assert_eq!(t.editor().footer(), Some(busy.as_str()));
+    assert_eq!(t.editor().draft_now().name, "Google perso");
+}
+
+#[test]
+fn the_password_is_hidden_again_each_time() {
+    let mut t = Trial::open();
+    type_text(&mut t.app, "* google");
+    ctrl(&mut t.app, "e", Code::KeyE);
+    ctrl(&mut t.app, "r", Code::KeyR);
+    assert!(t.editor().is_shown());
+    t.edit(PASSWORD, "PASS-draft");
+    let _ = t.app.hide();
+    let _ = t.app.show();
+    // The draft is still there, hidden.
+    assert!(!t.editor().is_shown());
+    assert_eq!(t.editor().draft_now().password.expose(), "PASS-draft");
+    ctrl_shift(&mut t, "c", Code::KeyC);
+    assert_eq!(t.app.vault.copied, ["PASS-draft"]);
+    assert!(t.editor().footer().expect("said").contains("30 s"));
+    // Changed: Escape asks once more.
+    named(&mut t.app, Named::Escape, Code::Escape);
+    assert!(t.app.vault.editor.is_some());
+    named(&mut t.app, Named::Escape, Code::Escape);
+    assert!(t.app.vault.editor.is_none());
+    assert_eq!(
+        t.saved("Google").expect("kept").password.expose(),
+        "PASS-google"
+    );
+}
+
+#[test]
+fn a_copy_of_an_account_has_no_password() {
+    let mut t = Trial::open();
+    type_text(&mut t.app, "* google");
+    ctrl(&mut t.app, "d", Code::KeyD);
+    let draft = t.editor().draft_now();
+    assert!(t.editor().is_new() && draft.password.is_empty());
+    assert_eq!(
+        (draft.name.as_str(), draft.user.as_str(), draft.url.as_str()),
+        ("Google (copie)", "moi@gmail.com", "https://google.com")
+    );
+    assert_eq!(t.editor().row(), PASSWORD);
+}
+
+#[test]
+fn a_new_account_is_named_after_the_search() {
+    let mut t = Trial::open();
+    type_text(&mut t.app, "* GitHub");
+    t.enter();
+    assert!(t.editor().is_new());
+    assert_eq!(t.editor().draft_now().name, "GitHub");
+    assert_eq!(t.editor().row(), USER);
+    // Nothing typed yet: nothing to lose.
+    named(&mut t.app, Named::Escape, Code::Escape);
+    assert!(t.app.vault.editor.is_none());
+    type_text(&mut t.app, "* GitHub");
+    t.enter();
+    t.edit(PASSWORD, "PASS-hub");
+    t.save();
+    t.wait_for(|s| s.accounts().iter().any(|a| a.name == "GitHub"));
+    assert_eq!(
+        t.saved("GitHub").expect("saved").password.expose(),
+        "PASS-hub"
+    );
+}
+
+#[test]
+fn enter_without_a_password_goes_to_its_field() {
+    let mut t = Trial::open();
+    type_text(&mut t.app, "* vide");
+    t.enter();
+    assert!(!t.editor().is_new() && t.app.visible);
+    assert_eq!(t.editor().row(), PASSWORD);
+}
+
+#[test]
+fn the_sequence_goes_round_and_keeps_an_unknown_one() {
+    use flair_vault::Sequence;
+    let mut t = Trial::open();
+    let session = t.app.vault.vault.session().expect("open");
+    let other = Sequence::Other("{PASSWORD}{F5}".into());
+    let draft = Draft {
+        name: "Vieux".into(),
+        password: "x".into(),
+        sequence: other.clone(),
+        ..Draft::default()
+    };
+    session.save(&Change::Add(draft)).expect("saved");
+    type_text(&mut t.app, "* vieux");
+    ctrl(&mut t.app, "e", Code::KeyE);
+    for _ in 0..SEQUENCE {
+        named(&mut t.app, Named::Tab, Code::Tab);
+    }
+    assert_eq!(t.editor().row(), SEQUENCE);
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        named(&mut t.app, Named::ArrowRight, Code::ArrowRight);
+        seen.push(t.editor().draft_now().sequence);
+    }
+    assert_eq!(
+        seen,
+        [
+            Sequence::Default,
+            Sequence::TwoPages,
+            Sequence::PasswordOnly,
+            other
+        ]
+    );
+    named(&mut t.app, Named::ArrowLeft, Code::ArrowLeft);
+    assert_eq!(t.editor().draft_now().sequence, Sequence::PasswordOnly);
+}
+
+#[test]
+fn copying_the_notes_is_protected_too() {
+    use iced::widget::text_editor::{Action, Edit};
+    let mut t = Trial::open();
+    type_text(&mut t.app, "* google");
+    ctrl(&mut t.app, "e", Code::KeyE);
+    let paste = Action::Edit(Edit::Paste(Arc::new("code 1234".to_owned())));
+    t.account(editor::Msg::Notes(editor::Typed(paste)));
+    t.account(editor::Msg::Notes(editor::Typed(Action::SelectAll)));
+    t.account(editor::Msg::CopyNotes(false));
+    assert_eq!(t.app.vault.copied, ["code 1234"]);
+    assert_eq!(t.editor().draft_now().notes.expose(), "code 1234");
+    t.account(editor::Msg::CopyNotes(true));
+    assert!(t.editor().draft_now().notes.is_empty());
+}
+
+#[test]
+fn deleting_asks_twice_and_undo_restores() {
+    let mut t = Trial::open();
+    type_text(&mut t.app, "* google");
+    ctrl_named(&mut t, Named::Delete, Code::Delete);
+    assert!(
+        t.app.results[0]
+            .subtitle
+            .as_deref()
+            .is_some_and(|s| s.contains("à nouveau"))
+    );
+    assert!(t.saved("Google").is_some());
+    ctrl_named(&mut t, Named::Delete, Code::Delete);
+    t.wait_for(|s| s.accounts().iter().all(|a| a.name != "Google"));
+    // The answer of the thread is dropped by the tests: the same again.
+    let session = t.app.vault.vault.session().expect("open");
+    let id = session.accounts()[0].id;
+    let saved = session.save(&Change::Recycle(id)).expect("recycled");
+    t.account(editor::Msg::Recycled(Ok(saved)));
+    let Some(Undo::Vault(change)) = t.app.undo.last().cloned() else {
+        panic!("nothing to undo");
+    };
+    let _ = t.app.restore_account(*change);
+    t.wait_for(|s| s.accounts().iter().any(|a| a.name == "Banque"));
+    let done = flair_vault::Saved { id, undo: None };
+    t.account(editor::Msg::Restored(Ok(done)));
+    assert_eq!(t.app.screen_rows[0].title, "Compte restauré");
+}
+
+#[test]
+fn the_generator_fills_the_password_of_the_account() {
+    let mut t = Trial::open();
+    type_text(&mut t.app, "* google");
+    ctrl(&mut t.app, "e", Code::KeyE);
+    ctrl(&mut t.app, "g", Code::KeyG);
+    let first = t.page().result().to_owned();
+    assert_eq!(first.chars().count(), 24);
+    ctrl(&mut t.app, "g", Code::KeyG);
+    assert_ne!(t.page().result(), first);
+    // Back without using it.
+    named(&mut t.app, Named::Escape, Code::Escape);
+    assert_eq!(t.editor().draft_now().password.expose(), "PASS-google");
+    ctrl(&mut t.app, "g", Code::KeyG);
+    let chosen = t.page().result().to_owned();
+    t.enter();
+    assert!(t.app.vault.generator.is_none());
+    assert_eq!(t.editor().draft_now().password.expose(), chosen);
+    assert!(!t.editor().is_shown());
+}
+
+#[test]
+fn the_page_erases_its_result_when_flair_hides() {
+    let mut t = Trial::open();
+    type_text(&mut t.app, "* google");
+    ctrl(&mut t.app, "e", Code::KeyE);
+    ctrl(&mut t.app, "g", Code::KeyG);
+    let first = t.page().result().to_owned();
+    let _ = t.app.hide();
+    assert!(t.page().result().is_empty());
+    let _ = t.app.show();
+    assert!(!t.page().result().is_empty() && t.page().result() != first);
+}
+
+#[test]
+fn the_keys_change_the_settings_of_the_page() {
+    use flair_core::settings::config::{GeneratorMode, Separator};
+    let mut t = Trial::new();
+    let _ = t.app.open_generator(true);
+    let key = |t: &mut Trial, name: Named, code: Code| named(&mut t.app, name, code);
+    // The length first.
+    key(&mut t, Named::ArrowRight, Code::ArrowRight);
+    assert_eq!(t.page().result().chars().count(), 25);
+    press(
+        &mut t.app,
+        Key::Named(Named::ArrowLeft),
+        Code::ArrowLeft,
+        Modifiers::SHIFT,
+    );
+    assert_eq!(t.page().result().chars().count(), 20);
+    // Without symbols.
+    key(&mut t, Named::ArrowDown, Code::ArrowDown);
+    let before = t.page().result().to_owned();
+    key(&mut t, Named::Space, Code::Space);
+    assert!(!t.page().config().symbols);
+    assert_ne!(t.page().result(), before);
+    assert!(t.page().result().bytes().all(|b| b.is_ascii_alphanumeric()));
+    // The words.
+    key(&mut t, Named::ArrowUp, Code::ArrowUp);
+    key(&mut t, Named::ArrowUp, Code::ArrowUp);
+    assert_eq!(t.page().active(), 0);
+    key(&mut t, Named::ArrowRight, Code::ArrowRight);
+    assert_eq!(t.page().config().mode, GeneratorMode::Words);
+    key(&mut t, Named::ArrowDown, Code::ArrowDown);
+    key(&mut t, Named::ArrowDown, Code::ArrowDown);
+    key(&mut t, Named::ArrowRight, Code::ArrowRight);
+    assert_eq!(t.page().config().separator, Separator::Dot);
+    assert_eq!(t.page().result().split('.').count(), 6);
+    // `Tab` goes round.
+    for _ in 0..3 {
+        key(&mut t, Named::Tab, Code::Tab);
+    }
+    assert_eq!(t.page().active(), 0);
+}
+
+#[test]
+fn the_settings_of_the_page_are_written_when_leaving() {
+    let mut t = Trial::new();
+    t.app.config_path = t.folder.join("config.toml");
+    std::fs::write(&t.app.config_path, "# à moi\nlanguage = \"fr\"\n").expect("written");
+    let _ = t.app.open_generator(true);
+    named(&mut t.app, Named::ArrowRight, Code::ArrowRight);
+    let read = |t: &Trial| std::fs::read_to_string(&t.app.config_path).expect("read");
+    assert!(!read(&t).contains("generator"), "not before leaving");
+    let result = t.page().result().to_owned();
+    named(&mut t.app, Named::Escape, Code::Escape);
+    let text = read(&t);
+    assert!(
+        text.contains("# à moi") && text.contains("length = 25"),
+        "{text}"
+    );
+    assert!(
+        !text.contains(&result) && !text.contains("symbols"),
+        "{text}"
+    );
+    let _ = t.app.open_generator(true);
+    assert_eq!(t.page().config().length, 25);
+}
+
+#[test]
+fn the_page_alone_copies_or_makes_an_account() {
+    let mut t = Trial::open();
+    let _ = t.app.open_generator(true);
+    ctrl(&mut t.app, "c", Code::KeyC);
+    assert!(t.page().message().expect("said").contains("30 s"));
+    let result = t.page().result().to_owned();
+    t.enter();
+    assert_eq!(t.app.vault.copied, [result.clone(), result]);
+    assert!(!t.app.visible && t.app.vault.generator.is_none());
+    let _ = t.app.show();
+    let _ = t.app.open_generator(true);
+    let result = t.page().result().to_owned();
+    ctrl_named(&mut t, Named::Enter, Code::Enter);
+    assert!(t.editor().is_new() && t.app.vault.generator.is_none());
+    assert_eq!(t.editor().draft_now().password.expose(), result);
+}
+
+#[test]
+fn a_generated_password_waits_for_the_vault_to_open() {
+    let mut t = Trial::with_vault();
+    let _ = t.app.open_generator(true);
+    let result = t.page().result().to_owned();
+    ctrl_named(&mut t, Named::Enter, Code::Enter);
+    assert!(t.app.vault.gate.is_some());
+    let session = Session::open(&t.app.vault.vault.file(), &MASTER.into()).expect("opened");
+    let _ = t.app.update(Message::Vault(Msg::Opened(Ok(session))));
+    assert_eq!(t.editor().draft_now().password.expose(), result);
 }

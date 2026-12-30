@@ -27,7 +27,7 @@ const RECYCLE_BIN: &str = "Recycle Bin";
 const RECYCLE_BIN_ICON: usize = 43;
 
 /// What to save.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     Add(Draft),
     /// Only the fields that differ between the two drafts are written: the
@@ -54,7 +54,7 @@ pub struct RestoreGroup(GroupId);
 pub struct Saved {
     pub id: AccountId,
     /// The change that takes this one back, when there is one.
-    pub undo: Option<Change>,
+    pub undo: Option<Box<Change>>,
 }
 
 /// Shared by its clones; the last one dropped closes the vault. No method
@@ -565,7 +565,7 @@ fn apply(db: &mut Database, change: &Change) -> Result<Saved, VaultError> {
             let group = RestoreGroup(group);
             Ok(Saved {
                 id: *id,
-                undo: Some(Change::Restore { id: *id, group }),
+                undo: Some(Box::new(Change::Restore { id: *id, group })),
             })
         }
         Change::Restore { id, group } => {

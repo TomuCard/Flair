@@ -434,6 +434,7 @@ impl Flair {
                     Some(name) => self.say(self.i18n.t_args("macro-restored", &[("name", &name)])),
                     None => self.say(self.i18n.t("undo-nothing")),
                 },
+                Some(Undo::Vault(change)) => self.restore_account(*change),
                 Some(Undo::Setting(key, old)) => self.undo_setting(key, old),
                 Some(Undo::Import(backup)) => self.undo_import(backup),
                 None => self.say(self.i18n.t("undo-nothing")),

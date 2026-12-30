@@ -88,15 +88,22 @@ pub fn set_in_text(text: &str, key: &str, value: &toml::Value) -> Result<String,
 
 /// Sets `key` to `value` in the configuration file (created if missing).
 pub fn set_in_file(path: &Path, key: &str, value: &toml::Value) -> Result<(), EditError> {
-    let text = match std::fs::read_to_string(path) {
+    set_all_in_file(path, &[(key, value.clone())])
+}
+
+/// Several settings, in one writing.
+pub fn set_all_in_file(path: &Path, values: &[(&str, toml::Value)]) -> Result<(), EditError> {
+    let mut text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e.into()),
     };
-    let updated = set_in_text(&text, key, value)?;
+    for (key, value) in values {
+        text = set_in_text(&text, key, value)?;
+    }
     // Write to a temporary file, then rename: never a half-written config.
     let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, updated)?;
+    std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
