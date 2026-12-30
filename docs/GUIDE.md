@@ -442,6 +442,7 @@ Mesuré sous WSLg (Wayland et X11 via XWayland, rendu logiciel), build release. 
 | Premier affichage au lancement (démarrage du processus compris) | 17 à 20 ms | — |
 | RAM fenêtre cachée, sans index | 24 Mo | < 40 Mo |
 | RAM fenêtre cachée, coffre de mots de passe ouvert (X11, sans index) | 37 Mo (36 Mo avant de l'ouvrir) ; aucun réveil ni changement de contexte en 20 s | < 40 Mo |
+| Taille ajoutée au programme par le coffre (Linux, release) | 1,5 Mo, dont les deux listes de mots (28,9 → 30,4 Mo) | — |
 | Réveils en 30 s fenêtre cachée (compteur interne) | 0, index de fichiers et surveillance actifs | 0 |
 | 200 fichiers écrits d'un coup dans un dossier surveillé | 2 réveils | une poignée |
 | Changements de contexte en 30 s, tous threads confondus | 0 | 0 |
