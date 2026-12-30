@@ -312,3 +312,47 @@ fn new_vaults_are_strong() {
     assert!(!session.is_weak());
     assert_eq!(password(&session, id), "1");
 }
+
+/// A save killed halfway leaves its temporary file: the next one removes
+/// it, once it is old enough not to belong to a save still running.
+#[test]
+fn files_left_by_an_unfinished_save_are_removed() {
+    let folder = Folder::new();
+    let session = folder.create();
+    add(&session, "a", "1");
+    let vault = folder.0.join("vault");
+    let backups = vault.join(BACKUPS_DIR);
+    let hex = "0123456789abcdef0123456789abcdef";
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let put = |path: PathBuf, age: Option<std::time::SystemTime>| {
+        let file = std::fs::File::create(&path).unwrap();
+        if let Some(time) = age {
+            file.set_modified(time).unwrap();
+        }
+        path
+    };
+    let left = [
+        put(vault.join(format!("flair.kdbx.{hex}.tmp")), Some(old)),
+        put(
+            backups.join(format!("flair-20261230-170414.kdbx.{hex}.tmp")),
+            Some(old),
+        ),
+    ];
+    let kept = [
+        // Another save may be writing it.
+        put(
+            vault.join("flair.kdbx.fedcba9876543210fedcba9876543210.tmp"),
+            None,
+        ),
+        // Not a name Flair gives, or not this vault's.
+        put(vault.join("flair.kdbx.notes.tmp"), Some(old)),
+        put(vault.join(format!("other.kdbx.{hex}.tmp")), Some(old)),
+    ];
+    add(&session, "b", "2");
+    for path in left {
+        assert!(!path.exists(), "{}", path.display());
+    }
+    for path in kept {
+        assert!(path.exists(), "{}", path.display());
+    }
+}

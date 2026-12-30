@@ -22,6 +22,9 @@ pub const BACKUPS_DIR: &str = "backups";
 const KEPT_BACKUPS: usize = 10;
 /// Times a save starts again when the file changes under it.
 const ATTEMPTS: usize = 3;
+/// A temporary file older than this was left by a save that never ended
+/// (Flair killed, power cut): a save takes about a second.
+const STALE_TEMP: std::time::Duration = std::time::Duration::from_secs(60);
 /// Larger files are not vaults Flair can keep in memory.
 const MAX_FILE: u64 = 256 << 20;
 
@@ -161,6 +164,7 @@ pub(crate) fn update<T>(
     new_key: &PasswordComponent,
     mut change: impl FnMut(&mut Database) -> Result<T, VaultError>,
 ) -> Result<(Database, Stamp, T), VaultError> {
+    remove_stale_temps(path);
     for _ in 0..ATTEMPTS {
         let before = read(path)?;
         let fingerprint = Sha256::digest(&before);
@@ -195,6 +199,51 @@ fn write(path: &Path, data: &[u8]) -> Result<Stamp, VaultError> {
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+/// Temporary files of `write` left by a save that never ended, next to the
+/// vault and among its backups. Only the names `write` gives.
+fn remove_stale_temps(path: &Path) {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let vault = format!("{name}.");
+    let backups = backup_prefix(path);
+    for (folder, prefix) in [
+        (path.parent(), vault.as_str()),
+        (Some(&*path.with_file_name(BACKUPS_DIR)), backups.as_str()),
+    ] {
+        let Some(Ok(entries)) = folder.map(fs::read_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let file = entry.file_name();
+            let is_ours = file
+                .to_str()
+                .is_some_and(|file| file.starts_with(prefix) && is_temp_name(file));
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|time| time.elapsed().is_ok_and(|age| age > STALE_TEMP));
+            if is_ours && old {
+                match fs::remove_file(entry.path()) {
+                    Ok(()) => tracing::info!("vault: removed a file left by an unfinished save"),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "vault: cannot remove a file left by an unfinished save")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `<file>.<32 hex digits>.tmp`, as `write` names them.
+fn is_temp_name(name: &str) -> bool {
+    let Some((_, hex)) = name
+        .strip_suffix(".tmp")
+        .and_then(|rest| rest.rsplit_once('.'))
+    else {
+        return false;
+    };
+    hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn write_new(path: &Path, data: &[u8]) -> Result<(), VaultError> {
