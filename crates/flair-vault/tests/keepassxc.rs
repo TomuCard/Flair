@@ -62,15 +62,39 @@ fn cli(args: &[&str], input: &[&str]) -> String {
 
 /// Everything in the vault, but the date Flair is meant to change.
 fn export(vault: &str) -> Vec<String> {
-    cli(&["export", "-q", "-f", "xml", vault], &[MASTER])
-        .lines()
-        .filter(|line| !line.contains("<MasterKeyChanged>"))
+    comparable(&cli(&["export", "-q", "-f", "xml", vault], &[MASTER]))
+}
+
+/// Without the two dates that change by themselves: the one of the master
+/// password, and `_LAST_MODIFIED`. KeePassXC 2.7.10 gives this last one the
+/// time it is reading the file (`CustomData::set`), whoever wrote it: two
+/// exports of the same file differ.
+fn comparable(xml: &str) -> Vec<String> {
+    let mut now = false;
+    xml.lines()
+        .filter(|line| {
+            let time_of_reading = now && line.contains("<Value>");
+            now = line.contains("<Key>_LAST_MODIFIED</Key>");
+            !time_of_reading && !line.contains("<MasterKeyChanged>")
+        })
         .map(str::to_owned)
         .collect()
 }
 
 fn open(path: &Path) -> Session {
     Session::open(path, &MASTER.into()).unwrap()
+}
+
+#[test]
+fn only_the_time_of_reading_is_left_out_of_the_comparison() {
+    let export = |time: &str, slug: &str| {
+        comparable(&format!(
+            "<Item>\n<Key>_LAST_MODIFIED</Key>\n<Value>{time}</Value>\n</Item>\n\
+             <Item>\n<Key>KPXC_RANDOM_SLUG</Key>\n<Value>{slug}</Value>\n</Item>"
+        ))
+    };
+    assert_eq!(export("14:42:40", "a"), export("14:42:42", "a"));
+    assert_ne!(export("14:42:40", "a"), export("14:42:40", "b"));
 }
 
 #[test]
