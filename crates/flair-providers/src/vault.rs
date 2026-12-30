@@ -26,6 +26,9 @@ pub struct Vault(Arc<RwLock<State>>);
 struct State {
     file: PathBuf,
     open: Option<Open>,
+    /// Backup copies older than a change of the master password or of the
+    /// encryption, until they are removed.
+    old_copies: bool,
 }
 
 #[derive(Clone)]
@@ -64,7 +67,11 @@ fn fields(account: &AccountInfo) -> impl Iterator<Item = &str> {
 
 impl Vault {
     pub fn new(file: PathBuf) -> Self {
-        Self(Arc::new(RwLock::new(State { file, open: None })))
+        Self(Arc::new(RwLock::new(State {
+            file,
+            open: None,
+            old_copies: false,
+        })))
     }
 
     pub fn file(&self) -> PathBuf {
@@ -77,9 +84,20 @@ impl Vault {
         match self.0.write() {
             Ok(mut state) if state.file != file => {
                 file.clone_into(&mut state.file);
+                state.old_copies = false;
                 state.open.take().is_some()
             }
             _ => false,
+        }
+    }
+
+    pub fn has_old_copies(&self) -> bool {
+        self.0.read().is_ok_and(|s| s.old_copies)
+    }
+
+    pub fn set_old_copies(&self, old: bool) {
+        if let Ok(mut state) = self.0.write() {
+            state.old_copies = old;
         }
     }
 

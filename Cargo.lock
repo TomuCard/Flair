@@ -1425,6 +1425,7 @@ dependencies = [
  "winresource",
  "x11rb",
  "xkeysym",
+ "zip",
 ]
 
 [[package]]

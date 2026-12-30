@@ -13,7 +13,7 @@ use super::super::{Flair, Message};
 use super::{editor, gate, generator};
 
 impl Flair {
-    /// `unlock`, `create`, `generator`, `words`, `new`, `edit` or `list`,
+    /// `unlock`, `create`, `change`, `generator`, `words`, `new`, `edit` or `list`,
     /// then `+eye`, `+tab`, `+down`, `+right`, `+copy`.
     pub(in crate::ui) fn dev_vault<'a>(
         &mut self,
@@ -23,6 +23,7 @@ impl Flair {
         let mut task = match screen {
             "unlock" => self.open_gate(gate::Kind::Unlock),
             "create" => self.open_gate(gate::Kind::Create),
+            "change" => self.open_gate(gate::Kind::Change),
             "generator" => self.open_generator(true),
             "words" => {
                 let open = self.open_generator(true);

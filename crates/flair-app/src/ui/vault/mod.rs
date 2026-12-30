@@ -7,10 +7,14 @@
 //! query or the path of the vault is ever logged. Secrets travel in
 //! `SecretText`, whose `Debug` shows nothing.
 
+mod closing;
+mod commands;
 mod dev;
 mod editor;
 mod gate;
 mod generator;
+#[cfg(test)]
+mod leaks;
 #[cfg(test)]
 mod tests;
 mod typing;
@@ -55,6 +59,10 @@ pub struct State {
     pub typing: Option<typing::Pending>,
     /// The file was looked at since Flair was shown.
     looked: bool,
+    /// What closes it by itself, and the captures.
+    guard: closing::Guard,
+    /// How many times it was closed: an opening started before is refused.
+    closings: u32,
     /// UI tests: what was copied, instead of the clipboard.
     #[cfg(test)]
     pub copied: Vec<String>,
@@ -71,6 +79,8 @@ impl State {
             window: None,
             typing: None,
             looked: false,
+            guard: closing::Guard::default(),
+            closings: 0,
             #[cfg(test)]
             copied: Vec::new(),
         }
@@ -83,7 +93,11 @@ pub struct Failure(pub &'static str);
 
 impl From<VaultError> for Failure {
     fn from(error: VaultError) -> Self {
-        tracing::warn!("vault: {error}");
+        match &error {
+            // Its text may name the file.
+            VaultError::Io(e) => tracing::warn!(kind = %e.kind(), "vault: file error"),
+            other => tracing::warn!("vault: {other}"),
+        }
         Self(match error {
             VaultError::NotFound => "vault-not-found",
             VaultError::AlreadyExists => "vault-already-exists",
@@ -112,8 +126,16 @@ pub enum Msg {
     Input(usize, SecretText),
     /// The row under the pointer.
     Hover(Option<usize>),
-    /// The vault was opened or created.
-    Opened(Result<Session, Failure>),
+    /// The vault was opened or created; with `State::closings` when it
+    /// started.
+    Opened((u32, Result<Session, Failure>)),
+    /// Its master password was changed.
+    Changed((u32, Result<Session, Failure>)),
+    Strengthened(Result<(), Failure>),
+    /// The backup copies are gone, but for so many.
+    CopiesDeleted(usize),
+    /// Nothing secret on the screen for a moment.
+    SecretGone,
     /// The file was read again, or was the same.
     Reread(Result<bool, Failure>),
     FilePicked(Option<PathBuf>),
@@ -146,7 +168,14 @@ impl Flair {
                 }
                 Task::none()
             }
-            Msg::Opened(result) => self.gate_opened(result),
+            Msg::Opened((closings, result)) => self.gate_opened(closings, result, false),
+            Msg::Changed((closings, result)) => self.gate_opened(closings, result, true),
+            Msg::Strengthened(result) => self.vault_strengthened(result),
+            Msg::CopiesDeleted(left) => self.copies_deleted(left),
+            Msg::SecretGone => {
+                self.set_captures();
+                Task::none()
+            }
             Msg::Reread(Ok(true)) => {
                 tracing::info!("vault changed elsewhere, read again");
                 self.refresh_accounts()
@@ -155,7 +184,10 @@ impl Flair {
             // The list stays as it was; saving will say more.
             Msg::Reread(Err(_)) => Task::none(),
             Msg::FilePicked(path) => self.vault_file_picked(path),
-            Msg::Account(message) => self.on_account(message),
+            Msg::Account(message) => {
+                self.vault_used();
+                self.on_account(message)
+            }
             Msg::Generator(message) => self.on_generator(message),
         }
     }
@@ -177,6 +209,7 @@ impl Flair {
     /// The first search in the vault since Flair was shown: another program
     /// may have changed the file.
     pub(super) fn look_at_vault(&mut self) -> Task<Message> {
+        self.vault_used();
         if std::mem::replace(&mut self.vault.looked, true) {
             return Task::none();
         }
@@ -215,6 +248,7 @@ impl Flair {
 
     /// Flair shows again, on the account being edited if there is one.
     pub(super) fn vault_shown(&mut self) {
+        self.close_if_idle();
         if let Some(page) = self.vault.generator.as_deref_mut() {
             page.draw();
         }
@@ -245,6 +279,7 @@ impl Flair {
 
     /// `Enter`, `Ctrl+Enter` or `Alt+Enter` on a row of the vault.
     pub(super) fn activate_vault(&mut self, item: &ResultItem, which: Which) -> Task<Message> {
+        self.vault_used();
         self.pending_confirm = None;
         self.pending_delete = None;
         let Some(primary) = item.primary_action() else {
@@ -307,6 +342,7 @@ impl Flair {
 
     /// `Ctrl+C` on an account: its password, Flair stays.
     pub(super) fn copy_account(&mut self, item: &ResultItem) -> Task<Message> {
+        self.vault_used();
         let Some(id) = usable(item, VaultUse::CopyPassword) else {
             return Task::none();
         };
@@ -422,6 +458,10 @@ impl Flair {
         }
         self.reload_config();
         self.vault.vault.set_file(&path);
+        if self.vault.vault.is_open() {
+            // The one already open.
+            return Task::batch([refocus, self.back_to_search()]);
+        }
         Task::batch([refocus, self.open_gate(gate::Kind::Unlock)])
     }
 

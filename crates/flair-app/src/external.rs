@@ -35,6 +35,11 @@ pub enum External {
     NoticeTest,
     /// The account typed by `Ctrl+V` is, or why not.
     Typed(Result<(), crate::ui::TypingError>),
+    /// The session was locked, or the computer goes to sleep
+    /// (`vault.lock_with_session`).
+    SessionLeft,
+    /// The vault was not used for a while (`vault.lock_after`).
+    VaultIdle,
     /// The macro played has ended.
     MacroDone(Box<crate::ui::MacroDone>),
     /// The global shortcut of a macro (its id) was pressed.

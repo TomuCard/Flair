@@ -21,6 +21,7 @@ pub mod settings;
 pub mod shortcuts;
 pub mod snippets;
 pub mod theme;
+pub mod vault;
 
 use flair_core::command_words::CommandWords;
 use flair_core::i18n::{I18n, Lang};
@@ -44,12 +45,13 @@ pub enum Category {
     Calc,
     Snippets,
     Macros,
+    Vault,
     System,
     Flair,
 }
 
 impl Category {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Settings,
         Self::Appearance,
         Self::Languages,
@@ -58,6 +60,7 @@ impl Category {
         Self::Calc,
         Self::Snippets,
         Self::Macros,
+        Self::Vault,
         Self::System,
         Self::Flair,
     ];
@@ -72,6 +75,7 @@ impl Category {
             Self::Calc => "help-cat-calc",
             Self::Snippets => "help-cat-snippets",
             Self::Macros => "help-cat-macros",
+            Self::Vault => "help-cat-vault",
             Self::System => "help-cat-system",
             Self::Flair => "help-cat-flair",
         }
@@ -133,6 +137,8 @@ pub const CATALOG: &[Command] = &[
     cmd("history_clear", Category::Calc, Run::Action),
     cmd("snippets", Category::Snippets, Run::Args),
     cmd("macros", Category::Macros, Run::Args),
+    cmd("vault", Category::Vault, Run::Args),
+    cmd("vault_lock", Category::Vault, Run::Action),
     cmd("lock", Category::System, Run::System(SystemCommand::Lock)),
     cmd("sleep", Category::System, Run::System(SystemCommand::Sleep)),
     cmd(
@@ -181,7 +187,9 @@ pub fn find(id: &str) -> Option<&'static Command> {
 pub fn needs_confirmation(action: &Action) -> bool {
     match action {
         Action::SystemCommand(c) => c.needs_confirmation(),
-        Action::Internal { command } => command == "history_clear",
+        Action::Internal { command } => {
+            command == "history_clear" || command == vault::DELETE_COPIES
+        }
         _ => false,
     }
 }
@@ -253,6 +261,8 @@ pub struct Context<'a> {
     pub snippets: Option<&'a flair_providers::snippets::SnippetsProvider>,
     /// The macros (`> macros`); `None` without sources.
     pub macros: Option<&'a flair_providers::macros::MacrosProvider>,
+    /// The password vault (`> coffre`); `None` without sources.
+    pub vault: Option<&'a vault::Vault>,
     /// The example of a placeholder evaluated now (`date` → `16/12/2026`),
     /// for the guide; `None` in tests.
     pub example: Option<&'a dyn Fn(&str) -> String>,
@@ -345,6 +355,7 @@ fn icon_of(c: &Command) -> BuiltinIcon {
         Run::System(s) => flair_providers::system::icon(s),
         Run::Setting(_) => BuiltinIcon::Settings,
         _ if c.category == Category::Settings => BuiltinIcon::Settings,
+        _ if c.category == Category::Vault => BuiltinIcon::Key,
         _ => BuiltinIcon::Command,
     }
 }
@@ -415,7 +426,10 @@ pub fn rows(text: &str, cx: &Context<'_>) -> Vec<Row> {
     // Other commands starting like this (`> redémarrer` → `redémarrer flair`).
     let parsed = cx.words.parse(text).map(|(id, _)| id.to_owned());
     for (id, _) in cx.words.complete(text) {
-        if Some(id) == parsed.as_deref() {
+        // `> verrouiller` is for the session: the vault is only proposed
+        // when there is something to close.
+        let nothing_to_close = id == "vault_lock" && !cx.vault.is_some_and(|v| v.open);
+        if Some(id) == parsed.as_deref() || nothing_to_close {
             continue;
         }
         if let Some(c) = find(id).filter(|c| cx.available(c)) {
@@ -439,6 +453,7 @@ fn command_rows(c: &Command, rest: &str, cx: &Context<'_>) -> Vec<Row> {
             "shortcuts" => shortcuts::rows(rest, cx),
             "snippets" => snippets::rows(rest, cx),
             "macros" => macros::rows(rest, cx),
+            "vault" => vault::rows(rest, cx),
             "config" => settings::config(rest, cx),
             "language" => settings::language(rest, cx),
             "files" => settings::files(rest, cx),
@@ -551,6 +566,7 @@ pub mod tests {
             update_available: None,
             snippets: None,
             macros: None,
+            vault: None,
             example: None,
         };
         f(&cx)

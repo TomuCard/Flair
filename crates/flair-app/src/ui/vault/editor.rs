@@ -97,6 +97,11 @@ pub struct Editor {
 }
 
 impl Editor {
+    /// The password is on the screen in clear.
+    pub(super) fn is_shown(&self) -> bool {
+        self.shown
+    }
+
     fn is_dirty(&self) -> bool {
         self.current() != self.start
     }
@@ -404,6 +409,7 @@ impl Flair {
         physical: Physical,
         modifiers: Modifiers,
     ) -> Task<Message> {
+        self.vault_used();
         let Some(e) = self.vault.editor.as_deref_mut() else {
             return Task::none();
         };
@@ -605,7 +611,10 @@ impl Flair {
         match result {
             Ok(saved) => {
                 tracing::info!("account in the recycle bin");
-                if let Some(change) = saved.undo {
+                // Closed meanwhile: nothing of the vault is kept.
+                if let Some(change) = saved.undo
+                    && self.vault.vault.is_open()
+                {
                     self.record_undo(Undo::Vault(change));
                 }
                 self.refresh_accounts()
@@ -906,10 +915,6 @@ impl Editor {
 
     pub fn row(&self) -> usize {
         self.focus
-    }
-
-    pub fn is_shown(&self) -> bool {
-        self.shown
     }
 
     pub fn is_saving(&self) -> bool {

@@ -431,6 +431,7 @@ impl Flair {
         physical: Physical,
         modifiers: Modifiers,
     ) -> Task<Message> {
+        self.vault_used();
         let Some(page) = self.vault.generator.as_deref_mut() else {
             return Task::none();
         };

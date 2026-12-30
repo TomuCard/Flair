@@ -55,7 +55,8 @@ fn available<'a>(cx: &'a Context<'_>) -> impl Iterator<Item = &'static Command> 
 }
 
 /// `> help` and `> help <word>`; `> help snippets` is the guide of the
-/// placeholders, `> help macros` the guide of the macros.
+/// placeholders, `> help macros` the guide of the macros, `> help vault`
+/// what the vault protects from.
 pub fn rows(rest: &str, cx: &Context<'_>) -> Vec<Row> {
     if rest.trim().is_empty() {
         return available(cx).map(|c| help_row(c, cx)).collect();
@@ -65,6 +66,9 @@ pub fn rows(rest: &str, cx: &Context<'_>) -> Vec<Row> {
     }
     if is_macro_guide(rest) {
         return macro_guide(cx);
+    }
+    if super::vault::is_guide(rest, cx) {
+        return super::vault::guide(cx);
     }
     search(rest, cx)
 }

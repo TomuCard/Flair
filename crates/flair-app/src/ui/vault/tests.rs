@@ -170,7 +170,7 @@ fn a_closed_vault_asks_for_its_password_then_lists() {
     // One attempt at a time: the field is ignored meanwhile.
     t.fill(0, "other");
     assert!(t.says("vault-opening"));
-    let wrong = Msg::Opened(Err(Failure("vault-wrong-password")));
+    let wrong = Msg::Opened((0, Err(Failure("vault-wrong-password"))));
     let _ = t.app.update(Message::Vault(wrong));
     assert!(t.says("vault-wrong-password"));
     assert!(!t.app.vault.vault.is_open());
@@ -178,7 +178,7 @@ fn a_closed_vault_asks_for_its_password_then_lists() {
     assert!(t.notes().is_empty(), "typing again clears the error");
     t.enter();
     let session = Session::open(&t.app.vault.vault.file(), &MASTER.into()).expect("opened");
-    let _ = t.app.update(Message::Vault(Msg::Opened(Ok(session))));
+    let _ = t.app.update(Message::Vault(Msg::Opened((0, Ok(session)))));
     assert!(t.app.vault.gate.is_none() && t.app.vault.vault.is_open());
     // Back on the same search.
     assert_eq!(t.app.input, "* google");
@@ -192,7 +192,7 @@ fn a_damaged_vault_offers_its_backups() {
     type_text(&mut t.app, "*");
     t.enter();
     t.fill(0, "x");
-    let damaged = Msg::Opened(Err(Failure("vault-damaged")));
+    let damaged = Msg::Opened((0, Err(Failure("vault-damaged"))));
     let _ = t.app.update(Message::Vault(damaged));
     assert!(t.says("vault-damaged"));
     assert!(t.notes()[1].contains(&t.app.i18n.t("vault-see-backups")));
@@ -236,7 +236,7 @@ fn a_new_vault_is_confirmed_twice() {
             Session::open(&file, &MASTER.into()).ok()
         })
         .expect("created");
-    let _ = t.app.update(Message::Vault(Msg::Opened(Ok(session))));
+    let _ = t.app.update(Message::Vault(Msg::Opened((0, Ok(session)))));
     type_text(&mut t.app, "*");
     assert_eq!(t.titles(), ["Ajouter un compte"]);
 }
@@ -370,7 +370,7 @@ fn messages_never_show_a_secret() {
     assert!(!format!("{message:?}").contains("MARKER"));
     let t = Trial::open();
     let session = t.app.vault.vault.session().expect("open");
-    let message = format!("{:?}", Message::Vault(Msg::Opened(Ok(session))));
+    let message = format!("{:?}", Message::Vault(Msg::Opened((0, Ok(session)))));
     assert!(!message.contains("Google") && !message.contains("kdbx"));
 }
 
@@ -712,7 +712,7 @@ fn a_generated_password_waits_for_the_vault_to_open() {
     ctrl_named(&mut t, Named::Enter, Code::Enter);
     assert!(t.app.vault.gate.is_some());
     let session = Session::open(&t.app.vault.vault.file(), &MASTER.into()).expect("opened");
-    let _ = t.app.update(Message::Vault(Msg::Opened(Ok(session))));
+    let _ = t.app.update(Message::Vault(Msg::Opened((0, Ok(session)))));
     assert_eq!(t.editor().draft_now().password.expose(), result);
 }
 
@@ -872,4 +872,244 @@ fn a_typing_cut_short_is_said_without_a_name() {
     t.app.info_rows.clear();
     end(&mut t, TypingError::Stopped(stopped));
     assert!(t.app.info_rows.is_empty());
+}
+
+/// Runs a command as the rows of `> coffre` do.
+fn run(t: &mut Trial, command: &str) {
+    let _ = t.app.run_command(command);
+}
+
+fn screen(t: &Trial) -> Vec<String> {
+    t.app.screen_rows.iter().map(|r| r.title.clone()).collect()
+}
+
+#[test]
+fn closing_leaves_nothing_of_the_vault() {
+    let mut t = Trial::open();
+    type_text(&mut t.app, "* ban");
+    let account = t.app.results[0].clone();
+    // An account deleted, that `> undo` could bring back.
+    let session = t.app.vault.vault.session().expect("open");
+    let id = account.id.trim_start_matches("vault:").parse().expect("id");
+    let saved = session.save(&Change::Recycle(id)).map_err(Failure::from);
+    t.account(editor::Msg::Recycled(saved));
+    assert!(matches!(t.app.undo.last(), Some(Undo::Vault(_))));
+    type_text(&mut t.app, "* goo");
+    ctrl(&mut t.app, "e", Code::KeyE);
+    t.edit(PASSWORD, "MARKER-draft");
+    assert!(t.app.vault.editor.is_some());
+
+    run(&mut t, "vault_lock");
+    assert!(!t.app.vault.vault.is_open());
+    assert!(t.app.vault.editor.is_none() && t.app.vault.generator.is_none());
+    assert!(t.app.vault.gate.is_none() && t.app.vault.typing.is_none());
+    assert!(t.app.results.is_empty());
+    assert!(!t.app.undo.iter().any(|u| matches!(u, Undo::Vault(_))));
+    assert_eq!(screen(&t), [t.app.i18n.t("vault-closed-now")]);
+    // The search asks for the password again.
+    type_text(&mut t.app, "* goo");
+    assert_eq!(t.titles(), [t.app.i18n.t("vault-closed")]);
+}
+
+#[test]
+fn closing_leaves_the_generator_opened_alone() {
+    let mut t = Trial::open();
+    run(&mut t, "vault:generate");
+    assert!(t.page().alone());
+    t.app.close_vault();
+    assert!(t.app.vault.generator.is_some());
+}
+
+#[test]
+fn a_vault_closed_while_it_opens_stays_closed() {
+    let mut t = Trial::with_vault();
+    let session = Session::open(&t.app.vault.vault.file(), &MASTER.into()).expect("opened");
+    t.app.close_vault();
+    let _ = t.app.update(Message::Vault(Msg::Opened((0, Ok(session)))));
+    assert!(!t.app.vault.vault.is_open());
+}
+
+#[test]
+fn nothing_is_watched_unless_asked_and_open() {
+    let mut t = Trial::open();
+    t.app.guard_vault();
+    assert_eq!(t.app.vault.guard.watching(), (false, false));
+    t.app.config.vault.lock_after = 5;
+    t.app.guard_vault();
+    assert_eq!(t.app.vault.guard.watching(), (true, false));
+    t.app.close_vault();
+    assert_eq!(t.app.vault.guard.watching(), (false, false));
+    t.app.guard_vault();
+    assert_eq!(t.app.vault.guard.watching(), (false, false));
+}
+
+#[test]
+fn the_vault_closes_when_it_was_not_used() {
+    let ago = |minutes: u64| {
+        std::time::SystemTime::now() - std::time::Duration::from_secs(minutes * 60 + 1)
+    };
+    let mut t = Trial::open();
+    // Without the setting, never.
+    t.app.vault.guard.set_used(ago(600));
+    let _ = t.app.vault_idle();
+    assert!(t.app.vault.vault.is_open());
+
+    t.app.config.vault.lock_after = 5;
+    t.app.vault.guard.set_used(ago(3));
+    let _ = t.app.vault_idle();
+    assert!(t.app.vault.vault.is_open(), "used three minutes ago");
+    assert_eq!(t.app.vault.guard.watching(), (true, false), "asked later");
+    // A search counts as a use.
+    t.app.vault.guard.set_used(ago(5));
+    type_text(&mut t.app, "* goo");
+    let _ = t.app.vault_idle();
+    assert!(t.app.vault.vault.is_open());
+
+    t.app.vault.guard.set_used(ago(5));
+    let _ = t.app.vault_idle();
+    assert!(!t.app.vault.vault.is_open());
+}
+
+#[test]
+fn a_late_timer_does_not_leave_the_vault_open() {
+    let mut t = Trial::open();
+    t.app.config.vault.lock_after = 5;
+    let _ = t.app.hide();
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    t.app.vault.guard.set_used(long_ago);
+    let _ = t.app.show();
+    assert!(!t.app.vault.vault.is_open());
+}
+
+#[test]
+fn leaving_the_session_closes_it_only_with_the_setting() {
+    let mut t = Trial::open();
+    let _ = t.app.session_left();
+    assert!(t.app.vault.vault.is_open());
+    t.app.config.vault.lock_with_session = true;
+    let _ = t.app.session_left();
+    assert!(!t.app.vault.vault.is_open());
+}
+
+#[test]
+fn the_captures_lose_flair_while_a_secret_shows() {
+    let hidden = |t: &Trial| t.app.vault.guard.hidden;
+    let mut t = Trial::open();
+    type_text(&mut t.app, "* goo");
+    ctrl(&mut t.app, "e", Code::KeyE);
+    assert!(!hidden(&t), "the password is masked");
+    t.account(editor::Msg::Eye);
+    assert!(hidden(&t));
+    t.account(editor::Msg::Eye);
+    assert!(!hidden(&t));
+    ctrl(&mut t.app, "g", Code::KeyG);
+    assert!(hidden(&t), "the generator shows its result");
+    named(&mut t.app, Named::Escape, Code::Escape);
+    assert!(!hidden(&t));
+
+    // The phrase of a new vault too.
+    let mut t = Trial::new();
+    type_text(&mut t.app, "*");
+    t.enter();
+    assert!(!hidden(&t));
+    ctrl(&mut t.app, "g", Code::KeyG);
+    assert!(hidden(&t));
+    let _ = t.app.update(Message::CloseRequested);
+    assert!(!hidden(&t));
+}
+
+/// The gate's answer comes from a thread: redone here, the same way.
+#[test]
+fn changing_the_master_password_asks_for_the_old_one_then_about_the_copies() {
+    const NEW: &str = "another horse battery staple";
+    for open in [true, false] {
+        let mut t = if open {
+            Trial::open()
+        } else {
+            Trial::with_vault()
+        };
+        run(&mut t, "vault:master");
+        assert_eq!(
+            t.app.vault.gate.as_deref().map(|g| g.values_len().len()),
+            Some(3)
+        );
+        t.fill(0, MASTER);
+        t.fill(1, NEW);
+        t.fill(2, "something else, longer");
+        t.enter();
+        assert!(t.says("vault-mismatch"));
+        t.fill(2, NEW);
+        t.enter();
+        assert!(t.says("vault-change-confirm"));
+        t.enter();
+        assert!(t.says("vault-changing"));
+        let file = t.app.vault.vault.file();
+        let session = (0..200)
+            .find_map(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                Session::open(&file, &NEW.into()).ok()
+            })
+            .expect("never changed");
+        let _ = t.app.update(Message::Vault(Msg::Changed((0, Ok(session)))));
+        assert!(t.app.vault.vault.is_open());
+        assert!(t.app.vault.vault.has_old_copies());
+        let copies = file.with_file_name(flair_vault::BACKUPS_DIR);
+        assert!(std::fs::read_dir(&copies).expect("copies").count() > 0);
+        assert_eq!(
+            screen(&t)[..2],
+            [
+                t.app.i18n.t("vault-changed"),
+                t.app.i18n.t("vault-copies-delete")
+            ]
+        );
+
+        // Removed after a second `Enter` only.
+        named(&mut t.app, Named::ArrowDown, Code::ArrowDown);
+        t.enter();
+        assert!(std::fs::read_dir(&copies).expect("copies").count() > 0);
+        assert_eq!(
+            t.app.pending_confirm.as_deref(),
+            Some("cmd:vault:delete-copies")
+        );
+        t.enter();
+        for _ in 0..200 {
+            if std::fs::read_dir(&copies).map_or(0, Iterator::count) == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read_dir(&copies).map_or(0, Iterator::count), 0);
+        let _ = t.app.update(Message::Vault(Msg::CopiesDeleted(0)));
+        assert!(!t.app.vault.vault.has_old_copies());
+        assert!(Session::open(&file, &MASTER.into()).is_err());
+    }
+}
+
+#[test]
+fn a_wrong_current_password_goes_back_to_its_field() {
+    let mut t = Trial::open();
+    run(&mut t, "vault:master");
+    t.fill(0, "not the right one");
+    t.fill(1, "another horse battery staple");
+    t.fill(2, "another horse battery staple");
+    t.enter();
+    t.enter();
+    let wrong = Err(Failure("vault-wrong-password"));
+    let _ = t.app.update(Message::Vault(Msg::Changed((0, wrong))));
+    assert!(t.says("vault-wrong-password"));
+    assert_eq!(
+        t.app.vault.gate.as_deref().map(super::Gate::focused_index),
+        Some(0)
+    );
+    assert!(t.app.vault.vault.is_open());
+}
+
+#[test]
+fn a_new_account_from_the_commands_opens_the_vault_first() {
+    let mut t = Trial::with_vault();
+    run(&mut t, "vault:new");
+    assert!(t.app.vault.gate.is_some());
+    let session = Session::open(&t.app.vault.vault.file(), &MASTER.into()).expect("opened");
+    let _ = t.app.update(Message::Vault(Msg::Opened((0, Ok(session)))));
+    assert!(t.app.vault.editor.is_some());
 }

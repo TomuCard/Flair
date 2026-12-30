@@ -107,6 +107,9 @@ fn stamp(stamp: &str) -> String {
     )
 }
 
+/// The setting whose value is never logged.
+const VAULT_FILE: &str = "vault.file";
+
 impl Flair {
     fn exe(&self) -> Option<PathBuf> {
         std::env::current_exe().ok()
@@ -272,7 +275,10 @@ impl Flair {
                 row(
                     "uninstall:all",
                     t("uninstall-all"),
-                    Some(t("uninstall-all-desc")),
+                    Some(match self.kept_vault() {
+                        Some(path) => ta("vault-kept", &[("path", &path.display().to_string())]),
+                        None => t("uninstall-all-desc"),
+                    }),
                     BuiltinIcon::Trash,
                 ),
             ],
@@ -384,7 +390,13 @@ impl Flair {
 
     /// Runs an internal command (`Action::Internal`).
     pub(super) fn run_command(&mut self, id: &str) -> Task<Message> {
-        tracing::info!(command = id, "command");
+        // Neither where the vault is.
+        let logged = if id.contains(VAULT_FILE) {
+            VAULT_FILE
+        } else {
+            id
+        };
+        tracing::info!(command = logged, "command");
         match id {
             "update" => self.start_update_check(),
             "update:install" => self.start_update_install(false),
@@ -505,7 +517,11 @@ impl Flair {
             "uninstall:keep" => self.uninstall(false),
             "uninstall:all" => self.uninstall(true),
             "quit" => iced::exit(),
+            "vault_lock" => self.vault_command("lock"),
             other => {
+                if let Some(name) = other.strip_prefix("vault:") {
+                    return self.vault_command(name);
+                }
                 if let Some(name) = other.strip_prefix("theme:use:") {
                     return self.use_theme(name);
                 }
@@ -590,6 +606,7 @@ impl Flair {
             update_available: None,
             snippets: None,
             macros: None,
+            vault: None,
             example: Some(&|name: &str| self.placeholder_example(name)),
         };
         f(&cx)
@@ -647,7 +664,11 @@ impl Flair {
             };
             return self.say(self.i18n.t_args("setting-failed", &[("error", &error)]));
         }
-        tracing::info!(key, value = %value, "setting changed");
+        if key == VAULT_FILE {
+            tracing::info!(key, "setting changed");
+        } else {
+            tracing::info!(key, value = %value, "setting changed");
+        }
         self.record_undo(Undo::Setting(key.to_owned(), old));
         self.reload_config();
         let shown = self.with_command_context(|cx| commands::settings::display(&value, cx));
@@ -1065,6 +1086,11 @@ impl Flair {
         )
     }
 
+    /// The vault that stays when everything else is removed, if there is one.
+    fn kept_vault(&self) -> Option<PathBuf> {
+        Some(self.vault.vault.file()).filter(|file| file.exists())
+    }
+
     fn uninstall(&mut self, remove_data: bool) -> Task<Message> {
         let Some(exe) = self.exe() else {
             return Task::none();
@@ -1078,7 +1104,9 @@ impl Flair {
         } else {
             Vec::new()
         };
-        match flair_platform::install::uninstall(&exe, &dirs) {
+        // Its accounts are in no other place.
+        let kept = crate::sources::vault_paths(&self.vault.vault.file(), &self.paths.data_dir);
+        match flair_platform::install::uninstall(&exe, &dirs, &kept) {
             Ok(()) => iced::exit(),
             Err(e) => self.say(
                 self.i18n
@@ -1170,7 +1198,14 @@ impl Flair {
                     BuiltinIcon::Folder,
                 );
                 r.actions = vec![Action::RevealInFolder { path }];
-                self.message(vec![r])
+                let mut rows = vec![r];
+                if self.vault.vault.file().exists() {
+                    rows.push(info(
+                        self.i18n.t("vault-not-exported"),
+                        Some(self.i18n.t("vault-not-exported-desc")),
+                    ));
+                }
+                self.message(rows)
             }
             Done::Exported(Err(e)) => self.say(self.i18n.t_args("export-failed", &[("error", &e)])),
             Done::OpenPicked(path) => {

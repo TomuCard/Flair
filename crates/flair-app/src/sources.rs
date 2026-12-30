@@ -207,6 +207,22 @@ pub fn vault_file(config: &Config, data_dir: &std::path::Path) -> PathBuf {
     }
 }
 
+/// What must stay on the disk when Flair and its data are removed: the
+/// vault, the one of the data folder even when another file is used, and
+/// their backup copies.
+pub fn vault_paths(file: &std::path::Path, data_dir: &std::path::Path) -> Vec<PathBuf> {
+    let folder = data_dir.join(VAULT_DIR);
+    let used = std::fs::read_dir(&folder).is_ok_and(|mut entries| entries.next().is_some());
+    let mut paths = vec![
+        file.to_owned(),
+        file.with_file_name(flair_vault::BACKUPS_DIR),
+    ];
+    if used {
+        paths.push(folder);
+    }
+    paths
+}
+
 /// Folder of the vault in the data folder, and its name there.
 pub const VAULT_DIR: &str = "vault";
 const VAULT_NAME: &str = "flair.kdbx";

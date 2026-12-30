@@ -251,6 +251,7 @@ impl Flair {
         key: &Key,
         password_only: bool,
     ) -> Task<Message> {
+        self.vault_used();
         self.pending_delete = None;
         let Some(id) = usable(item, VaultUse::Type) else {
             return self.flash_row(&item.id, "vault-type-no-password");

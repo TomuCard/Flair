@@ -501,6 +501,15 @@ impl Flair {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle(message);
+        // Before the view that shows or masks a secret is drawn.
+        match self.sync_captures() {
+            Some(later) => Task::batch([task, later]),
+            None => task,
+        }
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             // Windows are always created hidden: first disable the OS open and
             // close animations, then show the window if it is wanted.
@@ -512,6 +521,7 @@ impl Flair {
             }
             Message::WindowReady(id, raw) => {
                 flair_platform::window::disable_animations(raw);
+                self.vault_window(raw);
                 // Window ready and shortcut registered: a fresh update works.
                 updater::confirm_started(&self.update_files);
                 if !self.visible || self.window != Some(id) {
@@ -737,6 +747,8 @@ impl Flair {
             External::MacroDone(done) => self.macro_done(*done),
             External::Typed(result) => self.typing_done(result),
             External::MacroHotkey(id) => self.macro_hotkey_pressed(&id),
+            External::SessionLeft => self.session_left(),
+            External::VaultIdle => self.vault_idle(),
             External::SystemTheme(dark) => {
                 tracing::info!(dark, "system theme changed");
                 crate::themes::set_system_dark(Some(dark));
@@ -882,6 +894,7 @@ impl Flair {
 
     /// Re-reads `config.toml` and applies it (after an import or undo).
     fn reload_config(&mut self) {
+        let vault_open = self.vault.vault.is_open();
         let text = std::fs::read_to_string(&self.config_path).unwrap_or_default();
         let loaded = flair_core::settings::parse_config(&text);
         let broken = broken_files(&self.paths);
@@ -923,6 +936,11 @@ impl Flair {
         self.refresh_favorites();
         self.sync_expansion();
         let _ = self.sync_macro_hotkeys();
+        if vault_open && !self.vault.vault.is_open() {
+            // Another file: nothing of the previous one stays.
+            self.close_vault();
+        }
+        self.guard_vault();
         tracing::info!("configuration reloaded");
     }
 
@@ -987,6 +1005,7 @@ impl Flair {
                 .sources
                 .as_ref()
                 .map(|s| s.macros_provider(&self.i18n, &self.config));
+            let vault = self.vault_state();
             let cx = crate::commands::Context {
                 i18n: &self.i18n,
                 words: &self.words,
@@ -996,6 +1015,7 @@ impl Flair {
                 update_available: self.update_available.as_deref(),
                 snippets: snippets.as_ref(),
                 macros: macros.as_ref(),
+                vault: Some(&vault),
                 example: None,
             };
             let rows = crate::commands::rows(&query.text, &cx);

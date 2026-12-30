@@ -15,6 +15,9 @@
 //! data/macros.json   macros (idem)
 //! ```
 //!
+//! The password vault is never in it, nor where it is: `vault.file` is
+//! emptied on the way out, and an import keeps the one of this PC.
+//!
 //! A `.flair` file is untrusted: only the paths above are read, any absolute
 //! or `..` path makes the whole archive refused (zip slip), sizes are capped
 //! (zip bombs), and every file is validated like a hand-written one. Nothing
@@ -189,6 +192,33 @@ fn toml_files(dir: &Path) -> Vec<(String, PathBuf)> {
     files
 }
 
+/// The same configuration with another `vault.file`: empty when it leaves
+/// this PC, the one in use when it comes from another. Comments are kept.
+fn with_vault_file(text: &str, file: &str) -> String {
+    let Ok(mut doc) = text.parse::<toml_edit::DocumentMut>() else {
+        return text.to_owned();
+    };
+    let current = vault_file(&doc);
+    if current.as_deref().unwrap_or_default() == file {
+        return text.to_owned();
+    }
+    if !doc.contains_table("vault") {
+        doc.insert("vault", toml_edit::table());
+    }
+    let entry = &mut doc["vault"]["file"];
+    let decor = entry.as_value().map(|v| v.decor().clone());
+    *entry = toml_edit::value(file);
+    if let (Some(decor), Some(value)) = (decor, entry.as_value_mut()) {
+        *value.decor_mut() = decor;
+    }
+    doc.to_string()
+}
+
+fn vault_file(doc: &toml_edit::DocumentMut) -> Option<String> {
+    let file = doc.get("vault")?.get("file")?.as_str()?;
+    Some(file.to_owned())
+}
+
 /// Writes the home directory as `~` in `files.roots`, so paths stay valid on
 /// another PC.
 fn portable_config(text: &str, home: &Path) -> String {
@@ -238,7 +268,7 @@ pub fn export(
     if let Ok(text) = fs::read_to_string(&layout.config_file) {
         files.push((
             "config.toml".into(),
-            portable_config(&text, &layout.home).into_bytes(),
+            with_vault_file(&portable_config(&text, &layout.home), "").into_bytes(),
         ));
         contents.config = true;
     }
@@ -637,6 +667,12 @@ pub fn apply(
     match mode {
         ImportMode::ReplaceAll => {
             if let Some(config) = &archive.config {
+                let current = fs::read_to_string(&layout.config_file)
+                    .ok()
+                    .and_then(|text| text.parse().ok())
+                    .and_then(|doc| vault_file(&doc))
+                    .unwrap_or_default();
+                let config = with_vault_file(config, &current);
                 write_atomic(&layout.config_file, config.as_bytes())?;
             }
             for (files, dir) in groups {
@@ -944,6 +980,57 @@ mod tests {
             }
         }
         assert_eq!(before.len(), after.len());
+    }
+
+    #[test]
+    fn the_vault_never_leaves_and_its_place_stays() {
+        let s = Sandbox::new("vault");
+        s.populate();
+        let vault = s.layout.data_dir.join("vault");
+        fs::create_dir_all(vault.join("backups")).expect("dir");
+        fs::write(vault.join("flair.kdbx"), b"COFFRE-REPERE").expect("vault");
+        fs::write(vault.join("backups/1.kdbx"), b"COFFRE-REPERE").expect("copy");
+        let config = fs::read_to_string(&s.layout.config_file)
+            .expect("config")
+            .replace(
+                "[vault]\n",
+                "[vault]\nfile = \"/ailleurs/repere.kdbx\" # le mien\n",
+            )
+            .replace("\nfile = \"\"", "\n# file")
+            .replace("type_enter = false", "type_enter = true");
+        assert_eq!(
+            crate::settings::parse_config(&config).config.vault.file,
+            "/ailleurs/repere.kdbx"
+        );
+        fs::write(&s.layout.config_file, &config).expect("config");
+        let file = s.root.join("v.flair");
+        for settings_only in [false, true] {
+            export(&s.layout, &file, settings_only, &Sandbox::origin()).expect("export");
+            let mut zip = zip::ZipArchive::new(fs::File::open(&file).expect("open")).expect("zip");
+            for i in 0..zip.len() {
+                let mut entry = zip.by_index(i).expect("entry");
+                let name = entry.name().expect("name").into_owned();
+                let mut data = Vec::new();
+                entry.read_to_end(&mut data).expect("data");
+                let text = String::from_utf8_lossy(&data);
+                assert!(!name.contains("vault") && !name.contains("kdbx"), "{name}");
+                assert!(!text.contains("COFFRE-REPERE"), "{name}");
+                assert!(!text.contains("repere.kdbx"), "{name}");
+            }
+        }
+        // Coming back, or on another PC: the place of the local one stays.
+        let archive = read(&file, &s.layout.home).expect("read");
+        apply(&archive, &s.layout, ImportMode::ReplaceAll).expect("apply");
+        let text = fs::read_to_string(&s.layout.config_file).expect("config");
+        let now = crate::settings::parse_config(&text).config.vault;
+        assert_eq!(now.file, "/ailleurs/repere.kdbx");
+        assert!(now.type_enter);
+        assert!(text.contains("# le mien"), "{text}");
+        let other = Sandbox::new("vault-other");
+        apply(&archive, &other.layout, ImportMode::ReplaceAll).expect("apply");
+        let text = fs::read_to_string(&other.layout.config_file).expect("config");
+        assert_eq!(crate::settings::parse_config(&text).config.vault.file, "");
+        assert!(vault.join("flair.kdbx").exists());
     }
 
     #[test]

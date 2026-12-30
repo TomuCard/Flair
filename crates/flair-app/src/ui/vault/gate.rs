@@ -1,5 +1,5 @@
 //! The screen asking for the master password: opening the vault, creating
-//! it. Laid out like the arguments of a snippet (`snippet_args`): a header,
+//! it, changing the password. Laid out like the arguments of a snippet (`snippet_args`): a header,
 //! one row per field, and what there is to say under them.
 //!
 //! The fields are always hidden: only the password of an account can be
@@ -20,6 +20,7 @@ use flair_vault::{BACKUPS_DIR, MIN_MASTER_LEN, SecretText, Session};
 
 use super::super::view::{INTER, INTER_MEDIUM, MONO};
 use super::super::{Flair, Message};
+use super::commands::Outdated;
 use super::{Failure, Msg, work};
 use crate::assets;
 use crate::design;
@@ -29,6 +30,7 @@ use crate::style::Palette;
 const SHORT_MASTER: usize = 20;
 
 const DAMAGED: Failure = Failure("vault-damaged");
+const WRONG_PASSWORD: Failure = Failure("vault-wrong-password");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -36,6 +38,8 @@ pub enum Kind {
     Unlock,
     /// A new master password, twice.
     Create,
+    /// The current one, then the new one, twice. The vault may be closed.
+    Change,
 }
 
 impl Kind {
@@ -43,6 +47,7 @@ impl Kind {
         match self {
             Self::Unlock => "vault-unlock-title",
             Self::Create => "vault-create-title",
+            Self::Change => "vault-change-title",
         }
     }
 
@@ -54,6 +59,11 @@ impl Kind {
                 ("vault-master", "vault-master-placeholder"),
                 ("vault-confirm", "vault-confirm-placeholder"),
             ],
+            Self::Change => &[
+                ("vault-master-old", "vault-master-placeholder"),
+                ("vault-master-new", "vault-master-new-placeholder"),
+                ("vault-confirm", "vault-confirm-placeholder"),
+            ],
         }
     }
 
@@ -62,6 +72,7 @@ impl Kind {
         match self {
             Self::Unlock => "action-open",
             Self::Create => "action-create",
+            Self::Change => "action-edit",
         }
     }
 
@@ -70,6 +81,15 @@ impl Kind {
         match self {
             Self::Unlock => "vault-opening",
             Self::Create => "vault-creating",
+            Self::Change => "vault-changing",
+        }
+    }
+
+    /// `Entrée à nouveau : créer le coffre`
+    fn confirm(self) -> &'static str {
+        match self {
+            Self::Change => "vault-change-confirm",
+            _ => "vault-create-confirm",
         }
     }
 
@@ -120,6 +140,11 @@ impl Gate {
 
     pub(in crate::ui) fn focused_field(&self) -> Id {
         field_id(self.focus)
+    }
+
+    /// The phrase proposed is on the screen.
+    pub(super) fn shows_phrase(&self) -> bool {
+        self.phrase.is_some() && !matches!(self.step, Step::Working | Step::Confirming)
     }
 
     /// The new master password and its confirmation.
@@ -269,6 +294,8 @@ impl Flair {
 
     fn submit_gate(&mut self) -> Task<Message> {
         let path = self.vault.vault.file();
+        let session = self.vault.vault.session();
+        let closings = self.vault.closings;
         let Some(gate) = self.vault.gate.as_deref_mut() else {
             return Task::none();
         };
@@ -283,9 +310,13 @@ impl Flair {
             return self.focus_gate(field);
         }
         if gate.values[0].is_empty() {
-            return Task::none();
+            return if gate.focus == 0 {
+                Task::none()
+            } else {
+                self.focus_gate(0)
+            };
         }
-        if gate.kind == Kind::Create && gate.step != Step::Confirming {
+        if gate.kind.chooses() && gate.step != Step::Confirming {
             gate.step = Step::Confirming;
             return self.resize();
         }
@@ -293,26 +324,60 @@ impl Flair {
         let master = gate.values[0].clone();
         let task = match gate.kind {
             Kind::Unlock => work(
-                move || Session::open(&path, &master).map_err(Failure::from),
+                move || {
+                    let opened = Session::open(&path, &master);
+                    (closings, opened.map_err(Failure::from))
+                },
                 Msg::Opened,
             ),
             Kind::Create => work(
-                move || create(&path, &master).map_err(Failure::from),
+                move || (closings, create(&path, &master).map_err(Failure::from)),
                 Msg::Opened,
             ),
+            Kind::Change => {
+                let new = gate.values[1].clone();
+                let change = move || -> Result<Session, flair_vault::VaultError> {
+                    let session = match session {
+                        Some(session) => session,
+                        None => Session::open(&path, &master)?,
+                    };
+                    session.change_master(&master, &new)?;
+                    Ok(session)
+                };
+                work(
+                    move || (closings, change().map_err(Failure::from)),
+                    Msg::Changed,
+                )
+            }
         };
         Task::batch([task, self.resize()])
     }
 
-    pub(super) fn gate_opened(&mut self, result: Result<Session, Failure>) -> Task<Message> {
+    /// `changed`: with a new master password.
+    pub(super) fn gate_opened(
+        &mut self,
+        closings: u32,
+        result: Result<Session, Failure>,
+        changed: bool,
+    ) -> Task<Message> {
         match result {
+            // The session was locked meanwhile.
+            Ok(_) if closings != self.vault.closings => {
+                self.vault.vault.set_old_copies(changed);
+                Task::none()
+            }
             Ok(session) => {
-                tracing::info!("vault open");
+                tracing::info!(changed, "vault open");
                 // Even when Flair was hidden meanwhile: the password was
                 // right.
                 self.vault.vault.open(session);
                 self.vault.looked = true;
                 self.vault.gate = None;
+                self.vault_used();
+                self.guard_vault();
+                if changed {
+                    return self.ask_about_copies(Outdated::Master);
+                }
                 match self.vault.waiting.take() {
                     Some(password) if self.visible => self.new_account(String::new(), password),
                     _ => self.back_to_search(),
@@ -323,9 +388,13 @@ impl Flair {
                     return Task::none();
                 };
                 gate.step = Step::Failed(failure);
+                if failure == WRONG_PASSWORD {
+                    gate.focus = 0;
+                }
                 let field = gate.focused_field();
                 Task::batch([
                     // To type it again over the wrong one.
+                    operation::focus(field.clone()),
                     operation::select_all(field),
                     self.resize(),
                 ])
@@ -358,7 +427,7 @@ impl Flair {
             Step::Working => notes.push(note(t(gate.kind.working()), false)),
             Step::Confirming => {
                 notes.push(note(t("vault-create-warning"), true));
-                notes.push(note(t("vault-create-confirm"), false));
+                notes.push(note(t(gate.kind.confirm()), false));
             }
             Step::Failed(Failure(id)) => {
                 let count = MIN_MASTER_LEN.to_string();
@@ -539,6 +608,10 @@ fn create(path: &std::path::Path, master: &SecretText) -> Result<Session, flair_
 
 #[cfg(test)]
 impl Gate {
+    pub fn focused_index(&self) -> usize {
+        self.focus
+    }
+
     pub fn values_len(&self) -> Vec<usize> {
         self.values.iter().map(|v| v.expose().len()).collect()
     }
