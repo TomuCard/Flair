@@ -45,5 +45,9 @@ iced = { workspace = true, features = ["advanced", "wgpu", "tiny-skia", "svg", "
 flair-core = { workspace = true, features = ["test-support"] }
 flair-vault = { workspace = true, features = ["test-support"] }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { workspace = true }
+xkeysym = "0.2.1"
+
 [lints]
 workspace = true

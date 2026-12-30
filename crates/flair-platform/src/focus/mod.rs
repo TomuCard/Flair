@@ -50,6 +50,8 @@ pub struct ActiveWindow {
     /// Runs with more rights than Flair (Windows, administrator): simulated
     /// keys would be dropped.
     pub elevated: bool,
+    /// The desktop or a taskbar: nothing can be typed there.
+    pub is_shell: bool,
     /// What tells its application, in lowercase: the executable's name
     /// without `.exe` (Windows), the two names of `WM_CLASS` (X11).
     names: Vec<String>,

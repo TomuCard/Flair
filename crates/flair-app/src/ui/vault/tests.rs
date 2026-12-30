@@ -715,3 +715,161 @@ fn a_generated_password_waits_for_the_vault_to_open() {
     let _ = t.app.update(Message::Vault(Msg::Opened(Ok(session))));
     assert_eq!(t.editor().draft_now().password.expose(), result);
 }
+
+/// A window of an application, used before Flair.
+fn browser(title: &str) -> flair_platform::focus::ActiveWindow {
+    let mut window = flair_platform::focus::ActiveWindow::default();
+    window.title = title.into();
+    window.fallback_name = "Navigateur".into();
+    window
+}
+
+fn ctrl_v(t: &mut Trial, shift: bool) {
+    let modifiers = if shift {
+        Modifiers::CTRL | Modifiers::SHIFT
+    } else {
+        Modifiers::CTRL
+    };
+    press(
+        &mut t.app,
+        Key::Character("v".into()),
+        Code::KeyV,
+        modifiers,
+    );
+}
+
+fn flashed(t: &Trial) -> Option<String> {
+    t.app.favorite_flash.as_ref()?.message.clone()
+}
+
+#[test]
+fn ctrl_v_types_once_v_is_released() {
+    let mut t = Trial::open();
+    t.app.vault.window = Some(browser("Connexion"));
+    type_text(&mut t.app, "* google");
+    ctrl_v(&mut t, false);
+    // Held: it repeats, and nothing starts.
+    ctrl_v(&mut t, false);
+    assert!(t.app.visible && t.app.running.is_none() && t.app.vault.typing.is_some());
+    let _ = t.app.update(Message::ShortcutKeyReleased);
+    assert!(!t.app.visible && t.app.running.is_some());
+    assert!(t.app.vault.copied.is_empty(), "not through the clipboard");
+    // The end: another one can start.
+    let _ = t
+        .app
+        .update(Message::External(crate::external::External::Typed(Ok(()))));
+    assert!(t.app.running.is_none());
+}
+
+#[test]
+fn ctrl_v_says_why_it_does_not_type() {
+    let mut t = Trial::open();
+    let text = |t: &Trial, id: &str| Some(t.app.i18n.t(id));
+    type_text(&mut t.app, "* google");
+    // The desktop, or nothing.
+    ctrl_v(&mut t, false);
+    assert_eq!(flashed(&t), text(&t, "vault-type-nowhere"));
+    let mut desktop = browser("Program Manager");
+    desktop.is_shell = true;
+    t.app.vault.window = Some(desktop);
+    ctrl_v(&mut t, false);
+    assert_eq!(flashed(&t), text(&t, "vault-type-nowhere"));
+    let mut admin = browser("Admin");
+    admin.elevated = true;
+    t.app.vault.window = Some(admin);
+    ctrl_v(&mut t, true);
+    assert_eq!(flashed(&t), text(&t, "vault-type-elevated"));
+    t.app.vault.window = Some(browser("Connexion"));
+    t.app.running = Some(super::super::macro_run::Running::for_tests("m"));
+    ctrl_v(&mut t, false);
+    assert_eq!(flashed(&t), text(&t, "vault-type-busy"));
+    t.app.running = None;
+    type_text(&mut t.app, "* vide");
+    ctrl_v(&mut t, false);
+    assert_eq!(flashed(&t), text(&t, "vault-type-no-password"));
+    assert!(t.app.vault.typing.is_none() && t.app.visible);
+}
+
+#[test]
+fn an_unknown_sequence_types_nothing() {
+    let mut t = Trial::open();
+    t.app.vault.window = Some(browser("Connexion"));
+    let session = t.app.vault.vault.session().expect("open");
+    let draft = Draft {
+        name: "Vieux".into(),
+        password: "x".into(),
+        sequence: flair_vault::Sequence::Other("{PASSWORD}{F5}".into()),
+        ..Draft::default()
+    };
+    session.save(&Change::Add(draft)).expect("saved");
+    type_text(&mut t.app, "* vieux");
+    ctrl_v(&mut t, false);
+    assert_eq!(flashed(&t), Some("Séquence non prise en charge".into()));
+    // The password alone does not follow it.
+    ctrl_v(&mut t, true);
+    assert!(t.app.vault.typing.is_some());
+}
+
+#[test]
+fn the_row_says_where_it_types() {
+    let mut t = Trial::open();
+    type_text(&mut t.app, "* google");
+    let item = t.app.results[0].clone();
+    assert_eq!(t.app.typing_hint(&item), None);
+    t.app.vault.window = Some(browser("Connexion"));
+    let hint = t.app.typing_hint(&item).expect("hint");
+    assert!(
+        hint.starts_with('V') && hint.contains("Connexion"),
+        "{hint}"
+    );
+    t.app.vault.window = Some(browser(""));
+    assert!(
+        t.app
+            .typing_hint(&item)
+            .expect("hint")
+            .contains("Navigateur")
+    );
+    let _ = t.app.hide();
+    assert!(t.app.vault.window.is_none(), "the title is not kept");
+}
+
+#[test]
+fn another_key_or_hiding_cancels_the_typing() {
+    let mut t = Trial::open();
+    t.app.vault.window = Some(browser("Connexion"));
+    type_text(&mut t.app, "* google");
+    ctrl_v(&mut t, false);
+    named(&mut t.app, Named::ArrowDown, Code::ArrowDown);
+    assert!(t.app.vault.typing.is_none());
+    ctrl_v(&mut t, false);
+    let _ = t.app.hide();
+    let _ = t.app.update(Message::ShortcutKeyReleased);
+    assert!(t.app.running.is_none());
+}
+
+#[test]
+fn only_an_account_takes_ctrl_v() {
+    let mut t = Trial::open();
+    type_text(&mut t.app, "* nouveau");
+    assert!(!t.app.account_selected());
+    type_text(&mut t.app, "* google");
+    assert!(t.app.account_selected());
+}
+
+#[test]
+fn a_typing_cut_short_is_said_without_a_name() {
+    use super::TypingError;
+    let mut t = Trial::open();
+    let end = |t: &mut Trial, error| {
+        let done = crate::external::External::Typed(Err(error));
+        let _ = t.app.update(Message::External(done));
+    };
+    end(&mut t, TypingError::WindowChanged);
+    let title = &t.app.info_rows[0].title;
+    assert_eq!(title, "Saisie arrêtée : la fenêtre a changé");
+    // The stop key: the user just pressed it.
+    let stopped = flair_providers::macros::runtime::StopCause::StopKey;
+    t.app.info_rows.clear();
+    end(&mut t, TypingError::Stopped(stopped));
+    assert!(t.app.info_rows.is_empty());
+}

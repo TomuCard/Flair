@@ -17,6 +17,7 @@ mod vault;
 mod view;
 
 pub use macro_run::MacroDone;
+pub use vault::TypingError;
 mod macro_hotkeys;
 pub use notices::{BrokenFile, broken_files};
 pub use screens::{bytes, should_offer_install};
@@ -569,13 +570,14 @@ impl Flair {
                     // Another key: X only repeats the last key pressed.
                     if !key_guard::is_modifier(&key) {
                         self.held_key = None;
+                        self.vault.typing = None;
                     }
                 }
                 self.on_key(&key, physical, modifiers)
             }
             Message::ShortcutKeyReleased => {
                 self.held_key = None;
-                Task::none()
+                self.start_typing()
             }
             Message::ModifiersChanged(modifiers) => {
                 self.ctrl_held = modifiers.control();
@@ -733,6 +735,7 @@ impl Flair {
             External::NoticeUnsent(n) => self.notice_unsent(n),
             External::NoticeTest => self.notify(self.trial_notice()),
             External::MacroDone(done) => self.macro_done(*done),
+            External::Typed(result) => self.typing_done(result),
             External::MacroHotkey(id) => self.macro_hotkey_pressed(&id),
             External::SystemTheme(dark) => {
                 tracing::info!(dark, "system theme changed");
@@ -1072,6 +1075,10 @@ impl Flair {
         }
         let ctrl = modifiers.control();
         let len = self.rows().len();
+        if vault::is_paste(key, physical, modifiers) && self.account_selected() {
+            let item = self.rows()[self.selected].clone();
+            return self.type_account(&item, key, modifiers.shift());
+        }
         match key.as_ref() {
             Key::Named(Named::ArrowDown) => self.select(self.selected.saturating_add(1)),
             Key::Named(Named::ArrowUp) => self.select(self.selected.saturating_sub(1)),

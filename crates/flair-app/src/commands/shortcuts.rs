@@ -84,6 +84,8 @@ const SHORTCUTS: &[(&str, Group)] = &[
     ("vault-use", Group::Vault),
     ("vault-user", Group::Vault),
     ("vault-site", Group::Vault),
+    ("vault-type", Group::Vault),
+    ("vault-type-password", Group::Vault),
     ("vault-copy", Group::Vault),
     ("vault-edit", Group::Vault),
     ("vault-duplicate", Group::Vault),

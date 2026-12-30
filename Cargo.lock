@@ -1423,6 +1423,8 @@ dependencies = [
  "tracing-subscriber",
  "ureq",
  "winresource",
+ "x11rb",
+ "xkeysym",
 ]
 
 [[package]]

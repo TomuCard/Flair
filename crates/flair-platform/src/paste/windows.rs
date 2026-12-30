@@ -42,17 +42,22 @@ fn foreground() -> Option<(HWND, u32)> {
     (pid != 0).then_some((hwnd, pid))
 }
 
+/// The desktop or the taskbar.
+pub(crate) fn is_shell(hwnd: HWND) -> bool {
+    let mut class = [0_u16; 64];
+    // SAFETY: the buffer is writable for its whole length.
+    let len = unsafe { GetClassNameW(hwnd, &mut class) };
+    let class = String::from_utf16_lossy(&class[..usize::try_from(len).unwrap_or(0)]);
+    SHELL_CLASSES.contains(&class.as_str())
+}
+
 pub fn target() -> Option<Target> {
     let (hwnd, pid) = foreground()?;
     // SAFETY: no arguments.
     if pid == unsafe { GetCurrentProcessId() } {
         return None;
     }
-    let mut class = [0_u16; 64];
-    // SAFETY: the buffer is writable for its whole length.
-    let len = unsafe { GetClassNameW(hwnd, &mut class) };
-    let class = String::from_utf16_lossy(&class[..usize::try_from(len).unwrap_or(0)]);
-    if SHELL_CLASSES.contains(&class.as_str()) {
+    if is_shell(hwnd) {
         return None;
     }
     if is_more_privileged(pid) {

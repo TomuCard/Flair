@@ -15,6 +15,8 @@ pub enum NoticeKind {
     SnippetNotPasted,
     /// The snippet was copied: the application runs as administrator.
     SnippetElevated,
+    /// An account of the vault was not typed, or not to the end.
+    VaultNotTyped,
     /// The snippet was neither pasted nor copied.
     ClipboardUnavailable,
     /// The global shortcut could not be registered at startup.

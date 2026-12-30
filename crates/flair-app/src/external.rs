@@ -33,6 +33,8 @@ pub enum External {
     NoticeUnsent(u64),
     /// Time to send the trial notice (`> notifications test`).
     NoticeTest,
+    /// The account typed by `Ctrl+V` is, or why not.
+    Typed(Result<(), crate::ui::TypingError>),
     /// The macro played has ended.
     MacroDone(Box<crate::ui::MacroDone>),
     /// The global shortcut of a macro (its id) was pressed.

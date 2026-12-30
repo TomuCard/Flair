@@ -14,7 +14,7 @@ mod secret;
 mod session;
 pub mod words;
 
-pub use autotype::Sequence;
+pub use autotype::{Sequence, Step};
 pub use entry::{AccountId, AccountInfo, Draft, Field};
 pub use file::BACKUPS_DIR;
 pub use secret::SecretText;

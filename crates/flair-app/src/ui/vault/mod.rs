@@ -13,6 +13,7 @@ mod gate;
 mod generator;
 #[cfg(test)]
 mod tests;
+mod typing;
 
 use std::path::PathBuf;
 
@@ -21,6 +22,7 @@ use iced::widget::{Id, operation};
 
 use flair_core::ResultItem;
 use flair_core::result::{Action, VaultScreen, VaultUse};
+use flair_platform::focus::ActiveWindow;
 use flair_providers::vault::Vault;
 use flair_vault::{AccountId, SecretText, Session, VaultError};
 
@@ -28,6 +30,8 @@ use super::{FAVORITE_FLASH, FavoriteFlash, Flair, INPUT_ID, Message, Which, afte
 pub use editor::Editor;
 pub use gate::Gate;
 pub use generator::Generator;
+pub use typing::TypingError;
+pub(super) use typing::is_paste;
 
 /// Folder dialogs only show these files.
 const EXTENSION: &str = "kdbx";
@@ -44,6 +48,11 @@ pub struct State {
     pub editor: Option<Box<Editor>>,
     /// A password made before the vault was open, for a new account.
     waiting: Option<SecretText>,
+    /// The window used before Flair, where `Ctrl+V` types: its title is only
+    /// shown, never logged.
+    window: Option<ActiveWindow>,
+    /// A typing waiting for `V` to be released.
+    pub typing: Option<typing::Pending>,
     /// The file was looked at since Flair was shown.
     looked: bool,
     /// UI tests: what was copied, instead of the clipboard.
@@ -59,6 +68,8 @@ impl State {
             generator: None,
             editor: None,
             waiting: None,
+            window: None,
+            typing: None,
             looked: false,
             #[cfg(test)]
             copied: Vec::new(),
@@ -190,6 +201,8 @@ impl Flair {
         self.save_generator();
         self.vault.gate = None;
         self.vault.waiting = None;
+        self.vault.window = None;
+        self.vault.typing = None;
         self.vault.looked = false;
         self.vault.generator = self.vault.generator.take().filter(|page| !page.alone());
         if let Some(page) = self.vault.generator.as_deref_mut() {
@@ -287,6 +300,7 @@ impl Flair {
                 self.hide()
             }
             VaultUse::Edit => self.edit_account(item, false),
+            // Only `Ctrl+V` types.
             VaultUse::Type | VaultUse::TypePassword => Task::none(),
         }
     }

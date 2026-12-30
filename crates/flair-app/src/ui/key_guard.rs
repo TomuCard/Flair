@@ -134,6 +134,14 @@ pub fn keep_keys<'a, Message, Theme, Renderer>(
     }
 }
 
+impl<Message, Theme, Renderer> KeyGuard<'_, Message, Theme, Renderer> {
+    /// The content never sees the presses `kept` says true for either.
+    pub fn keep(mut self, kept: Kept) -> Self {
+        self.kept = Some(kept);
+        self
+    }
+}
+
 /// Which presses a widget must not see.
 pub type Kept = fn(&Key, Physical, Modifiers) -> bool;
 

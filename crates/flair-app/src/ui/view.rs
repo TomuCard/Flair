@@ -108,6 +108,12 @@ impl Flair {
             .style(move |_, _| p.input());
         // Always wrapped (the guard adds no state), so the field keeps its focus.
         let input = key_guard(input, self.held_key.clone(), Message::ShortcutKeyReleased);
+        // On an account, `Ctrl+V` types it instead of pasting here.
+        let input = if self.account_selected() {
+            input.keep(super::vault::is_paste)
+        } else {
+            input
+        };
 
         let field = container(
             row![logo, input]
@@ -334,6 +340,18 @@ impl Flair {
                         .size(design::HINT_SIZE)
                         .font(INTER_MEDIUM)
                         .color(p.text_muted),
+                );
+            }
+            // `V  Écrire dans « … »`, while Ctrl is held on an account.
+            if self.ctrl_held
+                && let Some(hint) = self.typing_hint(item)
+            {
+                line = line.push(
+                    text(hint)
+                        .size(design::HINT_SIZE)
+                        .font(INTER_MEDIUM)
+                        .color(p.accent)
+                        .wrapping(Wrapping::None),
                 );
             }
             // `↵ Ouvrir` on the selected row only.

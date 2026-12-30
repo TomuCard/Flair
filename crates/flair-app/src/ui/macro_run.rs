@@ -58,6 +58,17 @@ pub struct Running {
     stop: Arc<Stop>,
 }
 
+impl Running {
+    /// Something else that types, and stops the same way (an account of the
+    /// vault).
+    pub(super) fn new(id: &str, stop: Arc<Stop>) -> Self {
+        Self {
+            id: id.to_owned(),
+            stop,
+        }
+    }
+}
+
 #[cfg(test)]
 impl Running {
     pub(super) fn for_tests(id: &str) -> Self {
@@ -272,7 +283,7 @@ impl Flair {
         } else {
             Task::none()
         };
-        let session = self.session_notice(&done);
+        let session = self.session_notice(done.needs_new_session);
         match self.macro_notice(&done) {
             Some(notice) => Task::batch([trial, session, self.notify(notice)]),
             None => Task::batch([trial, session]),
@@ -281,9 +292,9 @@ impl Flair {
 
     /// Once per start: windows wait for a new session (GNOME loads Flair's
     /// extension at login).
-    fn session_notice(&mut self, done: &MacroDone) -> Task<Message> {
+    pub(super) fn session_notice(&mut self, needed: bool) -> Task<Message> {
         static SAID: AtomicBool = AtomicBool::new(false);
-        if !done.needs_new_session || SAID.swap(true, Ordering::SeqCst) {
+        if !needed || SAID.swap(true, Ordering::SeqCst) {
             return Task::none();
         }
         self.notify(Notice {
@@ -339,25 +350,28 @@ impl Flair {
             Outcome::Failed {
                 error: RunError::Host(HostError::KeysNotAllowed),
                 ..
-            } => {
-                let command = format!(
-                    "> {} {}",
-                    self.words.shown("macros").unwrap_or("macros"),
-                    self.words.argument_shown("allow").unwrap_or("allow")
-                );
-                Some(Notice {
-                    kind: NoticeKind::KeyboardNotAllowed,
-                    title: self.i18n.t("macro-keys-not-allowed"),
-                    body: Some(self.i18n.t("macro-keys-not-allowed-desc")),
-                    target: Some(NoticeTarget::Query(command)),
-                })
-            }
+            } => Some(self.keyboard_notice()),
             Outcome::Failed { error, line, .. } => Some(Notice {
                 kind: NoticeKind::MacroFailed,
                 title: stopped_at(*line),
                 body: Some(self.run_error_message(error)),
                 target: target(*line),
             }),
+        }
+    }
+
+    /// Wayland: the user refused the keyboard; a click asks again.
+    pub(super) fn keyboard_notice(&self) -> Notice {
+        let command = format!(
+            "> {} {}",
+            self.words.shown("macros").unwrap_or("macros"),
+            self.words.argument_shown("allow").unwrap_or("allow")
+        );
+        Notice {
+            kind: NoticeKind::KeyboardNotAllowed,
+            title: self.i18n.t("macro-keys-not-allowed"),
+            body: Some(self.i18n.t("macro-keys-not-allowed-desc")),
+            target: Some(NoticeTarget::Query(command)),
         }
     }
 
