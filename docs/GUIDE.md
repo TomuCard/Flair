@@ -224,6 +224,7 @@ Les champs de texte et le presse-papier copient ce qu'on y tape dans des zones d
 - Le coffre n'est **jamais** dans un `.flair`, ni son chemin : pour le sauvegarder, copiez son fichier (`> coffre dossier`).
 - « Tout supprimer » (`> désinstaller`) le garde, avec ses copies.
 - Après un changement de mot de passe maître, Flair propose de supprimer ses copies de sauvegarde, qui s'ouvrent encore avec l'ancien.
+- KeePassXC 2.7.10 refuse parfois d'enregistrer un coffre chiffré avec ChaCha20 (« Cannot process 0 length data », environ une fois sur 500) : c'est un défaut de KeePassXC, le fichier n'est pas touché, et enregistrer à nouveau suffit.
 - Un coffre venu d'ailleurs garde ses paramètres ; s'ils sont plus faibles, `> coffre renforcer` lui donne ceux de Flair.
 - Rien n'en sort dans les journaux : ni nom, ni identifiant, ni site, ni recherche, ni chemin. Un test joue une session complète avec des valeurs repères et les cherche partout.
 

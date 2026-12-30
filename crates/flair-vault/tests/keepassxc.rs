@@ -6,7 +6,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use flair_vault::{Change, Draft, Sequence, Session};
 
@@ -39,8 +39,26 @@ fn folder() -> Option<Folder> {
     Some(Folder(path))
 }
 
+/// What KeePassXC 2.7.10 says, and writes nothing, when a vault encrypted
+/// with ChaCha20 takes an exact multiple of 1024 bytes once compressed. It
+/// adds a random text of another length each time: the next try works.
+const EMPTY_BLOCK: &str = "Cannot process 0 length data";
+
 /// Runs `keepassxc-cli` with these lines as its input; what it prints.
 fn cli(args: &[&str], input: &[&str]) -> String {
+    let input = input.join("\n") + "\n";
+    for _ in 0..5 {
+        let output = run(args, &input);
+        if output.status.success() {
+            return String::from_utf8(output.stdout).unwrap();
+        }
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(EMPTY_BLOCK), "{args:?}: {error}");
+    }
+    panic!("{args:?}: {EMPTY_BLOCK}, five times");
+}
+
+fn run(args: &[&str], input: &str) -> Output {
     let mut child = Command::new("keepassxc-cli")
         .args(args)
         .env("QT_QPA_PLATFORM", "offscreen")
@@ -50,14 +68,9 @@ fn cli(args: &[&str], input: &[&str]) -> String {
         .spawn()
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
-    stdin
-        .write_all((input.join("\n") + "\n").as_bytes())
-        .unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
     drop(stdin);
-    let output = child.wait_with_output().unwrap();
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{args:?}: {error}");
-    String::from_utf8(output.stdout).unwrap()
+    child.wait_with_output().unwrap()
 }
 
 /// Everything in the vault, but the date Flair is meant to change.

@@ -117,6 +117,7 @@ Une erreur du coffre s'écrit `vault: …`, avec un texte de `VaultError` (`flai
 - Enregistrer prend environ une seconde : le fichier est relu et vérifié avant d'être remplacé.
 - `> verrouiller coffre` n'est proposé sous `> verrouiller` que si le coffre est ouvert.
 - Un coffre qui demande un **fichier clé** répond « Mot de passe incorrect » : rien dans le fichier ne permet de faire la différence. Les coffres KDBX 3 sont refusés.
+- KeePassXC 2.7.10 répond parfois « Cannot process 0 length data » en enregistrant un coffre de Flair (environ une fois sur 500) : c'est un défaut de KeePassXC avec ChaCha20, le fichier n'est pas touché. Enregistre à nouveau.
 - Une séquence KeePass que Flair ne connaît pas ne tape **rien**, plutôt que la moitié.
 
 ### Voir un écran sans tout préparer
