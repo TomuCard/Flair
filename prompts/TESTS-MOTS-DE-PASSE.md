@@ -1,13 +1,13 @@
 # Flair : essais du coffre de mots de passe, pour Claude Code
 
-Ce fichier est à donner à Claude Code, sur le PC de Tomu. Il se suffit à lui-même.
+Ce fichier est à donner à Claude Code, sur le PC de Tomu. Il se suffit à lui-même : l'état, les règles, une **carte du code** (où est chaque fonction, comment elle marche, quoi regarder quand elle échoue), puis les essais.
 
 ## Où on en est
 
-Le coffre de mots de passe de Flair (`* google`, `> coffre`) est écrit, jalons **C1 à C5** de [`PROMPT-MOTS-DE-PASSE.md`](PROMPT-MOTS-DE-PASSE.md), sur la branche **`claude/project-thread-r20xv7`** (pull request vers `dev` ; si elle est déjà fusionnée, travaille sur une nouvelle branche partie de `dev`). Le code a été écrit dans un conteneur Linux, **sans Windows et sans vrai bureau** : pour Windows, il a seulement été compilé (`cargo check`). Ton travail est de l'essayer pour de vrai, de corriger ce qui ne marche pas et de dire à Tomu ce qui reste.
+Le coffre de mots de passe de Flair (`* google`, `> coffre`) est écrit, jalons **C1 à C5** de [`PROMPT-MOTS-DE-PASSE.md`](PROMPT-MOTS-DE-PASSE.md), sur la branche **`claude/project-thread-r20xv7`** (pull request vers `dev` ; si elle est déjà fusionnée, travaille sur une nouvelle branche partie de `dev`). Le code a été écrit dans un conteneur Linux, **sans Windows et sans vrai bureau**. Les tests automatiques passent sur un vrai Windows (CI de la pull request), mais personne n'y a encore lancé le coffre à l'écran. Ton travail est de l'essayer pour de vrai, de corriger ce qui ne marche pas et de dire à Tomu ce qui reste.
 
-**Déjà vérifié, inutile de le refaire à la main** (Linux X11, Xvfb) :
-- tous les tests automatiques, `clippy` sans avertissement, compilation pour Windows ;
+**Déjà vérifié, inutile de le refaire à la main** (Linux X11, Xvfb, sauf la première ligne) :
+- tous les tests automatiques et `clippy`, sous Linux et sous Windows ;
 - aller-retour avec `keepassxc-cli` : groupes, pièces jointes, historique et corbeille gardés ;
 - à l'écran, avec un clavier simulé : créer un coffre, ajouter un compte, générer, copier, changer le mot de passe maître, supprimer les copies, verrouiller ;
 - `Ctrl+V` : le mot de passe seul dans un terminal depuis l'interface ; identifiant, `Tab` et mot de passe dans une fenêtre d'essai, par un test automatique ;
@@ -27,12 +27,116 @@ Le coffre de mots de passe de Flair (`* google`, `> coffre`) est écrit, jalons 
 
 ---
 
+## Carte du code : ce qui a été fait, et où
+
+Lis cette partie avant de chercher : elle dit, pour chaque fonction, par où passe le code, ce qui est voulu et quel test la couvre. Commence toujours par la ligne de la fonction qui ne marche pas, pas par une recherche dans tout le dépôt.
+
+### Les quatre endroits
+
+| Endroit | Rôle |
+|---|---|
+| `crates/flair-vault/` | Le fichier `.kdbx` et les secrets. **La seule crate qui lit et écrit le coffre.** Aucune interface, aucun code propre à un système |
+| `crates/flair-providers/src/vault.rs` | Les lignes affichées après `*` : recherche, tri, actions possibles sur chaque ligne |
+| `crates/flair-app/src/ui/vault/` | Les écrans et les actions. Un fichier par sujet (tableau suivant) |
+| `crates/flair-platform/src/` | Ce qui dépend de Windows ou de Linux : `clipboard.rs`, `input/`, `focus/`, `session.rs`, `window.rs`, `secret_memory.rs` |
+
+L'état de l'interface est dans `ui/vault/mod.rs` (`State`), et ses messages passent tous par `on_vault()`, au même endroit. Tout ce qui est long (ouvrir, enregistrer) tourne dans un fil à part avec `work()`, et la réponse revient en message.
+
+### Fonction par fonction
+
+Les chemins `ui/…` et `commands/…` sont dans `crates/flair-app/src/`. Les flèches donnent l'ordre des appels.
+
+| Fonction | Par où ça passe | Tests |
+|---|---|---|
+| **Le préfixe `*`** | `query()` dans `ui/mod.rs` → `parse_with()` dans `flair-core/src/query.rs` (réglage `providers.vault`) → `VaultProvider`. Coffre fermé : `closed()`. Ouvert : `found()` puis `row()` | `flair-core/src/query.rs`, `flair-providers/src/vault.rs` |
+| **Ouvrir, créer, changer le mot de passe maître** | Un seul écran pour les trois : `ui/vault/gate.rs`, `open_gate()` → `submit_gate()` → `Session::open`, `create` ou `change_master` → `gate_opened()` | `ui/vault/tests.rs` |
+| **Lire et écrire le fichier** | `flair-vault/src/session.rs` (`update()`) → `file.rs` (`update()`) : relit le fichier, applique le changement, chiffre, **relit ce qu'il vient de chiffrer et compare** (`same()`), range une copie dans `backups/`, puis remplace le fichier d'un coup (`replace()`) | `flair-vault/tests/session.rs`, `keepassxc.rs` |
+| **Fichier abîmé ou trop ancien** | `flair-vault/src/header.rs` (`check()`), **avant** la crate `keepass`, qui peut paniquer, et une panique ferme Flair | dans `header.rs` |
+| **Entrée, Ctrl+Entrée, Alt+Entrée** | `activate_vault()` dans `ui/vault/mod.rs` → `copy_password()` → `copy_secret()` | `ui/vault/tests.rs` |
+| **Copie protégée et effacement** | `set_secret()` dans `flair-platform/src/clipboard.rs` → `write_secret()` (les formats qui excluent de l'historique) ; un seul fil, nommé `clipboard`, qui dort jusqu'à l'échéance puis appelle `clear_secret()`. À la fermeture de Flair : `forget_secret()`, appelé dans `main.rs` | `flair-platform/tests/clipboard.rs` (`#[ignore]`) |
+| **Ctrl+V** | `ui/vault/typing.rs` : voir le détail plus bas | dans `typing.rs`, et un essai X11 `#[ignore]` |
+| **L'éditeur et l'œil** | `ui/vault/editor.rs` : `edit_account()`, `new_account()`, `account_key()` (clavier), `save_account()` → `Session::save` | `ui/vault/tests.rs` |
+| **Corbeille et `> annuler`** | `recycle_account()` et `restore_account()` dans `editor.rs` ; l'annulation est `Undo::Vault` dans `ui/mod.rs` | `ui/vault/tests.rs` |
+| **Générateur** | Page : `ui/vault/generator.rs` (`draw()`, `generator_key()`). Tirage et force affichée : `flair-vault/src/generate.rs`. Mots : `flair-vault/src/words/` | dans les deux fichiers |
+| **`> coffre`** | Lignes et guide : `commands/vault.rs`. Ce que chaque ligne fait : `vault_command()` dans `ui/vault/commands.rs`. Mots compris : `lexicon/fr.toml` et `en.toml` | dans `commands/vault.rs` |
+| **Fermeture du coffre** | `ui/vault/closing.rs` : tout finit dans `close_vault()`. `guard_vault()` démarre ou arrête le minuteur et l'écoute de la session selon les réglages. Verrouillage et veille : `flair-platform/src/session.rs` | `ui/vault/tests.rs`, `session.rs` |
+| **Captures d'écran** | `secret_in_clear()` dit si un secret est affiché → `sync_captures()`, appelé après **chaque** message → `hide_from_captures()` dans `flair-platform/src/window.rs` | `ui/vault/tests.rs` |
+| **Changement fait ailleurs** (KeePassXC) | `look_at_vault()` : une fois par affichage de Flair, compare la date et la taille du fichier, puis `Session::reload` | `ui/vault/tests.rs` |
+| **Exports et désinstallation** | `flair-core/src/archive.rs` (`with_vault_file()`), `flair-platform/src/install.rs` (`remove_except()`), chemins gardés : `vault_paths()` dans `sources.rs` | dans ces fichiers |
+| **Journaux sans secret** | `logging.rs` bloque les bibliothèques au niveau `info` | `ui/vault/leaks.rs` : une session complète, puis une recherche de ses valeurs partout |
+| **Réglages, textes, dimensions** | `flair-core/src/settings/registry.rs` ; `flair-core/i18n/fr.ftl` et `en.ftl` (`vault-…`) ; `design.rs` et `style.rs` | |
+
+### Le chemin de Ctrl+V, pas à pas
+
+C'est la partie la plus fragile sous Windows. Le code est dans `ui/vault/typing.rs`, sauf quand un autre fichier est nommé.
+
+1. **Quand Flair s'affiche**, `note_paste_target()` (`ui/snippet_paste.rs`) note la fenêtre qui était devant. Si cette fenêtre est fausse ou absente, tout le reste échoue : regarde ici en premier.
+2. **`Ctrl+V` appuyé** : `is_paste()` le reconnaît, `type_account()` vérifie avec `typing_refused()` que la frappe est possible. Sinon, la raison s'affiche sur la ligne.
+3. **`V` relâché**, et pas avant : `start_typing()` rend le focus (`focus::give_back`), cache Flair et lance le fil `vault-typing`.
+4. **Attente** : `type_into()` relâche `Ctrl`, attend `snippets.paste_delay` (50 ms), puis attend jusqu'à 2 s que la bonne fenêtre soit devant. Sinon : « Rien n'a été écrit ».
+5. **Frappe** : `Script::play()` envoie un caractère à la fois, avec `macros.type_delay` entre deux, et **vérifie la fenêtre avant chacun**. Sous Windows, les caractères partent en Unicode (`SendInput`, `flair-platform/src/input/windows.rs`), donc sans dépendre du clavier AZERTY ; `Tab` et `Entrée` partent comme de vraies touches.
+6. **Fin** : `typing_done()` affiche la notification si la frappe s'est arrêtée.
+
+Selon ce que tu vois :
+
+| Symptôme | À regarder d'abord |
+|---|---|
+| Rien n'est écrit, et la ligne donne une raison | `typing_refused()`, puis `focus/windows.rs` (`elevated`, `is_shell`) |
+| « La fenêtre n'est pas revenue » | `give_back()` et `wait()` dans `focus/windows.rs`. Les macros utilisent les mêmes : essaie une macro pour savoir si le problème vient du coffre |
+| Il manque les premiers caractères | L'application est lente : essaie `snippets.paste_delay` à 200 |
+| Des caractères manquent au milieu | Essaie `macros.type_delay` à 20 |
+| L'identifiant est bon, le mot de passe arrive dans le même champ | Le `Tab` est parti trop vite, ou la page le bloque : essaie `macros.type_delay` à 50 |
+| Un raccourci de l'application se déclenche | `Ctrl` est encore enfoncé : `release_held()` dans `input/windows.rs` |
+
+### Ce que disent les journaux
+
+Un fichier par jour dans `%LOCALAPPDATA%\Flair\logs` (Linux : `~/.local/share/flair/logs`). La dernière ligne écrite dit où le code s'est arrêté :
+
+| Action | Lignes attendues, dans l'ordre |
+|---|---|
+| Ouvrir | `vault opened`, `vault open` |
+| Enregistrer | `vault saved`, `account saved` |
+| Copier | `password copied` avec `copied=true` |
+| `Ctrl+V` | `typing an account` (`stop_key=true` si `Échap` est bien écouté), puis `account typed` ou `typing stopped` avec la cause |
+| Fermer | `vault closed` |
+| Écoute de la session | `session: watched`, puis `session: no longer watched` (niveau `debug`) |
+| Captures | `window out of the captures`, `hidden=true` ou `false` (niveau `debug`) |
+| Fichier lu à nouveau | `vault changed elsewhere, read again` |
+
+Une erreur du coffre s'écrit `vault: …`, avec un texte de `VaultError` (`flair-vault/src/lib.rs`). Le texte affiché correspondant est dans `ui/vault/mod.rs` (`Failure`).
+
+### Voulu, à ne pas « corriger »
+
+- La frappe commence quand `V` est **relâché**, et n'appuie pas sur `Entrée` à la fin.
+- Coffre fermé, `* google` montre une seule ligne, sans dire si un compte existe.
+- Le mot de passe ne s'affiche jamais dans la liste, même en points.
+- `* …` est effacé quand Flair se cache, même avec `keep_last_query`.
+- L'identifiant copié est un texte ordinaire : il reste dans `Win+V` et n'est pas effacé.
+- `{clipboard}` et `clipboard()` sont vides tant qu'un mot de passe est dans le presse-papier.
+- Flair est absent des captures dès que la page du générateur est ouverte, et revient 0,2 s après.
+- Enregistrer prend environ une seconde : le fichier est relu et vérifié avant d'être remplacé.
+- `> verrouiller coffre` n'est proposé sous `> verrouiller` que si le coffre est ouvert.
+- Un coffre qui demande un **fichier clé** répond « Mot de passe incorrect » : rien dans le fichier ne permet de faire la différence. Les coffres KDBX 3 sont refusés.
+- Une séquence KeePass que Flair ne connaît pas ne tape **rien**, plutôt que la moitié.
+
+### Voir un écran sans tout préparer
+
+Avec un coffre inventé, dans un dossier temporaire :
+
+```bash
+flair --show --dev-editor "vault:edit+eye" --dev-screenshot compte.png
+```
+
+Écrans : `unlock`, `create`, `change`, `generator`, `words`, `new`, `edit`, `list`. On peut ajouter `+eye`, `+copy`, `+tab`, `+down`, `+right`. Et pour les tests d'une seule partie : `cargo test -p flair-app vault`, `cargo test -p flair-vault`, `cargo test -p flair-providers vault`.
+
+---
+
 ## A. Ce que Claude Code fait seul
 
 ### A1. Préparer
 
 1. Branche : `git fetch origin claude/project-thread-r20xv7 && git switch claude/project-thread-r20xv7`.
-2. Regarde les résultats de la CI de la pull request : le job `windows-latest` lance déjà les tests sur un vrai Windows.
+2. Regarde les résultats de la CI de la pull request : elle doit être verte sous Windows et sous Linux.
 3. **Sauvegarde les données actuelles de Flair** avant tout essai, pendant que Flair est fermé (`flair.exe --quit`) : copie `%APPDATA%\Flair` (réglages) et `%LOCALAPPDATA%\Flair` (données) dans un autre dossier. Dis à Tomu où. L'essai R3 les efface exprès.
 4. Compile pour Windows, depuis WSL :
 
@@ -48,8 +152,8 @@ Le coffre de mots de passe de Flair (`* google`, `> coffre`) est écrit, jalons 
 
 | # | Commande | Attendu |
 |---|---|---|
-| A2.1 | `cargo test --workspace` (Linux ou WSL, avec `keepassxc` installé : `sudo apt install keepassxc`) | Tout passe. Les deux tests de `keepassxc.rs` ne disent pas « skipped » |
-| A2.2 | Les mêmes sous Windows : `cargo test --workspace` avec Rust installé sous Windows, ou le job `windows-latest` de la CI | Tout passe |
+| A2.1 | `cargo test --workspace` (Linux ou WSL, avec `keepassxc` installé : `sudo apt install keepassxc`) | Tout passe. Les tests de `keepassxc.rs` ne disent pas « skipped » |
+| A2.2 | Le job `windows-latest` de la CI de la pull request, qui lance les mêmes sous Windows | Vert (déjà passé le 30/12) |
 | A2.3 | `cargo test -p flair-platform --lib session -- --ignored` (demande `dbus-daemon`) | Passe |
 | A2.4 | `cargo install cargo-audit --locked && cargo audit` | Aucune vulnérabilité ; des avertissements « unmaintained » sont acceptés |
 
