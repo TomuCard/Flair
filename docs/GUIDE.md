@@ -181,6 +181,52 @@ Fonctions (tableau généré depuis `flair-core/src/macros/catalog.rs`) :
 | `arg(name)`, `arg(name, default)`, `arg(name, options)` | Une valeur demandée avant de jouer la macro, avec une valeur par défaut ou une liste de choix | `paste(arg("ton", ["poli", "neutre"]));` |
 <!-- macro-functions:end -->
 
+## Coffre de mots de passe
+
+Flair garde vos mots de passe dans un fichier chiffré au format **KeePass** (KDBX 4), que [KeePassXC](https://keepassxc.org) ouvre aussi. Le cahier des charges est dans [`PROMPT-MOTS-DE-PASSE.md`](../prompts/PROMPT-MOTS-DE-PASSE.md).
+
+- **Chercher** : `*` en premier caractère (`* google`). `*` seul liste les comptes. Sans `*`, aucun compte n'apparaît nulle part, et un mot de passe n'apparaît **jamais** dans la liste, même en points.
+- **Mot de passe maître** : tapé une fois (12 caractères au moins ; `Ctrl+G` propose une phrase de six mots). Le coffre reste ouvert jusqu'à la fermeture de Flair. **Personne ne peut le retrouver** : notez-le sur papier.
+- **Copier** : `Entrée` copie le mot de passe, `Ctrl+Entrée` l'identifiant, `Alt+Entrée` copie le mot de passe et ouvre le site. Le mot de passe n'entre pas dans l'historique du presse-papier de Windows ni dans sa synchronisation, et il est effacé après 30 s (`vault.clipboard_clear`), sauf si autre chose a été copié entre-temps.
+- **Écrire** : `Ctrl+V` cache Flair, revient à la fenêtre d'avant et y tape l'identifiant, `Tab`, puis le mot de passe, sans passer par le presse-papier. `Ctrl+Maj+V` tape le mot de passe seul. Placez d'abord le curseur dans le champ de l'identifiant. Flair n'appuie pas sur `Entrée` (réglage `vault.type_enter`). Avec `Ctrl` enfoncé, la ligne dit dans quelle fenêtre elle écrirait. Si la fenêtre change, la saisie s'arrête ; `Échap` (`macros.stop_key`) ou le raccourci de Flair l'arrêtent aussi.
+- **Ajouter et modifier** : « Ajouter un compte » est la première ligne de `*`, ou la seule quand rien ne correspond. `Ctrl+E` modifie un compte ; le mot de passe y est masqué, l'icône œil (`Ctrl+R`) l'affiche. `Ctrl+D` duplique, `Ctrl+Suppr` deux fois met à la corbeille du coffre, `> annuler` l'en ressort. L'ancien mot de passe reste dans l'historique KeePass du compte.
+- **Connexion en deux pages** (Google, Microsoft…) : dans l'éditeur, « Ctrl V écrit » change ce qui est tapé. Une séquence KeePass déjà présente est gardée telle quelle.
+- **Générer** : `Ctrl+G` dans l'éditeur, ou `> coffre générer`, même coffre fermé. Deux onglets, Caractères et Mots ; les derniers choix sont gardés.
+- **Commandes** : `> coffre` les liste. `> verrouiller coffre` le ferme à la main.
+
+### Ce que le coffre protège, et ce qu'il ne protège pas
+
+La même liste est dans Flair, en plus court : `> aide coffre`.
+
+| Menace | Protégé ? |
+|---|---|
+| PC ou disque volé, éteint ; copie du fichier du coffre | **Oui**, tant que le mot de passe maître est solide |
+| Autre utilisateur du même PC | **Oui** |
+| Fichier du coffre modifié par quelqu'un d'autre | **Oui** : il est refusé à l'ouverture |
+| Fichier remplacé par une version plus ancienne du même coffre | **Non** : elle est authentique, Flair ne peut pas le voir |
+| Historique du presse-papier de Windows et sa synchronisation | **Oui** |
+| Quelqu'un devant la session ouverte, coffre ouvert | **Non** : verrouillez la session, ou activez `vault.lock_with_session` |
+| Logiciel malveillant lancé sous le même compte | **Non** : il peut lire les touches, le presse-papier et la mémoire de Flair, ou remplacer Flair |
+| Veille prolongée ou fichier d'échange, coffre ouvert | **En partie** : la clé reste hors du fichier d'échange, mais la veille prolongée écrit toute la mémoire sur le disque. Seul le chiffrement du disque (BitLocker, LUKS) couvre ce cas |
+| Faux site | **Non**. `Alt+Entrée` aide : il ouvre l'adresse enregistrée dans le compte |
+| `Ctrl+V` alors que le curseur est au mauvais endroit | **En partie** : Flair vérifie la fenêtre, pas le champ |
+| Capture d'écran pendant qu'un mot de passe est affiché | **Oui** sous Windows : Flair en est absent. **Non** sous Linux, qui n'a pas d'équivalent |
+| Mot de passe maître oublié | **Aucune récupération** |
+
+Les champs de texte et le presse-papier copient ce qu'on y tape dans des zones de mémoire que Flair ne peut pas toutes effacer : ces protections réduisent les traces, elles n'arrêtent pas un logiciel malveillant.
+
+**Ordinateur quantique** : le fichier n'utilise ni RSA ni courbe elliptique, seulement des clés symétriques de 256 bits, des empreintes et Argon2id, que les attaques quantiques connues laissent hors de portée. Le maillon faible est le mot de passe maître. La signature des mises à jour de Flair (minisign, Ed25519), elle, n'est pas post-quantique.
+
+### Le fichier
+
+`vault/flair.kdbx` dans le dossier de données, ou le fichier choisi avec `> coffre ouvrir` (`vault.file`). ChaCha20 et Argon2id (256 Mio, 3 passes, 4 voies). Chaque enregistrement part du fichier du moment, est relu avant de le remplacer, et laisse l'ancien dans `backups/`, à côté (10 copies, chiffrées comme lui) : une modification faite entre-temps dans KeePassXC n'est pas perdue. Les groupes, pièces jointes et champs que Flair n'affiche pas sont gardés.
+
+- Le coffre n'est **jamais** dans un `.flair`, ni son chemin : pour le sauvegarder, copiez son fichier (`> coffre dossier`).
+- « Tout supprimer » (`> désinstaller`) le garde, avec ses copies.
+- Après un changement de mot de passe maître, Flair propose de supprimer ses copies de sauvegarde, qui s'ouvrent encore avec l'ancien.
+- Un coffre venu d'ailleurs garde ses paramètres ; s'ils sont plus faibles, `> coffre renforcer` lui donne ceux de Flair.
+- Rien n'en sort dans les journaux : ni nom, ni identifiant, ni site, ni recherche, ni chemin. Un test joue une session complète avec des valeurs repères et les cherche partout.
+
 ## Installer
 
 Télécharger `flair-windows-x86_64.exe` (ou `flair-linux-x86_64`) depuis la [page des versions](https://github.com/TomuCard/Flair/releases) et le lancer. Au premier lancement, Flair propose :
@@ -249,7 +295,7 @@ Flair tourne en permanence en arrière-plan ; la fenêtre est cachée et réaffi
 
 ### Commandes `>`
 
-Tout ce qui se règle dans `config.toml` se règle aussi depuis Flair. `>` seul affiche les commandes les plus utiles, puis `> help` / `> aide` et `> raccourcis` / `> shortcuts` en dernier ; `> help` les liste **toutes** par catégorie (Réglages, Apparence, Langues, Recherche et fichiers, Web, Calcul, Système, Flair), avec une description et un exemple ; `> help fich` filtre ; `> aide snippets` et `> aide macros` sont les guides des snippets et des macros ; `Entrée` sur une commande affiche sa syntaxe, `Tab` l'écrit dans le champ. L'aide est générée depuis le catalogue des commandes, les fichiers de langue et le registre des réglages (un test vérifie que chaque commande a un titre, une description et un exemple dans les deux langues, et des mots dans chaque langue).
+Tout ce qui se règle dans `config.toml` se règle aussi depuis Flair. `>` seul affiche les commandes les plus utiles, puis `> help` / `> aide` et `> raccourcis` / `> shortcuts` en dernier ; `> help` les liste **toutes** par catégorie (Réglages, Apparence, Langues, Recherche et fichiers, Web, Calcul, Snippets, Macros, Coffre, Système, Flair), avec une description et un exemple ; `> help fich` filtre ; `> aide snippets` et `> aide macros` sont les guides des snippets et des macros, `> aide coffre` dit ce que le coffre protège ; `Entrée` sur une commande affiche sa syntaxe, `Tab` l'écrit dans le champ. L'aide est générée depuis le catalogue des commandes, les fichiers de langue et le registre des réglages (un test vérifie que chaque commande a un titre, une description et un exemple dans les deux langues, et des mots dans chaque langue).
 
 **Mots des commandes** : dans les fichiers de langue (`[commands]`, `[arguments]` de `lexicon/fr.toml`, `en.toml`), ils suivent donc les langues actives : avec le français désactivé, `> verrouiller` n'est plus reconnu, `> lock` l'est. `> help` / `> aide`, `> config` et `> langue` / `> language` sont aussi dans `common.toml` et marchent toujours (on peut toujours réactiver une langue). Accents et casse ignorés ; la forme la plus longue l'emporte (`> redémarrer flair` avant `> redémarrer`). **Autocomplétion** : `> con`, `> config the`, `> config theme.mode ` proposent les commandes, les réglages puis les valeurs ; `Tab` complète.
 
@@ -265,12 +311,14 @@ Tout ce qui se règle dans `config.toml` se règle aussi depuis Flair. `>` seul 
 | `> calcul` / `> calc` | `angle rad`, `chiffres 15`, `devises on`, `octets binaire` |
 | `> batterie pause on` / `> battery pause off` | Pause de l'indexation sur batterie |
 | `> langue` / `> language` | Langues de saisie avec leur état et leur ordre (`Entrée` active ou désactive), et la langue de l'interface ; `> langue fr désactiver`, `> language en prefer`, `> langue interface en`. Désactiver la dernière langue active est refusé |
+| `> coffre` / `> vault` | État du [coffre](#coffre-de-mots-de-passe), emplacement et commandes : `nouveau` / `new`, `générer` / `generate`, `verrouiller` / `lock`, `mot de passe` / `password` (changer le mot de passe maître), `ouvrir` / `open` (un `.kdbx` existant), `dossier` / `folder`, `renforcer` / `strengthen` |
+| `> verrouiller coffre` / `> lock vault` | Ferme le coffre ; `> verrouiller` seul verrouille toujours la session |
 | `> verrouiller` / `> lock`, `> veille` / `> sleep`, `> éteindre` / `> shutdown`, `> redémarrer` / `> restart`, `> se déconnecter` / `> log out`, `> vider la corbeille` / `> empty trash` | Commandes système (aussi trouvées sans `>` : taper `verrouiller` suffit). Éteindre, redémarrer, se déconnecter et vider la corbeille demandent un **second `Entrée`** |
 | `> réindexer` / `> reindex` | Reparcourt les applications et les fichiers |
 | `> historique effacer` / `> history clear` | Efface l'historique des calculs et la frecency (second `Entrée`) |
 | `> notifications on` / `off`, `> notifications test` | Notifier ou non les problèmes quand Flair est caché ; envoyer une notification d'essai |
 | `> statistiques` / `> stats`, `> journaux` / `> logs` | Statistiques ; ouvre le dossier des journaux |
-| `> raccourcis` / `> shortcuts` (aussi `> touches` / `> keys`) | Tous les raccourcis clavier et préfixes de recherche, par groupe (Partout, Liste, Barre de favoris, Snippets, Macros, Préfixes), dans la langue de l'interface ; `> raccourcis fav` filtre. Le raccourci global et les mots-clés web sont ceux de la config ; `Entrée` sur le raccourci global écrit `> raccourci ` pour le changer |
+| `> raccourcis` / `> shortcuts` (aussi `> touches` / `> keys`) | Tous les raccourcis clavier et préfixes de recherche, par groupe (Partout, Liste, Barre de favoris, Snippets, Macros, Coffre, Préfixes), dans la langue de l'interface ; `> raccourcis fav` filtre. Le raccourci global et les mots-clés web sont ceux de la config ; `Entrée` sur le raccourci global écrit `> raccourci ` pour le changer |
 | `> mise à jour` / `> update` (+ `annuler` / `rollback`, `canal stable`) | Mise à jour, retour à la version précédente, canal |
 | `> exporter` / `> export`, `> importer` / `> import` | Fichier `.flair` (voir plus bas) |
 | `> redémarrer flair` / `> restart flair` | Relance Flair (proposé après un réglage appliqué au démarrage : `log_level`, `resources.renderer`) |
@@ -347,7 +395,7 @@ Chaque push sur `main` dont les tests passent publie une pré-version `X.Y.Z-bet
 
 ## Exporter et importer : fichiers `.flair`
 
-Un `.flair` est une archive ZIP de fichiers texte : `manifest.json`, `config.toml`, `themes/*.toml`, `lexicon/*.toml`, `data/history.json`, `data/frecency.json`, `data/favorites.json`, `data/snippets.json`, `data/macros.json` (sauf ces deux derniers dans « Réglages seulement »). Jamais l'index, le cache d'icônes ni les logs ; le seul code est celui des [macros](#macros). Les chemins du dossier personnel sont écrits `~` pour rester valables sur un autre PC (Windows ↔ Linux).
+Un `.flair` est une archive ZIP de fichiers texte : `manifest.json`, `config.toml`, `themes/*.toml`, `lexicon/*.toml`, `data/history.json`, `data/frecency.json`, `data/favorites.json`, `data/snippets.json`, `data/macros.json` (sauf ces deux derniers dans « Réglages seulement »). Jamais l'index, le cache d'icônes, les logs ni le [coffre](#coffre-de-mots-de-passe) (son chemin non plus : un import garde celui du PC) ; le seul code est celui des [macros](#macros). Les chemins du dossier personnel sont écrits `~` pour rester valables sur un autre PC (Windows ↔ Linux).
 
 Un `.flair` n'est pas fiable par défaut : seuls les chemins attendus sont lus, un chemin absolu ou avec `..` fait refuser toute l'archive, la taille est limitée (10 Mo par fichier, 50 Mo au total une fois décompressé), chaque fichier est validé comme s'il était écrit à la main, et **rien n'est écrit avant que toute l'archive soit lue et vérifiée**. Un fichier d'une version plus récente est refusé ; un fichier plus ancien passe par les migrations.
 
@@ -428,7 +476,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-La CI (GitHub Actions, `.github/workflows/ci.yml`) lance `fmt`, `clippy`, `test`, la compilation des benchmarks et `flair lexicon check` sur `ubuntu-latest` et `windows-latest` ; `release.yml` publie une version signée à chaque push sur `main` dont les tests passent.
+La CI (GitHub Actions, `.github/workflows/ci.yml`) lance `fmt`, `clippy`, `test`, la compilation des benchmarks, `flair lexicon check` et `cargo audit` sur `ubuntu-latest` et `windows-latest` ; `release.yml` publie une version signée à chaque push sur `main` dont les tests passent.
 
 ## Organisation
 
@@ -437,6 +485,7 @@ crates/
 ├── flair-core/       types, trait Provider, registre des réglages, config, thèmes, i18n,
 │                     snippets, macros et leurs fichiers (sans UI)
 ├── flair-providers/  sources de résultats : applications, calculatrice, fichiers, web, système, snippets, macros
+├── flair-vault/      coffre de mots de passe : fichier KeePass, session, générateur (sans UI)
 ├── flair-platform/   code propre à l'OS : chemins, raccourci global, icône de notification, IPC,
 │                     démarrage auto, mémoire, écran sous la souris (seul crate avec `unsafe`)
 └── flair-app/        binaire `flair` : interface Iced, logs, lancement
@@ -464,7 +513,7 @@ Fichier créé au premier lancement, avec des commentaires, dans la langue du sy
 
 Une erreur dans le fichier n'empêche jamais le démarrage. La valeur fautive est remplacée par sa valeur par défaut, et l'erreur s'affiche dans la fenêtre quand le champ est vide.
 
-Logs : un fichier par jour dans `logs/` du dossier de données (7 conservés). Le niveau se règle avec `log_level` ou la variable `FLAIR_LOG` (prioritaire, syntaxe `tracing`, par exemple `FLAIR_LOG=debug`).
+Logs : un fichier par jour dans `logs/` du dossier de données (7 conservés). Le niveau se règle avec `log_level` ou la variable `FLAIR_LOG` (prioritaire, syntaxe `tracing`, par exemple `FLAIR_LOG=debug`). Les bibliothèques restent au niveau `info` quoi qu'il demande : en dessous, elles écrivent les textes affichés.
 
 Réglages (table générée depuis le registre, `UPDATE_README=1 cargo test -p flair-core --test readme` pour la mettre à jour) :
 
@@ -574,6 +623,10 @@ cargo test -p flair-platform --test x11_hotkey -- --ignored
 # Collage et expansion des snippets de bout en bout (X11, hors Wayland)
 env -u WAYLAND_DISPLAY cargo test -p flair-platform --test x11_paste -- --ignored
 env -u WAYLAND_DISPLAY cargo test -p flair-platform --test x11_expansion -- --ignored
+# Écrire un compte du coffre dans une fenêtre (X11, hors Wayland)
+env -u WAYLAND_DISPLAY cargo test -p flair-app typed_on_x11 -- --ignored
+# Fermer le coffre avec la session : logind simulé (demande `dbus-daemon`)
+cargo test -p flair-platform --lib session -- --ignored
 cargo run -p flair-platform --example x11_press -- alt space   # simule Alt+Espace
 ```
 
@@ -592,9 +645,10 @@ Options cachées utiles pour vérifier l'interface sans clavier :
 ```bash
 flair --show --dev-query "vsc" --dev-screenshot capture.png
 flair --show --dev-editor "Adresse pro+icons" --dev-screenshot editeur.png
+flair --show --dev-editor "vault:edit+eye" --dev-screenshot compte.png
 ```
 
-Elles tapent la requête (ou ouvrent l'éditeur de snippets : `new`, ou le nom d'un snippet à modifier, puis `+icons` pour la grille d'icônes, `+select` pour sélectionner le texte, `+tags:per` pour taper dans le champ des tags, `+type:{da` pour taper à la fin du texte, `+picker` pour le sélecteur de placeholders ou `+guide` pour le guide ; ou `use:Relance client` pour l'écran des arguments d'un snippet, puis `+arg:Durand` et `+tab`), enregistrent une capture PNG de la fenêtre, puis quittent (les captures du haut de cette page sont faites ainsi).
+Elles tapent la requête (ou ouvrent l'éditeur de snippets : `new`, ou le nom d'un snippet à modifier, puis `+icons` pour la grille d'icônes, `+select` pour sélectionner le texte, `+tags:per` pour taper dans le champ des tags, `+type:{da` pour taper à la fin du texte, `+picker` pour le sélecteur de placeholders ou `+guide` pour le guide ; ou `use:Relance client` pour l'écran des arguments d'un snippet, puis `+arg:Durand` et `+tab` ; ou `vault:` suivi de `unlock`, `create`, `change`, `generator`, `words`, `new`, `edit` ou `list` pour les écrans du coffre, sur un coffre fictif, puis `+eye`, `+copy`, `+tab`, `+down`, `+right`), enregistrent une capture PNG de la fenêtre, puis quittent (les captures du haut de cette page sont faites ainsi).
 
 Conflits entre fichiers de langue (même forme, sens différents) : la commande les liste avec un exemple de saisie, et échoue s'il en reste un non résolu. La CI la lance.
 
@@ -611,3 +665,4 @@ Flair est distribué sous la licence MIT ou la licence Apache 2.0, au choix ([`L
 
 - Inter, JetBrains Mono : SIL Open Font License 1.1 (`assets/fonts/*-LICENSE.txt`).
 - Icônes Lucide : ISC (`assets/ui-icons/LICENSE.txt`).
+- Listes de mots des phrases générées : voir `crates/flair-vault/src/words/LICENSE.txt`.

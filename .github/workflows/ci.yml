@@ -41,3 +41,17 @@ jobs:
       - name: Lexicon check
         if: runner.os == 'Linux'
         run: cargo run -p flair-app -- lexicon check
+
+  # Known vulnerabilities in the dependencies: the vault holds passwords.
+  # Unmaintained and yanked crates are only shown.
+  audit:
+    name: Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo audit
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
