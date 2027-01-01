@@ -57,6 +57,9 @@ pub struct State {
     window: Option<ActiveWindow>,
     /// A typing waiting for `V` to be released.
     pub typing: Option<typing::Pending>,
+    /// Sign-in on two pages: the account whose password is copied once its
+    /// identifier is typed.
+    copy_after_typing: Option<AccountId>,
     /// The file was looked at since Flair was shown.
     looked: bool,
     /// What closes it by itself, and the captures.
@@ -78,6 +81,7 @@ impl State {
             waiting: None,
             window: None,
             typing: None,
+            copy_after_typing: None,
             looked: false,
             guard: closing::Guard::default(),
             closings: 0,

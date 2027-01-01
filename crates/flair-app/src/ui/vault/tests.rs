@@ -810,6 +810,50 @@ fn an_unknown_sequence_types_nothing() {
     assert!(t.app.vault.typing.is_some());
 }
 
+/// The next page may not come: the password is copied, never typed in the
+/// identifier field.
+#[test]
+fn sign_in_on_two_pages_copies_the_password_once_the_identifier_is_typed() {
+    let mut t = Trial::open();
+    t.app.vault.window = Some(browser("Connexion"));
+    let session = t.app.vault.vault.session().expect("open");
+    let draft = Draft {
+        name: "Deux pages".into(),
+        user: "moi".into(),
+        password: "secret-deux".into(),
+        sequence: flair_vault::Sequence::TwoPages,
+        ..Draft::default()
+    };
+    session.save(&Change::Add(draft)).expect("saved");
+    let typed = |t: &mut Trial, result| {
+        t.app.vault.window = Some(browser("Connexion"));
+        type_text(&mut t.app, "* deux");
+        ctrl_v(t, false);
+        let _ = t.app.update(Message::ShortcutKeyReleased);
+        assert!(t.app.vault.copied.is_empty(), "not before the end");
+        let done = crate::external::External::Typed(result);
+        let _ = t.app.update(Message::External(done));
+    };
+    // Cut short: nothing copied.
+    typed(&mut t, Err(super::TypingError::WindowChanged));
+    assert!(t.app.vault.copied.is_empty());
+    t.app.waiting.notice = None;
+    typed(&mut t, Ok(()));
+    assert_eq!(t.app.vault.copied, ["secret-deux"]);
+    // Sent, and not kept: it would be wrong once the clipboard is cleared.
+    assert!(t.app.waiting.notice.is_none());
+    // The password alone is still typed.
+    t.app.vault.copied.clear();
+    t.app.vault.window = Some(browser("Connexion"));
+    type_text(&mut t.app, "* deux");
+    ctrl_v(&mut t, true);
+    assert!(t.app.vault.typing.is_some());
+    let _ = t.app.update(Message::ShortcutKeyReleased);
+    let done = crate::external::External::Typed(Ok(()));
+    let _ = t.app.update(Message::External(done));
+    assert!(t.app.vault.copied.is_empty());
+}
+
 #[test]
 fn the_row_says_where_it_types() {
     let mut t = Trial::open();

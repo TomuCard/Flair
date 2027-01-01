@@ -56,6 +56,8 @@ pub struct Pending {
     account: AccountId,
     steps: Vec<Step>,
     target: Target,
+    /// Sign-in on two pages: the password is copied, not typed.
+    copy_password: bool,
 }
 
 /// Why nothing was typed, or not all of it.
@@ -268,7 +270,16 @@ impl Flair {
             &account.sequence
         };
         let has_user = !account.user.is_empty();
-        let Some(steps) = steps_of(sequence, has_user, self.config.vault.type_enter) else {
+        // Sign-in on two pages: the next page may not come (address refused,
+        // slow page), and the password would be typed in clear in the
+        // identifier field. It goes to the clipboard, to be pasted there.
+        let copy_password = has_user && *sequence == Sequence::TwoPages;
+        let steps = if copy_password {
+            Some(vec![Step::User, Step::Enter])
+        } else {
+            steps_of(sequence, has_user, self.config.vault.type_enter)
+        };
+        let Some(steps) = steps else {
             return self.flash_row(&item.id, "vault-type-sequence");
         };
         let Some(target) = self.vault.window.as_ref().map(ActiveWindow::target) else {
@@ -281,6 +292,7 @@ impl Flair {
             account: id,
             steps,
             target,
+            copy_password,
         });
         Task::none()
     }
@@ -296,6 +308,7 @@ impl Flair {
         let Some(user) = self.account(pending.account).map(|a| a.user) else {
             return self.refresh_accounts();
         };
+        self.vault.copy_after_typing = pending.copy_password.then_some(pending.account);
         if self.sources.is_none() {
             // UI tests never type into the user's windows.
             self.running = Some(Running::new(RUNNING_ID, Stop::new()));
@@ -355,8 +368,12 @@ impl Flair {
     pub(in crate::ui) fn typing_done(&mut self, result: Result<(), TypingError>) -> Task<Message> {
         self.running = None;
         let session = self.session_notice(focus::needs_new_session());
+        let copy = self.vault.copy_after_typing.take();
         let Err(error) = result else {
-            return session;
+            return match copy {
+                Some(id) => Task::batch([session, self.copy_for_next_page(id)]),
+                None => session,
+            };
         };
         // Never the name of the account: notifications stay on the lock
         // screen.
@@ -389,6 +406,33 @@ impl Flair {
             target: None,
         };
         Task::batch([session, self.notify(notice)])
+    }
+}
+
+impl Flair {
+    /// Sign-in on two pages, identifier typed: the password waits in the
+    /// clipboard. Never the name of the account in the notification.
+    fn copy_for_next_page(&mut self, id: AccountId) -> Task<Message> {
+        let (kind, title, body) = if self.copy_password(id) {
+            let seconds = self.config.vault.clipboard_clear.to_string();
+            let body = self
+                .i18n
+                .t_args("vault-next-page-body", &[("seconds", &seconds)]);
+            (
+                NoticeKind::VaultPasswordCopied,
+                "vault-next-page",
+                Some(body),
+            )
+        } else {
+            (NoticeKind::VaultNotTyped, "vault-copy-failed", None)
+        };
+        let notice = Notice {
+            kind,
+            title: self.i18n.t(title),
+            body,
+            target: None,
+        };
+        self.notify(notice)
     }
 }
 
