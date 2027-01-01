@@ -10,6 +10,7 @@ license.workspace = true
 [dependencies]
 flair-core.workspace = true
 flair-platform.workspace = true
+flair-vault.workspace = true
 fend-core = "1.5.9"
 jiff = "1.0.3"
 serde_json.workspace = true
@@ -27,6 +28,7 @@ unicode-segmentation = "1.12"
 workspace = true
 
 [dev-dependencies]
+flair-vault = { workspace = true, features = ["test-support"] }
 criterion = { version = "0.8.2", default-features = false }
 proptest.workspace = true
 serde.workspace = true

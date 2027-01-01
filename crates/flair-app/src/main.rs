@@ -410,7 +410,10 @@ fn run(cli: Cli, paths: &Paths, started: Instant) -> anyhow::Result<ExitCode> {
     for font in assets::fonts() {
         app = app.font(font);
     }
-    app.run().context("the user interface failed")?;
+    let ended = app.run();
+    // Windows keeps the clipboard after the end of a program.
+    flair_platform::clipboard::forget_secret();
+    ended.context("the user interface failed")?;
     tracing::info!("Flair stopped");
     Ok(ExitCode::SUCCESS)
 }
@@ -480,6 +483,15 @@ fn command_line_tool(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                 ("size", &ui::bytes(size)),
             ],
         ));
+        let config = std::fs::read_to_string(paths.config_file()).unwrap_or_default();
+        let config = flair_core::settings::parse_config(&config).config;
+        if sources::vault_file(&config, &paths.data_dir).exists() {
+            console::println(&format!(
+                "{}. {}",
+                i18n.t("vault-not-exported"),
+                i18n.t("vault-not-exported-desc")
+            ));
+        }
         return Ok(ExitCode::SUCCESS);
     }
 

@@ -13,9 +13,11 @@ mod screens;
 mod snippet_args;
 mod snippet_expand;
 mod snippet_paste;
+mod vault;
 mod view;
 
 pub use macro_run::MacroDone;
+pub use vault::TypingError;
 mod macro_hotkeys;
 pub use notices::{BrokenFile, broken_files};
 pub use screens::{bytes, should_offer_install};
@@ -81,6 +83,8 @@ enum Undo {
     Snippet,
     /// A deleted macro (kept by the store).
     Macro,
+    /// An account in the recycle bin, and how to take it out.
+    Vault(Box<flair_vault::Change>),
 }
 
 pub struct Flair {
@@ -119,6 +123,8 @@ pub struct Flair {
     /// The snippet editor, replacing the field and the list. Kept when the
     /// window hides (the draft is not lost).
     editor: Option<Box<editor::Editor>>,
+    /// The password vault (see `vault`).
+    vault: vault::State,
     /// The arguments screen of a snippet being used.
     args: Option<Box<snippet_args::Args>>,
     /// Window that had the focus when Flair was shown (`None`: nowhere to
@@ -237,6 +243,7 @@ pub enum Message {
     DevRedraw,
     /// The arguments screen of a snippet.
     Args(snippet_args::ArgsMsg),
+    Vault(vault::Msg),
     /// A snippet expanded off the interface thread, to paste or copy.
     SnippetReady(Box<snippet_args::Ready>),
 }
@@ -333,6 +340,7 @@ impl Flair {
             || !messages.is_empty()
             || init.initial != Initial::Search;
         let update_files = updater::Files::new(&init.paths.data_dir);
+        let data_dir = init.paths.data_dir.clone();
         let lexicon_dir = init.paths.lexicon_dir();
         let words = crate::commands::words(&init.config, &lexicon_dir, init.i18n.lang());
         let languages = crate::commands::languages(&lexicon_dir);
@@ -361,6 +369,13 @@ impl Flair {
             pending_delete: None,
             back: None,
             editor: None,
+            vault: vault::State::new(init.sources.as_ref().map_or_else(
+                || {
+                    let file = crate::sources::vault_file(&init.config, &data_dir);
+                    flair_providers::vault::Vault::new(file)
+                },
+                |s| s.vault.clone(),
+            )),
             args: None,
             paste_target: None,
             macro_target: None,
@@ -486,6 +501,15 @@ impl Flair {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle(message);
+        // Before the view that shows or masks a secret is drawn.
+        match self.sync_captures() {
+            Some(later) => Task::batch([task, later]),
+            None => task,
+        }
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             // Windows are always created hidden: first disable the OS open and
             // close animations, then show the window if it is wanted.
@@ -497,6 +521,7 @@ impl Flair {
             }
             Message::WindowReady(id, raw) => {
                 flair_platform::window::disable_animations(raw);
+                self.vault_window(raw);
                 // Window ready and shortcut registered: a fresh update works.
                 updater::confirm_started(&self.update_files);
                 if !self.visible || self.window != Some(id) {
@@ -555,13 +580,14 @@ impl Flair {
                     // Another key: X only repeats the last key pressed.
                     if !key_guard::is_modifier(&key) {
                         self.held_key = None;
+                        self.vault.typing = None;
                     }
                 }
                 self.on_key(&key, physical, modifiers)
             }
             Message::ShortcutKeyReleased => {
                 self.held_key = None;
-                Task::none()
+                self.start_typing()
             }
             Message::ModifiersChanged(modifiers) => {
                 self.ctrl_held = modifiers.control();
@@ -635,7 +661,7 @@ impl Flair {
                     // next drawing, and the text editor only shows its text
                     // in the drawing that follows its layout: the editor is
                     // drawn again first.
-                    Some(id) if self.editor.is_some() => {
+                    Some(id) if self.editor.is_some() || self.vault.vault.is_open() => {
                         after(std::time::Duration::from_millis(300), Message::DevRedraw)
                             .chain(window::screenshot(id).map(Message::Screenshot))
                     }
@@ -658,6 +684,7 @@ impl Flair {
             Message::Done(done) => self.on_done(done),
             Message::Editor(message) => self.on_editor(message),
             Message::Args(message) => self.on_args(message),
+            Message::Vault(message) => self.on_vault(message),
             Message::SnippetReady(ready) => self.snippet_ready(*ready),
             Message::DevRedraw => Task::none(),
             Message::DevEditor(spec) => {
@@ -666,6 +693,9 @@ impl Flair {
                 task
             }
             Message::MousePressed if self.args.is_some() => self.args_clicked(),
+            Message::MousePressed if self.vault.gate.is_some() => self.gate_clicked(),
+            Message::MousePressed if self.vault.generator.is_some() => self.generator_clicked(),
+            Message::MousePressed if self.vault.editor.is_some() => self.account_clicked(),
             Message::MousePressed => self.editor_clicked(),
         }
     }
@@ -715,7 +745,10 @@ impl Flair {
             External::NoticeUnsent(n) => self.notice_unsent(n),
             External::NoticeTest => self.notify(self.trial_notice()),
             External::MacroDone(done) => self.macro_done(*done),
+            External::Typed(result) => self.typing_done(result),
             External::MacroHotkey(id) => self.macro_hotkey_pressed(&id),
+            External::SessionLeft => self.session_left(),
+            External::VaultIdle => self.vault_idle(),
             External::SystemTheme(dark) => {
                 tracing::info!(dark, "system theme changed");
                 crate::themes::set_system_dark(Some(dark));
@@ -791,6 +824,7 @@ impl Flair {
         }
         let previous_target = self.paste_target;
         self.note_paste_target();
+        self.vault_shown();
         self.visible = true;
         crate::stats::set_visible(true);
         // A pending memory release is dropped; the efficiency mode ends.
@@ -824,7 +858,7 @@ impl Flair {
         let dev_query = match self.dev.query.take() {
             Some(query) => {
                 self.dev.awaiting_results =
-                    Query::parse(&query).filter != Some(ProviderKind::Command);
+                    self.query(&query).filter != Some(ProviderKind::Command);
                 self.search(query)
             }
             None => Task::none(),
@@ -841,7 +875,7 @@ impl Flair {
         tasks.push(window::set_mode(id, window::Mode::Windowed));
         tasks.push(window::gain_focus(id));
         tasks.push(self.focus_main());
-        if keep && self.editor.is_none() {
+        if keep && self.editor.is_none() && !self.vault_covers() {
             tasks.push(operation::select_all(Id::new(INPUT_ID)));
         }
         tasks.push(auto_check);
@@ -860,6 +894,7 @@ impl Flair {
 
     /// Re-reads `config.toml` and applies it (after an import or undo).
     fn reload_config(&mut self) {
+        let vault_open = self.vault.vault.is_open();
         let text = std::fs::read_to_string(&self.config_path).unwrap_or_default();
         let loaded = flair_core::settings::parse_config(&text);
         let broken = broken_files(&self.paths);
@@ -901,6 +936,11 @@ impl Flair {
         self.refresh_favorites();
         self.sync_expansion();
         let _ = self.sync_macro_hotkeys();
+        if vault_open && !self.vault.vault.is_open() {
+            // Another file: nothing of the previous one stays.
+            self.close_vault();
+        }
+        self.guard_vault();
         tracing::info!("configuration reloaded");
     }
 
@@ -950,7 +990,7 @@ impl Flair {
         self.cancel = CancellationToken::new();
         self.query_seq += 1;
 
-        let query = Query::parse(&self.input);
+        let query = self.query(&self.input);
         if query.filter == Some(ProviderKind::Command) {
             // Flair's own commands: computed at once, no search needed.
             let portable = std::env::current_exe().is_ok_and(|exe| {
@@ -965,6 +1005,7 @@ impl Flair {
                 .sources
                 .as_ref()
                 .map(|s| s.macros_provider(&self.i18n, &self.config));
+            let vault = self.vault_state();
             let cx = crate::commands::Context {
                 i18n: &self.i18n,
                 words: &self.words,
@@ -974,6 +1015,7 @@ impl Flair {
                 update_available: self.update_available.as_deref(),
                 snippets: snippets.as_ref(),
                 macros: macros.as_ref(),
+                vault: Some(&vault),
                 example: None,
             };
             let rows = crate::commands::rows(&query.text, &cx);
@@ -985,26 +1027,51 @@ impl Flair {
             return Task::batch([self.resize(), self.scroll_to(0.0)]);
         }
         self.end_preview();
-        // `=` alone shows the calculation history; otherwise nothing to search.
-        if query.is_empty() && query.filter != Some(ProviderKind::Calculator) {
+        // `=` alone shows the calculation history, `*` alone the accounts;
+        // otherwise nothing to search.
+        let lists = matches!(
+            query.filter,
+            Some(ProviderKind::Calculator | ProviderKind::Vault)
+        );
+        if query.is_empty() && !lists {
             self.results.clear();
             self.last_calc = None;
             self.selected = 0;
             self.read_notice();
             return self.resize();
         }
+        let reread = if query.filter == Some(ProviderKind::Vault) {
+            self.look_at_vault()
+        } else {
+            Task::none()
+        };
         let provider = Arc::clone(&self.provider);
         let token = self.cancel.clone();
         let seq = self.query_seq;
-        Task::perform(
+        let results = Task::perform(
             async move { provider.query(&query, &token) },
             move |results| Message::Results(seq, results),
-        )
+        );
+        Task::batch([results, reread])
+    }
+
+    /// What a text searches, with the prefixes of the configuration.
+    fn query(&self, text: &str) -> Query {
+        Query::parse_with(text, self.config.providers.vault)
     }
 
     fn on_key(&mut self, key: &Key, physical: Physical, modifiers: Modifiers) -> Task<Message> {
         if self.args.is_some() {
             return self.args_key(key, modifiers);
+        }
+        if self.vault.gate.is_some() {
+            return self.gate_key(key, modifiers);
+        }
+        if self.vault.generator.is_some() {
+            return self.generator_key(key, physical, modifiers);
+        }
+        if self.vault.editor.is_some() {
+            return self.account_key(key, physical, modifiers);
         }
         let back_key = matches!(key.as_ref(), Key::Named(Named::Escape | Named::ArrowLeft))
             && !modifiers.control()
@@ -1028,6 +1095,10 @@ impl Flair {
         }
         let ctrl = modifiers.control();
         let len = self.rows().len();
+        if vault::is_paste(key, physical, modifiers) && self.account_selected() {
+            let item = self.rows()[self.selected].clone();
+            return self.type_account(&item, key, modifiers.shift());
+        }
         match key.as_ref() {
             Key::Named(Named::ArrowDown) => self.select(self.selected.saturating_add(1)),
             Key::Named(Named::ArrowUp) => self.select(self.selected.saturating_sub(1)),
@@ -1041,6 +1112,10 @@ impl Flair {
             Key::Character("d" | "D") if ctrl && len > 0 => self.edit_snippet(self.selected, true),
             Key::Character("c") if ctrl && len > 0 => {
                 let item = &self.rows()[self.selected];
+                if item.provider == ProviderKind::Vault {
+                    let item = item.clone();
+                    return self.copy_account(&item);
+                }
                 // A snippet is evaluated when used: same path as its copy.
                 if item.provider == ProviderKind::Snippet
                     && let Some(id) = flair_providers::snippets::snippet_id(&item.id)
@@ -1294,6 +1369,10 @@ impl Flair {
         let hint = match item.provider {
             ProviderKind::Snippet => "snippet-delete-again",
             ProviderKind::Macro => "macro-delete-again",
+            ProviderKind::Vault => {
+                let item = item.clone();
+                return self.recycle_account(&item);
+            }
             _ => return Task::none(),
         };
         let row_id = item.id.clone();
@@ -1442,6 +1521,9 @@ impl Flair {
             ) if command_completion.is_some() => command_completion.unwrap_or_default(),
             // Information rows (notices, statistics) cannot be completed.
             (ProviderKind::Command, None) => return Task::none(),
+            // The accounts keep their prefix.
+            (ProviderKind::Vault, Some(Action::Vault { .. })) => format!("* {}", item.title),
+            (ProviderKind::Vault, _) => return Task::none(),
             _ => item.title.clone(),
         };
         Task::batch([
@@ -1458,6 +1540,10 @@ impl Flair {
     }
 
     fn activate_item(&mut self, item: ResultItem, which: Which) -> Task<Message> {
+        // Apart: neither logged nor counted.
+        if item.provider == ProviderKind::Vault {
+            return self.activate_vault(&item, which);
+        }
         let action = match which {
             Which::Primary => item.primary_action(),
             Which::Secondary => item.secondary_action().or(item.primary_action()),
@@ -1488,7 +1574,7 @@ impl Flair {
             && matches!(action, Action::CopyToClipboard { .. })
             && let Some(sources) = &self.sources
         {
-            let typed = Query::parse(&self.input).text;
+            let typed = self.query(&self.input).text;
             let input = if typed.is_empty() {
                 item.subtitle.clone().unwrap_or_default()
             } else {
@@ -1532,6 +1618,8 @@ impl Flair {
                 self.use_snippet(&item.id, &id, mode)
             }
             Action::Macro { id } => self.run_macro(&id),
+            // Only in the rows of the vault, above.
+            Action::Vault { .. } | Action::VaultScreen(_) => Task::none(),
             Action::Launch { target } => {
                 launch(target, false);
                 self.hide()
@@ -1555,7 +1643,7 @@ impl Flair {
     /// While a calculation is being typed (`5h36 + 6`), an input that does
     /// not compute yet keeps the last valid result, greyed.
     fn keep_last_calc(&mut self) {
-        let text = Query::parse(&self.input).text;
+        let text = self.query(&self.input).text;
         let main = flair_providers::calc::MAIN_ID;
         if let Some(item) = self.results.iter().find(|r| r.id == main) {
             // An error (`Cannot divide by zero`) is shown, never kept.
@@ -1605,13 +1693,16 @@ impl Flair {
         self.favorite_hovered = None;
         self.favorite_flash = None;
         self.args = None;
+        // The accounts are not shown again to whoever looks at the screen.
+        let accounts = self.is_vault_query();
+        self.vault_hidden();
         if let Some(e) = self.editor.as_deref_mut() {
             e.guide = false;
             e.picker = None;
         }
         self.end_preview();
         self.schedule_release();
-        if !self.config.keep_last_query {
+        if !self.config.keep_last_query || accounts {
             self.input.clear();
             self.results.clear();
             self.last_calc = None;
@@ -1740,6 +1831,12 @@ impl Flair {
     fn frame_height(&self) -> f32 {
         if self.args.is_some() {
             self.args_height()
+        } else if let Some(gate) = self.vault.gate.as_deref() {
+            self.gate_height(gate)
+        } else if let Some(page) = self.vault.generator.as_deref() {
+            self.generator_height(page)
+        } else if self.vault.editor.is_some() {
+            design::max_window_height()
         } else if self.editor.as_deref().is_some_and(|e| !e.guide) {
             // Fixed: the window does not jump while typing.
             design::max_window_height()
@@ -2098,7 +2195,7 @@ pub(super) mod tests {
     }
 
     /// Types `text` and delivers the results synchronously.
-    fn type_text(app: &mut Flair, text: &str) {
+    pub fn type_text(app: &mut Flair, text: &str) {
         let _ = app.update(Message::InputChanged(text.into()));
         let results = app
             .provider
@@ -2106,11 +2203,11 @@ pub(super) mod tests {
         let _ = app.update(Message::Results(app.query_seq, results));
     }
 
-    fn press(app: &mut Flair, key: Key, code: Code, modifiers: Modifiers) {
+    pub fn press(app: &mut Flair, key: Key, code: Code, modifiers: Modifiers) {
         let _ = app.update(Message::Key(key, Physical::Code(code), modifiers));
     }
 
-    fn named(app: &mut Flair, named: Named, code: Code) {
+    pub fn named(app: &mut Flair, named: Named, code: Code) {
         press(app, Key::Named(named), code, Modifiers::empty());
     }
 
@@ -2222,7 +2319,7 @@ pub(super) mod tests {
         assert!(!app.visible, "2nd result launched, window hidden");
     }
 
-    fn ctrl(app: &mut Flair, c: &str, code: Code) {
+    pub fn ctrl(app: &mut Flair, c: &str, code: Code) {
         press(app, Key::Character(c.into()), code, Modifiers::CTRL);
     }
 

@@ -159,6 +159,79 @@ pub const EDITOR_TOOLTIP_WIDTH: f32 = 280.0;
 pub const MACRO_CONSOLE_HEIGHT: f32 = 96.0;
 pub const MACRO_CONSOLE_LINE: f32 = 16.0;
 
+/// Account editor: one row per field, laid out like the arguments screen;
+/// the notes take what is left above the footer. The frame of the notes.
+pub const ACCOUNT_NOTES_PADDING: f32 = 8.0;
+
+/// Generator page: the result, its strength, the button, the tabs, then one
+/// row per setting. As tall as its lines need.
+pub const GENERATOR_PADDING_TOP: f32 = 12.0;
+pub const GENERATOR_PADDING_X: f32 = 16.0;
+pub const GENERATOR_RESULT_SIZE: f32 = 20.0;
+pub const GENERATOR_RESULT_LINE: f32 = 24.0;
+/// Lines always kept for the result: moving the slider of the length does
+/// not move the page.
+pub const GENERATOR_RESULT_LINES: usize = 2;
+/// Inside the box of the result, which stays readable on a transparent theme.
+pub const GENERATOR_RESULT_PADDING_X: f32 = 12.0;
+pub const GENERATOR_RESULT_PADDING_Y: f32 = 4.0;
+pub const GENERATOR_STRENGTH_HEIGHT: f32 = 20.0;
+pub const GENERATOR_BUTTON_HEIGHT: f32 = 40.0;
+pub const GENERATOR_GAP: f32 = 12.0;
+pub const GENERATOR_TABS_HEIGHT: f32 = 32.0;
+pub const GENERATOR_ROW_HEIGHT: f32 = 36.0;
+pub const GENERATOR_ROWS: usize = 4;
+/// Right of a slider, for its value.
+pub const GENERATOR_VALUE_WIDTH: f32 = 24.0;
+pub const GENERATOR_SLIDER_WIDTH: f32 = 280.0;
+pub const GENERATOR_SLIDER_RAIL: f32 = 4.0;
+pub const GENERATOR_SLIDER_HANDLE: f32 = 8.0;
+pub const GENERATOR_TOGGLE_HEIGHT: f32 = 20.0;
+/// A choice of several (the separator of the words).
+pub const GENERATOR_CHOICE_WIDTH: f32 = 56.0;
+pub const GENERATOR_CHOICE_HEIGHT: f32 = 24.0;
+/// Inside a segmented control, around the one chosen.
+pub const SEGMENT_PADDING: f32 = 4.0;
+pub const SEGMENT_RADIUS: f32 = 4.0;
+
+/// Width of the text of the result, inside its box left of its two buttons.
+pub fn generator_result_width() -> f32 {
+    WINDOW_WIDTH
+        - 2.0 * BORDER_WIDTH
+        - 2.0 * GENERATOR_PADDING_X
+        - GENERATOR_GAP
+        - 2.0 * EDITOR_TOOL_SIZE
+        - EDITOR_SMALL_GAP
+        - 2.0 * (GENERATOR_RESULT_PADDING_X + BORDER_WIDTH)
+}
+
+/// Height of the box of a result of so many lines.
+pub fn generator_result_height(lines: usize) -> f32 {
+    #[allow(clippy::cast_precision_loss)]
+    let lines = lines.max(GENERATOR_RESULT_LINES) as f32;
+    lines * GENERATOR_RESULT_LINE + 2.0 * (GENERATOR_RESULT_PADDING_Y + BORDER_WIDTH)
+}
+
+/// Height of the generator page with a result of so many lines.
+pub fn generator_window_height(lines: usize) -> f32 {
+    #[allow(clippy::cast_precision_loss)]
+    let rows = GENERATOR_ROWS as f32 * GENERATOR_ROW_HEIGHT;
+    2.0 * BORDER_WIDTH
+        + INPUT_HEIGHT
+        + SEPARATOR_HEIGHT
+        + GENERATOR_PADDING_TOP
+        + generator_result_height(lines)
+        + EDITOR_SMALL_GAP
+        + GENERATOR_STRENGTH_HEIGHT
+        + GENERATOR_GAP
+        + GENERATOR_BUTTON_HEIGHT
+        + GENERATOR_GAP
+        + GENERATOR_TABS_HEIGHT
+        + LIST_PADDING
+        + rows
+        + LIST_PADDING
+}
+
 /// Height of the editor body, between the header and the footer, inside
 /// the window border (the window is as tall as it can be).
 pub fn editor_body_height() -> f32 {
@@ -295,6 +368,13 @@ mod tests {
         assert!(picker <= text, "{picker} > {text}");
     }
 
+    /// Where the window has a fixed size (Wayland), the longest result must
+    /// fit too: 12 words, on four lines at most.
+    #[test]
+    fn the_generator_fits_in_the_window() {
+        assert!(generator_window_height(4) <= max_window_height());
+    }
+
     #[test]
     fn dimensions_follow_the_4px_grid() {
         for v in [
@@ -355,6 +435,26 @@ mod tests {
             EDITOR_ICON_SIZE,
             EDITOR_POPUP_ROW_HEIGHT,
             EDITOR_POPUP_PADDING,
+            ACCOUNT_NOTES_PADDING,
+            GENERATOR_PADDING_TOP,
+            GENERATOR_PADDING_X,
+            GENERATOR_RESULT_PADDING_X,
+            GENERATOR_RESULT_PADDING_Y,
+            GENERATOR_RESULT_LINE,
+            GENERATOR_STRENGTH_HEIGHT,
+            GENERATOR_BUTTON_HEIGHT,
+            GENERATOR_GAP,
+            GENERATOR_TABS_HEIGHT,
+            GENERATOR_ROW_HEIGHT,
+            GENERATOR_VALUE_WIDTH,
+            GENERATOR_SLIDER_WIDTH,
+            GENERATOR_SLIDER_RAIL,
+            GENERATOR_SLIDER_HANDLE,
+            GENERATOR_TOGGLE_HEIGHT,
+            GENERATOR_CHOICE_WIDTH,
+            GENERATOR_CHOICE_HEIGHT,
+            SEGMENT_PADDING,
+            SEGMENT_RADIUS,
         ] {
             assert_eq!(v % 4.0, 0.0, "{v} is not on the 4 px grid");
         }

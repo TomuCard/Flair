@@ -37,6 +37,10 @@ impl Flair {
         if item.provider == ProviderKind::Macro {
             return self.edit_macro(index, duplicate);
         }
+        if item.provider == ProviderKind::Vault {
+            let item = item.clone();
+            return self.edit_account(&item, duplicate);
+        }
         if item.provider != ProviderKind::Snippet {
             return Task::none();
         }
@@ -94,10 +98,14 @@ impl Flair {
     /// `+apps`, `+listen`, `+trial`), then `+icons`, `+select`
     /// (the whole text), `+tags:<text>`, `+type:<text>` (typed at the end),
     /// `+picker` or `+guide`; or `use:<name>` (the snippet used: its
-    /// arguments screen), then `+arg:<value>` and `+tab`.
+    /// arguments screen), then `+arg:<value>` and `+tab`; or
+    /// `vault:<screen>` (see `vault/dev.rs`).
     pub(in crate::ui) fn dev_editor(&mut self, spec: &str) -> Task<Message> {
         let mut parts = spec.split('+');
         let target = parts.next().unwrap_or_default();
+        if let Some(screen) = target.strip_prefix("vault:") {
+            return self.dev_vault(screen, parts);
+        }
         // `use:<name>`: the snippet used (its arguments screen).
         if let Some(name) = target.strip_prefix("use:") {
             let id = self.snippets.store().and_then(|mut store| {
@@ -232,6 +240,15 @@ impl Flair {
     pub(in crate::ui) fn focus_main(&self) -> Task<Message> {
         if let Some(args) = self.args.as_deref() {
             return operation::focus(args.focused_field());
+        }
+        if let Some(gate) = self.vault.gate.as_deref() {
+            return operation::focus(gate.focused_field());
+        }
+        if self.vault.generator.is_some() {
+            return Task::none();
+        }
+        if let Some(e) = self.vault.editor.as_deref() {
+            return operation::focus(e.focused_field());
         }
         match self.editor.as_deref() {
             Some(e) => operation::focus(e.focus.clone().unwrap_or_else(|| Id::new(TEXT_ID))),

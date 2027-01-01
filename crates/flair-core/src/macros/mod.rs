@@ -27,8 +27,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::json_store::{Saved, saved_fields};
 use crate::settings::hotkey::Hotkey;
 use crate::snippets::{
-    self, Snippet, SnippetIcon, check_keyword, check_name, check_tags, new_id, normalize_fields,
-    now, same_keyword, same_name,
+    self, Snippet, SnippetIcon, check_keyword, check_name, check_star, check_tags, new_id,
+    normalize_fields, now, same_keyword, same_name,
 };
 
 /// Longest script, in characters (as the text of a snippet).
@@ -277,8 +277,13 @@ pub fn with_keyword<'a>(macros: &'a [Macro], keyword: &str) -> Option<&'a Macro>
 /// skipped among them) and what is taken elsewhere. The first problem, in
 /// the order of the fields, is returned.
 pub fn validate(item: &Macro, others: &[Macro], taken: &Taken<'_>) -> Result<(), Invalid> {
+    let before = others.iter().find(|o| o.id == item.id);
     let others = || others.iter().filter(|o| o.id != item.id);
     validate_alone(item)?;
+    check_star(
+        item.keyword.as_deref(),
+        before.and_then(|o| o.keyword.as_deref()),
+    )?;
     if let Some(other) = others().find(|o| same_name(&o.name, &item.name)) {
         return Err(snippets::Invalid::NameTaken {
             name: other.name.clone(),

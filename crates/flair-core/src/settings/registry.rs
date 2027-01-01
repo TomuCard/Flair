@@ -110,7 +110,7 @@ pub enum ValueError {
 impl SettingDescriptor {
     /// Section of the key (`theme` for `theme.opacity`), `None` at top level.
     pub fn section(&self) -> Option<&'static str> {
-        self.key.split_once('.').map(|(section, _)| section)
+        self.key.rsplit_once('.').map(|(section, _)| section)
     }
 
     /// Key inside its section (`opacity` for `theme.opacity`).
@@ -417,6 +417,10 @@ pub static REGISTRY: &[SettingDescriptor] = &[
         ("Macros", "Macros"),
         ("Rechercher dans les macros", "Search the macros"),
         fr: ["macros"], en: ["macros"]),
+    setting!("providers.vault", SettingKind::Bool,
+        ("Coffre", "Vault"),
+        ("Rechercher dans le coffre de mots de passe avec *", "Search the password vault with *"),
+        fr: ["coffre"], en: ["vault"]),
     // [snippets]
     setting!("snippets.primary_action", SettingKind::Choice(&["paste", "copy"]),
         ("Action des snippets", "Snippet action"),
@@ -479,6 +483,68 @@ pub static REGISTRY: &[SettingDescriptor] = &[
         ("Presse-papier après une macro", "Clipboard after a macro"),
         ("Remettre le texte du presse-papier après la macro", "Put the clipboard text back after the macro"),
         fr: ["presse-papier macro"], en: ["macro clipboard"]),
+    // [vault]
+    setting!("vault.file", SettingKind::Path,
+        ("Fichier du coffre", "Vault file"),
+        ("Fichier KeePass (.kdbx) du coffre ; vide : le coffre du dossier de données", "KeePass file (.kdbx) of the vault; empty: the vault of the data folder"),
+        fr: ["fichier du coffre"], en: ["vault file"]),
+    setting!("vault.clipboard_clear", SettingKind::Integer { min: 10, max: 300 },
+        ("Effacement du presse-papier", "Clipboard clearing"),
+        ("Secondes avant d'effacer un mot de passe copié", "Seconds before a copied password is cleared"),
+        fr: ["effacer mot de passe"], en: ["clear password"]),
+    setting!("vault.type_enter", SettingKind::Bool,
+        ("Entrée après Ctrl+V", "Enter after Ctrl+V"),
+        ("Ctrl+V appuie aussi sur Entrée après avoir écrit le mot de passe", "Ctrl+V also presses Enter after typing the password"),
+        fr: ["entrée après le mot de passe"], en: ["enter after password"]),
+    setting!("vault.lock_with_session", SettingKind::Bool,
+        ("Fermer le coffre avec la session", "Close the vault with the session"),
+        ("Fermer le coffre quand la session se verrouille ou que l'ordinateur se met en veille", "Close the vault when the session locks or the computer sleeps"),
+        fr: ["verrouiller avec la session"], en: ["lock with session"]),
+    setting!("vault.lock_after", SettingKind::Integer { min: 0, max: 1440 },
+        ("Fermer le coffre après", "Close the vault after"),
+        ("Minutes sans utilisation avant de fermer le coffre ; 0 : jamais", "Minutes without use before closing the vault; 0: never"),
+        fr: ["délai du coffre"], en: ["vault delay"]),
+    // [vault.generator]
+    setting!("vault.generator.mode", SettingKind::Choice(&["characters", "words"]),
+        ("Onglet du générateur", "Generator tab"),
+        ("Dernier onglet du générateur : caractères ou mots", "Last tab of the generator: characters or words"),
+        fr: ["générateur"], en: ["generator"]),
+    setting!("vault.generator.length", SettingKind::Integer { min: 8, max: 64 },
+        ("Longueur générée", "Generated length"),
+        ("Nombre de caractères d'un mot de passe généré", "Characters of a generated password"),
+        fr: ["longueur du mot de passe"], en: ["password length"]),
+    setting!("vault.generator.symbols", SettingKind::Bool,
+        ("Symboles", "Symbols"),
+        ("Mettre des symboles dans un mot de passe généré", "Put symbols in a generated password"),
+        fr: ["symboles"], en: ["symbols"]),
+    setting!("vault.generator.uppercase", SettingKind::Bool,
+        ("Majuscules", "Upper case"),
+        ("Mettre des majuscules dans un mot de passe généré", "Put upper case letters in a generated password"),
+        fr: ["majuscules"], en: ["upper case"]),
+    setting!("vault.generator.digits", SettingKind::Bool,
+        ("Chiffres", "Digits"),
+        ("Mettre des chiffres dans un mot de passe généré", "Put digits in a generated password"),
+        fr: ["chiffres"], en: ["digits"]),
+    setting!("vault.generator.avoid_ambiguous", SettingKind::Bool,
+        ("Éviter les caractères ambigus", "Avoid ambiguous characters"),
+        ("Ne jamais tirer 0 O o 1 l I, faciles à confondre", "Never draw 0 O o 1 l I, easily mistaken"),
+        fr: ["ambigus"], en: ["ambiguous"]),
+    setting!("vault.generator.words", SettingKind::Integer { min: 3, max: 12 },
+        ("Nombre de mots", "Number of words"),
+        ("Nombre de mots d'une phrase générée", "Words of a generated passphrase"),
+        fr: ["nombre de mots"], en: ["number of words"]),
+    setting!("vault.generator.separator", SettingKind::Choice(&["dash", "dot", "underscore", "space"]),
+        ("Séparateur des mots", "Word separator"),
+        ("Entre les mots d'une phrase générée : tiret, point, tiret bas ou espace", "Between the words of a generated passphrase: dash, dot, underscore or space"),
+        fr: ["séparateur"], en: ["separator"]),
+    setting!("vault.generator.capitalize", SettingKind::Bool,
+        ("Majuscule à chaque mot", "Capitalize each word"),
+        ("Commencer chaque mot d'une phrase générée par une majuscule", "Start each word of a generated passphrase with an upper case letter"),
+        fr: ["majuscule à chaque mot"], en: ["capitalize"]),
+    setting!("vault.generator.add_digit", SettingKind::Bool,
+        ("Ajouter un chiffre", "Add a digit"),
+        ("Ajouter un chiffre à un mot de la phrase, pour les sites qui l'exigent", "Add a digit to a word of the passphrase, for the sites that want one"),
+        fr: ["ajouter un chiffre"], en: ["add a digit"]),
     // [notifications]
     setting!("notifications.enabled", SettingKind::Bool,
         ("Notifications", "Notifications"),
@@ -527,24 +593,30 @@ pub(crate) fn remove_key(table: &mut toml::Table, key: &str) {
 
 /// Keys present in `table` that are neither settings, sections, nor `config_version`.
 pub(crate) fn unknown_keys(table: &toml::Table) -> Vec<String> {
-    let mut unknown = Vec::new();
-    for (k, v) in table {
-        if k == "config_version" || find(k).is_some() {
-            continue;
-        }
-        let is_section = REGISTRY.iter().any(|d| d.section() == Some(k.as_str()));
-        match v {
-            toml::Value::Table(sub) if is_section => {
-                for sub_key in sub.keys() {
-                    let full = format!("{k}.{sub_key}");
-                    if find(&full).is_none() {
-                        unknown.push(full);
-                    }
-                }
+    fn walk(prefix: &str, table: &toml::Table, unknown: &mut Vec<String>) {
+        for (k, v) in table {
+            let key = if prefix.is_empty() {
+                k.clone()
+            } else {
+                format!("{prefix}.{k}")
+            };
+            if key == "config_version" || find(&key).is_some() {
+                continue;
             }
-            _ => unknown.push(k.clone()),
+            // A section, or the parent of one.
+            let is_section = REGISTRY.iter().any(|d| {
+                d.key
+                    .strip_prefix(key.as_str())
+                    .is_some_and(|rest| rest.starts_with('.'))
+            });
+            match v {
+                toml::Value::Table(sub) if is_section => walk(&key, sub, unknown),
+                _ => unknown.push(key),
+            }
         }
     }
+    let mut unknown = Vec::new();
+    walk("", table, &mut unknown);
     unknown.sort();
     unknown
 }

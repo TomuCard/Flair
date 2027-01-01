@@ -117,6 +117,12 @@ impl Waiting {
         }
     }
 
+    /// A number for a notice sent and not kept.
+    fn number(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+
     pub(super) fn put(&mut self, notice: Notice) -> u64 {
         self.next += 1;
         self.notice = Some((self.next, notice));
@@ -135,6 +141,13 @@ impl Flair {
         if self.visible {
             self.notice_line(&notice);
             return self.resize();
+        }
+        if notice.kind.is_passing() {
+            if self.config.notifications.enabled {
+                let n = self.waiting.number();
+                self.services.notifier.send(&notice, n);
+            }
+            return Task::none();
         }
         let n = self.waiting.put(notice);
         if self.config.notifications.enabled
@@ -162,7 +175,8 @@ impl Flair {
             && self.input.trim().is_empty()
             && self.screen_rows.is_empty()
             && self.editor.is_none()
-            && self.args.is_none();
+            && self.args.is_none()
+            && !self.vault_covers();
         if seen && let Some((_, notice)) = self.waiting.notice.take() {
             // A lasting problem already has its row.
             if !notice.kind.is_lasting() {

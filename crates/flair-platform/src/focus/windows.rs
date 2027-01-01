@@ -178,6 +178,7 @@ fn describe(hwnd: HWND) -> Option<ActiveWindow> {
         title: title(hwnd),
         is_flair: frame_pid == own,
         elevated: crate::paste::imp::is_more_privileged(pid),
+        is_shell: crate::paste::imp::is_shell(hwnd),
         names: vec![fallback_name.to_lowercase()],
         exe: exe.map(|e| e.to_lowercase()),
         aumid,

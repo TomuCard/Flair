@@ -77,6 +77,13 @@ pub fn disable_animations(raw: u64) {
     imp::disable_animations(raw);
 }
 
+/// Keeps the window out of the screenshots, recordings and shared screens, or
+/// puts it back in them. Windows only: nothing like it on Linux. `raw` is the
+/// native handle.
+pub fn hide_from_captures(raw: u64, hidden: bool) {
+    imp::hide_from_captures(raw, hidden);
+}
+
 /// Allows any process to take the foreground (called by a `flair --toggle`
 /// client before asking the running instance to show its window).
 pub fn allow_foreground() {
@@ -171,6 +178,30 @@ mod imp {
         }
     }
 
+    pub fn hide_from_captures(raw: u64, hidden: bool) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR, WDA_NONE,
+        };
+        let hwnd = HWND(raw as *mut core::ffi::c_void);
+        let wanted = if hidden {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
+        // SAFETY: `raw` is the HWND of our own live window (from Iced).
+        let mut result = unsafe { SetWindowDisplayAffinity(hwnd, wanted) };
+        if hidden && result.is_err() {
+            // Before Windows 10 2004: black instead of absent.
+            // SAFETY: as above.
+            result = unsafe { SetWindowDisplayAffinity(hwnd, WDA_MONITOR) };
+        }
+        match result {
+            Ok(()) => tracing::debug!(hidden, "window out of the captures"),
+            Err(e) => tracing::warn!(hidden, "cannot change what captures show: {e}"),
+        }
+    }
+
     pub fn allow_foreground() {
         // SAFETY: no pointer arguments; failure is harmless (logged nowhere).
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
@@ -186,6 +217,9 @@ mod imp {
     }
 
     pub fn allow_foreground() {}
+
+    /// No such thing on X11 nor Wayland.
+    pub fn hide_from_captures(_raw: u64, _hidden: bool) {}
 
     /// Compositor animations cannot be controlled from a Linux client.
     pub fn disable_animations(_raw: u64) {}

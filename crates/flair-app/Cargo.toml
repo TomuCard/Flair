@@ -21,6 +21,7 @@ winresource = "0.1.34"
 flair-core.workspace = true
 flair-platform.workspace = true
 flair-providers.workspace = true
+flair-vault.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 directories.workspace = true
@@ -42,6 +43,13 @@ iced = { workspace = true, features = ["advanced", "wgpu", "tiny-skia", "svg", "
 
 [dev-dependencies]
 flair-core = { workspace = true, features = ["test-support"] }
+flair-vault = { workspace = true, features = ["test-support"] }
+# Looks in the exports for what must not be there.
+zip.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { workspace = true }
+xkeysym = "0.2.1"
 
 [lints]
 workspace = true

@@ -19,6 +19,8 @@ fn describe(window: ShellWindow) -> ActiveWindow {
         pid: window.pid,
         is_flair: window.pid == std::process::id(),
         elevated: false,
+        // The extension only tells the windows of the applications.
+        is_shell: false,
         title: window.title,
         names,
         exe: None,

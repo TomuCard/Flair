@@ -138,6 +138,15 @@ impl X {
             .filter(|w| *w != x11rb::NONE)
     }
 
+    /// The desktop, a panel or a dock.
+    fn is_shell(&self, window: XWindow) -> bool {
+        let types = self.values(window, "_NET_WM_WINDOW_TYPE", AtomEnum::ATOM);
+        !types.is_empty()
+            && ["_NET_WM_WINDOW_TYPE_DESKTOP", "_NET_WM_WINDOW_TYPE_DOCK"]
+                .iter()
+                .any(|name| self.atom(name).is_some_and(|atom| types.contains(&atom)))
+    }
+
     fn describe(&self, window: XWindow) -> ActiveWindow {
         let pid = self
             .values(window, "_NET_WM_PID", AtomEnum::CARDINAL)
@@ -162,6 +171,7 @@ impl X {
             title,
             is_flair: pid == std::process::id(),
             elevated: false,
+            is_shell: self.is_shell(window),
             names: parts.iter().map(|p| p.to_lowercase()).collect(),
             exe: None,
             aumid: None,

@@ -311,6 +311,9 @@ pub enum Invalid {
     KeywordSpace,
     #[error("quote or backquote in the keyword")]
     KeywordQuote,
+    /// `*` searches the password vault.
+    #[error("* at the beginning of the keyword")]
+    KeywordStar,
     #[error("keyword already used")]
     KeywordTaken { name: String },
     /// Keywords are unique among the snippets and the macros.
@@ -340,6 +343,7 @@ impl Invalid {
             Self::KeywordTooLong { .. }
             | Self::KeywordSpace
             | Self::KeywordQuote
+            | Self::KeywordStar
             | Self::KeywordTaken { .. }
             | Self::KeywordOfMacro { .. }
             | Self::KeywordPrefix { .. } => Field::Keyword,
@@ -358,6 +362,7 @@ impl Invalid {
             Self::KeywordTooLong { .. } => "snippet-invalid-keyword-long",
             Self::KeywordSpace => "snippet-invalid-keyword-space",
             Self::KeywordQuote => "snippet-invalid-keyword-quote",
+            Self::KeywordStar => "snippet-invalid-keyword-star",
             Self::KeywordTaken { .. } => "snippet-invalid-keyword-taken",
             Self::KeywordOfMacro { .. } => "snippet-invalid-keyword-macro",
             Self::KeywordPrefix { .. } => "snippet-invalid-keyword-prefix",
@@ -400,6 +405,7 @@ impl Invalid {
             | Self::Empty
             | Self::KeywordSpace
             | Self::KeywordQuote
+            | Self::KeywordStar
             | Self::TagChar => Vec::new(),
         }
     }
@@ -409,8 +415,13 @@ impl Invalid {
 /// (the snippet itself, same id, is skipped among them). The first problem,
 /// in the order of the fields, is returned.
 pub fn validate(snippet: &Snippet, others: &[Snippet]) -> Result<(), Invalid> {
+    let before = others.iter().find(|o| o.id == snippet.id);
     let others = || others.iter().filter(|o| o.id != snippet.id);
     validate_alone(snippet)?;
+    check_star(
+        snippet.keyword.as_deref(),
+        before.and_then(|o| o.keyword.as_deref()),
+    )?;
     if let Some(other) = others().find(|o| same_name(&o.name, &snippet.name)) {
         return Err(Invalid::NameTaken {
             name: other.name.clone(),
@@ -458,6 +469,15 @@ pub fn validate_alone(snippet: &Snippet) -> Result<(), Invalid> {
         check_keyword(keyword)?;
     }
     check_tags(&snippet.tags)
+}
+
+/// A keyword beginning with `*` would not be found: `*` searches the vault.
+/// One that was there before stays (the name still finds the item).
+pub(crate) fn check_star(keyword: Option<&str>, before: Option<&str>) -> Result<(), Invalid> {
+    match keyword {
+        Some(new) if new.starts_with('*') && before != Some(new) => Err(Invalid::KeywordStar),
+        _ => Ok(()),
+    }
 }
 
 pub(crate) fn check_name(name: &str) -> Result<(), Invalid> {
@@ -539,6 +559,19 @@ mod tests {
         );
         // The snippet itself (same id) does not count.
         assert_eq!(validate(&existing[0], &existing), Ok(()));
+    }
+
+    #[test]
+    fn a_new_keyword_does_not_begin_like_the_vault() {
+        let mut old = snippet("Ancien", Some("*adr"));
+        assert_eq!(validate(&old, &[]), Err(Invalid::KeywordStar));
+        // Already there: it can still be edited.
+        let existing = [old.clone()];
+        old.text = "autre".into();
+        assert_eq!(validate(&old, &existing), Ok(()));
+        old.keyword = Some("*autre".into());
+        assert_eq!(validate(&old, &existing), Err(Invalid::KeywordStar));
+        assert_eq!(validate(&snippet("S", Some("a*")), &existing), Ok(()));
     }
 
     #[test]
@@ -674,6 +707,7 @@ mod tests {
             Invalid::TagChar,
             Invalid::TooManyTags,
             Invalid::KeywordOfMacro { name: "A".into() },
+            Invalid::KeywordStar,
         ];
         for lang in [crate::i18n::Lang::Fr, crate::i18n::Lang::En] {
             let i18n = crate::i18n::I18n::new(lang);

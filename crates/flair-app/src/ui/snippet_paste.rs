@@ -25,7 +25,8 @@ impl Flair {
             return;
         };
         self.paste_target = paste::target();
-        self.macro_target = flair_platform::focus::note();
+        let window = flair_platform::focus::active().filter(|w| !w.is_flair);
+        self.macro_target = window.as_ref().map(|w| w.target());
         let can_paste = matches!(self.paste_target, Some(Target::Window(_)));
         sources.can_paste.store(can_paste, Ordering::Relaxed);
         tracing::debug!(
@@ -33,6 +34,7 @@ impl Flair {
             elevated = self.paste_target == Some(Target::Elevated),
             "paste target"
         );
+        self.note_window(window);
     }
 
     /// `Enter` would have pasted, but the target runs as administrator: the

@@ -108,6 +108,12 @@ impl Flair {
             .style(move |_, _| p.input());
         // Always wrapped (the guard adds no state), so the field keeps its focus.
         let input = key_guard(input, self.held_key.clone(), Message::ShortcutKeyReleased);
+        // On an account, `Ctrl+V` types it instead of pasting here.
+        let input = if self.account_selected() {
+            input.keep(super::vault::is_paste)
+        } else {
+            input
+        };
 
         let field = container(
             row![logo, input]
@@ -131,6 +137,12 @@ impl Flair {
         // The arguments first: a keyword may ask them over a draft.
         if let Some(args) = self.args.as_deref() {
             content = column![self.args_view(args, p)];
+        } else if let Some(gate) = self.vault.gate.as_deref() {
+            content = column![self.gate_view(gate, p)];
+        } else if let Some(page) = self.vault.generator.as_deref() {
+            content = column![self.generator_view(page, p)];
+        } else if let Some(account) = self.vault.editor.as_deref() {
+            content = column![self.account_view(account, p)];
         } else if let Some(editor) = self.editor.as_deref().filter(|e| !e.guide) {
             content = column![self.editor_view(editor, p)];
         } else if self.favorites_shown() {
@@ -328,6 +340,18 @@ impl Flair {
                         .size(design::HINT_SIZE)
                         .font(INTER_MEDIUM)
                         .color(p.text_muted),
+                );
+            }
+            // `V  Écrire dans « … »`, while Ctrl is held on an account.
+            if self.ctrl_held
+                && let Some(hint) = self.typing_hint(item)
+            {
+                line = line.push(
+                    text(hint)
+                        .size(design::HINT_SIZE)
+                        .font(INTER_MEDIUM)
+                        .color(p.accent)
+                        .wrapping(Wrapping::None),
                 );
             }
             // `↵ Ouvrir` on the selected row only.

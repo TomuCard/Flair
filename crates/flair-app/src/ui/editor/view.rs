@@ -820,7 +820,7 @@ impl Flair {
     }
 
     /// A key drawn in a small frame (`Ctrl`, `↵`).
-    pub(super) fn keycap<'a>(key: String, p: Palette) -> Element<'a, Message> {
+    pub(in crate::ui) fn keycap<'a>(key: String, p: Palette) -> Element<'a, Message> {
         container(text(key).size(design::HINT_SIZE).font(INTER))
             .padding(
                 Padding::ZERO

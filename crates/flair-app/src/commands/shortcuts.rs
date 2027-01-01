@@ -16,6 +16,7 @@ enum Group {
     Favorites,
     Snippets,
     Macros,
+    Vault,
     Prefixes,
 }
 
@@ -27,6 +28,7 @@ impl Group {
             Self::Favorites => "keys-group-favorites",
             Self::Snippets => "keys-group-snippets",
             Self::Macros => "keys-group-macros",
+            Self::Vault => "keys-group-vault",
             Self::Prefixes => "keys-group-prefixes",
         }
     }
@@ -79,10 +81,20 @@ const SHORTCUTS: &[(&str, Group)] = &[
     ("macro-console", Group::Macros),
     ("macro-save", Group::Macros),
     ("macro-guide", Group::Macros),
+    ("vault-use", Group::Vault),
+    ("vault-user", Group::Vault),
+    ("vault-site", Group::Vault),
+    ("vault-type", Group::Vault),
+    ("vault-type-password", Group::Vault),
+    ("vault-copy", Group::Vault),
+    ("vault-edit", Group::Vault),
+    ("vault-duplicate", Group::Vault),
+    ("vault-delete", Group::Vault),
     ("prefix-command", Group::Prefixes),
     ("prefix-calc", Group::Prefixes),
     ("prefix-web", Group::Prefixes),
     ("prefix-files", Group::Prefixes),
+    ("prefix-vault", Group::Prefixes),
     ("prefix-engines", Group::Prefixes),
 ];
 

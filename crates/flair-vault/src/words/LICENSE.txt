@@ -1,0 +1,16 @@
+en.txt: the "large" word list of the Electronic Frontier Foundation (Joseph
+Bonneau, 2016), unchanged but for the dice numbers.
+https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases
+Creative Commons Attribution: https://www.eff.org/copyright
+
+fr.txt: the 7,776 most frequent words of the French frequency list of
+OpenSubtitles 2024 (http://www.opensubtitles.org/), provided by OPUS
+(https://opus.nlpl.eu/datasets/OpenSubtitles), once kept only those without
+accents found in a dictionary, and without most plurals, conjugated verbs,
+first names and offensive words.
+Contains information from OpenSubtitles 2024, which is made available under
+the Open Data Commons Attribution License (ODC-BY 1.0):
+https://opendatacommons.org/licenses/by/1-0/
+The selection used an-array-of-french-words (Zeke Sikelianos, MIT),
+french-badwords-list (Christophe Roger, MIT) and the French package of
+zxcvbn-ts (MIT). fr.txt itself is under ODC-BY 1.0.

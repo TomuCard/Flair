@@ -233,14 +233,20 @@ pub(crate) fn has_identity() -> bool {
 }
 
 /// Removes shortcuts, registrations and the executable (deleted after exit
-/// on Windows). `data_dirs`: also removed when the user does not keep them.
-pub fn uninstall(exe: &Path, data_dirs: &[PathBuf]) -> io::Result<()> {
+/// on Windows). `data_dirs`: also removed when the user does not keep them,
+/// except the files and folders of `kept` (the password vault).
+pub fn uninstall(exe: &Path, data_dirs: &[PathBuf], kept: &[PathBuf]) -> io::Result<()> {
     crate::autostart::set(false, exe)?;
     imp::unregister()?;
     crate::hotkey::forget_desktop_shortcut();
     crate::hotkey::forget_macro_shortcuts();
+    // Compared as the system knows them: `..`, links, short names.
+    let kept: Vec<PathBuf> = kept
+        .iter()
+        .filter_map(|path| path.canonicalize().ok())
+        .collect();
     for dir in data_dirs {
-        match fs::remove_dir_all(dir) {
+        match remove_except(dir, &kept) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => {
                 tracing::warn!(dir = %dir.display(), "cannot remove: {e}");
             }
@@ -254,6 +260,36 @@ pub fn uninstall(exe: &Path, data_dirs: &[PathBuf]) -> io::Result<()> {
     crate::process::delete_after_exit(exe, dir)?;
     tracing::info!(path = %exe.display(), "uninstalled");
     Ok(())
+}
+
+/// Removes a folder but the `kept` paths in it (canonical), and the folders
+/// that lead to them.
+fn remove_except(dir: &Path, kept: &[PathBuf]) -> io::Result<()> {
+    let real = dir.canonicalize()?;
+    if kept.iter().any(|k| real.starts_with(k)) {
+        return Ok(());
+    }
+    if !kept.iter().any(|k| k.starts_with(&real)) {
+        return fs::remove_dir_all(dir);
+    }
+    let mut result = Ok(());
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        // A link is removed, never followed.
+        let removed = if entry.file_type()?.is_dir() {
+            remove_except(&path, kept)
+        } else if path.canonicalize().is_ok_and(|p| kept.contains(&p)) {
+            Ok(())
+        } else {
+            fs::remove_file(&path)
+        };
+        // The rest is removed all the same.
+        if removed.is_err() {
+            result = removed;
+        }
+    }
+    result
 }
 
 #[cfg(windows)]
@@ -656,6 +692,43 @@ mod tests {
             location(Path::new("/tmp/Downloads/flair")),
             Location::Portable
         );
+    }
+
+    #[test]
+    fn the_kept_files_survive_the_removal_of_everything_else() {
+        let root = std::env::temp_dir().join(format!("flair-kept-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let write = |path: &str| {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+            fs::write(path, b"x").expect("write");
+        };
+        for path in [
+            "data/frecency.json",
+            "data/backups/a.flair",
+            "data/vault/flair.kdbx",
+            "data/vault/backups/1.kdbx",
+            "data/safe/mine.kdbx",
+            "data/safe/other.txt",
+            "config/config.toml",
+        ] {
+            write(path);
+        }
+        let kept: Vec<PathBuf> = ["data/vault", "data/safe/mine.kdbx"]
+            .iter()
+            .map(|p| root.join(p).canonicalize().expect("path"))
+            .collect();
+        remove_except(&root.join("data"), &kept).expect("data");
+        remove_except(&root.join("config"), &kept).expect("config");
+        let left = |path: &str| root.join(path).exists();
+        assert!(left("data/vault/flair.kdbx") && left("data/vault/backups/1.kdbx"));
+        assert!(left("data/safe/mine.kdbx") && !left("data/safe/other.txt"));
+        assert!(!left("data/frecency.json") && !left("data/backups"));
+        assert!(!left("config"));
+        // A folder in a kept one stays whole.
+        remove_except(&root.join("data/vault/backups"), &kept).expect("inside");
+        assert!(left("data/vault/backups/1.kdbx"));
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

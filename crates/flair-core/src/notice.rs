@@ -15,6 +15,11 @@ pub enum NoticeKind {
     SnippetNotPasted,
     /// The snippet was copied: the application runs as administrator.
     SnippetElevated,
+    /// An account of the vault was not typed, or not to the end.
+    VaultNotTyped,
+    /// Sign-in on two pages: the identifier was typed, the password is in
+    /// the clipboard for the next page.
+    VaultPasswordCopied,
     /// The snippet was neither pasted nor copied.
     ClipboardUnavailable,
     /// The global shortcut could not be registered at startup.
@@ -42,6 +47,11 @@ impl NoticeKind {
     /// notice is only its alert.
     pub fn is_lasting(self) -> bool {
         matches!(self, Self::HotkeyUnavailable | Self::ConfigInvalid)
+    }
+
+    /// True only for a moment: never kept for the next time Flair shows.
+    pub fn is_passing(self) -> bool {
+        self == Self::VaultPasswordCopied
     }
 }
 

@@ -3,7 +3,7 @@
 use flair_core::macros::keys::{Key, KeyCombo, Named};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
-    ConnectionExt as _, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, Keycode, Window as XWindow,
+    ConnectionExt as _, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, KeyButMask, Keycode, Window as XWindow,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
@@ -64,6 +64,13 @@ const LATIN: [(char, u8); 36] = [
     ('9', 18),
     ('0', 19),
 ];
+
+pub fn caps_lock() -> Option<bool> {
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen)?.root;
+    let pointer = conn.query_pointer(root).ok()?.reply().ok()?;
+    Some(pointer.mask.contains(KeyButMask::LOCK))
+}
 
 /// Releases the modifiers the user still holds.
 pub(crate) fn release_held(conn: &RustConnection, root: XWindow) -> Option<()> {

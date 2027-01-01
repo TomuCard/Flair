@@ -17,8 +17,8 @@ use flair_core::settings::Hotkey;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
-use iced::keyboard::key::Named;
-use iced::keyboard::{self, Key};
+use iced::keyboard::key::{Named, Physical};
+use iced::keyboard::{self, Key, Modifiers};
 use iced::{Element, Event, Length, Rectangle, Size, Vector};
 
 /// The key of a shortcut (`Alt+Space` → `Space`), as Iced reports it.
@@ -116,15 +116,50 @@ pub fn key_guard<'a, Message, Theme, Renderer>(
 ) -> KeyGuard<'a, Message, Theme, Renderer> {
     KeyGuard {
         content: content.into(),
-        key,
-        on_release,
+        held: key.map(|key| (key, on_release)),
+        kept: None,
     }
+}
+
+/// Wraps `content`: it never sees the presses `kept` says true for. The
+/// window gets them as any other key, and does what they mean.
+pub fn keep_keys<'a, Message, Theme, Renderer>(
+    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+    kept: Kept,
+) -> KeyGuard<'a, Message, Theme, Renderer> {
+    KeyGuard {
+        content: content.into(),
+        held: None,
+        kept: Some(kept),
+    }
+}
+
+impl<Message, Theme, Renderer> KeyGuard<'_, Message, Theme, Renderer> {
+    /// The content never sees the presses `kept` says true for either.
+    pub fn keep(mut self, kept: Kept) -> Self {
+        self.kept = Some(kept);
+        self
+    }
+}
+
+/// Which presses a widget must not see.
+pub type Kept = fn(&Key, Physical, Modifiers) -> bool;
+
+/// `Ctrl` and this letter, where it is printed on the keyboard (`to_latin`:
+/// by its place on a Cyrillic or Greek one).
+pub fn ctrl_letter(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<char> {
+    modifiers
+        .command()
+        .then(|| key.to_latin(physical))
+        .flatten()
+        .map(|c| c.to_ascii_lowercase())
 }
 
 pub struct KeyGuard<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
-    key: Option<Key>,
-    on_release: Message,
+    /// The key held, and what its release produces.
+    held: Option<(Key, Message)>,
+    kept: Option<Kept>,
 }
 
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -189,7 +224,19 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        if let Some(held) = &self.key {
+        if let Event::Keyboard(keyboard::Event::KeyPressed {
+            key,
+            physical_key,
+            modifiers,
+            ..
+        }) = event
+            && self
+                .kept
+                .is_some_and(|kept| kept(key, *physical_key, *modifiers))
+        {
+            return;
+        }
+        if let Some((held, on_release)) = &self.held {
             match event {
                 Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) if same_key(key, held) => {
                     shell.capture_event();
@@ -198,7 +245,7 @@ where
                 Event::Keyboard(keyboard::Event::KeyReleased { key, .. })
                     if same_key(key, held) =>
                 {
-                    shell.publish(self.on_release.clone());
+                    shell.publish(on_release.clone());
                 }
                 _ => {}
             }
@@ -406,6 +453,29 @@ mod tests {
                 );
             }
             messages
+        }
+
+        #[test]
+        fn kept_keys_never_reach_the_content() {
+            let no_a: Kept = |key, _, _| same_key(key, &Key::Character("a".into()));
+            let mut messages = Vec::new();
+            let mut element: Element<'static, Msg, (), ()> =
+                keep_keys(Element::new(Field), no_a).into();
+            let mut tree = Tree::new(&element);
+            let node = layout::Node::new(Size::ZERO);
+            for name in ["a", "b", "A"] {
+                element.as_widget_mut().update(
+                    &mut tree,
+                    &key_event(true, Key::Character(name.into())),
+                    Layout::new(&node),
+                    mouse::Cursor::Unavailable,
+                    &(),
+                    &mut iced::advanced::clipboard::Null,
+                    &mut Shell::new(&mut messages),
+                    &Rectangle::default(),
+                );
+            }
+            assert_eq!(messages, vec![Msg::Typed("b".into())]);
         }
 
         #[test]
