@@ -1015,7 +1015,11 @@ fn the_captures_lose_flair_while_a_secret_shows() {
     ctrl(&mut t.app, "g", Code::KeyG);
     assert!(hidden(&t));
     let _ = t.app.update(Message::CloseRequested);
-    assert!(!hidden(&t));
+    assert!(hidden(&t), "nothing changes on a hidden window");
+    let _ = t
+        .app
+        .update(Message::External(crate::external::External::Show));
+    assert!(!hidden(&t), "back in the captures once shown");
 }
 
 /// The gate's answer comes from a thread: redone here, the same way.

@@ -195,9 +195,15 @@ impl Flair {
 
     /// Leaves the window out of the captures while a secret shows (Windows).
     /// It comes back a moment after: the last frame drawn still shows it.
+    /// Nothing changes while the window is hidden.
     pub(in crate::ui) fn sync_captures(&mut self) -> Option<Task<Message>> {
         let secret = self.secret_in_clear();
         if secret == self.vault.guard.hidden {
+            return None;
+        }
+        // Changed on a hidden window, Windows leaves its border on the
+        // screen: it comes back into the captures once shown again.
+        if !self.visible {
             return None;
         }
         self.vault.guard.hidden = secret;
