@@ -542,6 +542,31 @@ fn the_sequence_goes_round_and_keeps_an_unknown_one() {
     assert_eq!(t.editor().draft_now().sequence, Sequence::PasswordOnly);
 }
 
+/// Cut, the row would say « puis mot de passe » without its « copié ».
+#[test]
+fn what_ctrl_v_types_is_said_whole() {
+    use super::super::fit::width;
+    use super::super::view::INTER;
+    use crate::design;
+    let arrows = width("← →", INTER, design::HINT_SIZE);
+    let room = design::WINDOW_WIDTH
+        - 2.0 * (design::BORDER_WIDTH + design::LIST_PADDING + design::ROW_PADDING)
+        - design::ARGS_LABEL_WIDTH
+        - 2.0 * design::ROW_GAP
+        - arrows;
+    for lang in [Lang::Fr, Lang::En] {
+        let i18n = I18n::new(lang);
+        for id in [
+            "vault-sequence-default",
+            "vault-sequence-two-pages",
+            "vault-sequence-password",
+        ] {
+            let text = width(&i18n.t(id), INTER, design::TITLE_SIZE);
+            assert!(text <= room, "{lang:?} {id}: {text} > {room}");
+        }
+    }
+}
+
 #[test]
 fn copying_the_notes_is_protected_too() {
     use iced::widget::text_editor::{Action, Edit};

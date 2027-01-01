@@ -108,6 +108,7 @@ Une erreur du coffre s'écrit `vault: …`, avec un texte de `VaultError` (`flai
 ### Voulu, à ne pas « corriger »
 
 - La frappe commence quand `V` est **relâché**, et n'appuie pas sur `Entrée` à la fin.
+- Connexion en deux pages : le mot de passe est copié, pas tapé. Si la page suivante ne vient pas, il s'écrirait en clair dans le champ de l'identifiant.
 - Coffre fermé, `* google` montre une seule ligne, sans dire si un compte existe.
 - Le mot de passe ne s'affiche jamais dans la liste, même en points.
 - `* …` est effacé quand Flair se cache, même avec `keep_last_query`.
@@ -219,7 +220,7 @@ Compte d'essai : nom « Essai », identifiant `zoé@exemple.fr`, mot de passe `P
 | W14 | Pareil dans une vraie application (Steam, Discord, un logiciel de bureau) avec le compte inventé, sans valider | Les deux champs sont remplis | même fichier |
 | W15 | Presse-papier avec « avant », puis `Ctrl+V` sur un compte | Le presse-papier contient toujours « avant » | `typing.rs` |
 | W16 | `Page 2`, puis `Ctrl+Maj+V` | Le mot de passe seul | `typing.rs` |
-| W17 | Dans l'éditeur, « Ctrl V écrit » sur « Connexion en deux pages », puis `Ctrl+V` sur une vraie page Google avec l'adresse inventée | L'identifiant, `Entrée`, puis le mot de passe deux secondes après. Si la page est lente, le mot de passe arrive trop tôt : c'est connu, `Ctrl+Maj+V` est la solution | `typing.rs` |
+| W17 | Dans l'éditeur, « Ctrl V écrit » sur « Connexion en deux pages », puis `Ctrl+V` sur une vraie page Google avec l'adresse inventée | L'identifiant et `Entrée` sont tapés, puis le mot de passe est **copié**, avec une notification, et se colle sur la page suivante. Il n'est jamais tapé tout seul (choix de Tomu pendant les essais) | `typing.rs` |
 | W18 | `> config macros.type_delay 100`, `Ctrl+V`, et changer de fenêtre au milieu (`Alt+Tab`) | La saisie s'arrête, avec la notification « la fenêtre a changé ». Au plus **un** caractère dans l'autre fenêtre. La notification ne nomme pas le compte | `typing.rs`, `flair-platform/src/focus/windows.rs` |
 | W19 | Pareil, mais appuyer sur `Échap` au milieu, puis avec le raccourci de Flair | Arrêt immédiat dans les deux cas | `flair-platform/src/expansion/windows.rs` |
 | W20 | Terminal lancé **en administrateur** au premier plan, puis `Ctrl+V` sur un compte ; pareil après un clic sur le bureau, puis sur la barre des tâches | Rien n'est tapé ; la ligne explique pourquoi et propose `Entrée` | `flair-platform/src/focus/windows.rs`, `is_shell` |
