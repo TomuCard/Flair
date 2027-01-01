@@ -550,7 +550,12 @@ impl Flair {
                 .width(Fill)
                 .height(height)
                 .center_y(height)
-                .clip(true),
+                .padding(Padding::from([
+                    design::GENERATOR_RESULT_PADDING_Y + design::BORDER_WIDTH,
+                    design::GENERATOR_RESULT_PADDING_X + design::BORDER_WIDTH,
+                ]))
+                .clip(true)
+                .style(move |_| p.field(false)),
             row![copy, new].spacing(design::EDITOR_SMALL_GAP)
         ]
         .spacing(design::GENERATOR_GAP)

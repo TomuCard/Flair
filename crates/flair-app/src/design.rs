@@ -172,6 +172,9 @@ pub const GENERATOR_RESULT_LINE: f32 = 24.0;
 /// Lines always kept for the result: moving the slider of the length does
 /// not move the page.
 pub const GENERATOR_RESULT_LINES: usize = 2;
+/// Inside the box of the result, which stays readable on a transparent theme.
+pub const GENERATOR_RESULT_PADDING_X: f32 = 12.0;
+pub const GENERATOR_RESULT_PADDING_Y: f32 = 4.0;
 pub const GENERATOR_STRENGTH_HEIGHT: f32 = 20.0;
 pub const GENERATOR_BUTTON_HEIGHT: f32 = 40.0;
 pub const GENERATOR_GAP: f32 = 12.0;
@@ -191,7 +194,7 @@ pub const GENERATOR_CHOICE_HEIGHT: f32 = 24.0;
 pub const SEGMENT_PADDING: f32 = 4.0;
 pub const SEGMENT_RADIUS: f32 = 4.0;
 
-/// Width of the result, left of its two buttons.
+/// Width of the text of the result, inside its box left of its two buttons.
 pub fn generator_result_width() -> f32 {
     WINDOW_WIDTH
         - 2.0 * BORDER_WIDTH
@@ -199,13 +202,14 @@ pub fn generator_result_width() -> f32 {
         - GENERATOR_GAP
         - 2.0 * EDITOR_TOOL_SIZE
         - EDITOR_SMALL_GAP
+        - 2.0 * (GENERATOR_RESULT_PADDING_X + BORDER_WIDTH)
 }
 
-/// Height of a result of so many lines.
+/// Height of the box of a result of so many lines.
 pub fn generator_result_height(lines: usize) -> f32 {
     #[allow(clippy::cast_precision_loss)]
     let lines = lines.max(GENERATOR_RESULT_LINES) as f32;
-    lines * GENERATOR_RESULT_LINE
+    lines * GENERATOR_RESULT_LINE + 2.0 * (GENERATOR_RESULT_PADDING_Y + BORDER_WIDTH)
 }
 
 /// Height of the generator page with a result of so many lines.
@@ -434,6 +438,8 @@ mod tests {
             ACCOUNT_NOTES_PADDING,
             GENERATOR_PADDING_TOP,
             GENERATOR_PADDING_X,
+            GENERATOR_RESULT_PADDING_X,
+            GENERATOR_RESULT_PADDING_Y,
             GENERATOR_RESULT_LINE,
             GENERATOR_STRENGTH_HEIGHT,
             GENERATOR_BUTTON_HEIGHT,
